@@ -75,7 +75,7 @@ export function MarketContextStrip() {
           </button>
 
           {futPopoverOpen && (
-            <div className="absolute left-0 top-full z-40 mt-1 flex items-center gap-2 rounded-lg border border-slate-700 bg-[#111827] px-3 py-2 shadow-2xl">
+            <div className="pop-enter absolute left-0 top-full z-40 mt-1 flex items-center gap-2 rounded-lg border border-slate-700 bg-[#111827] px-3 py-2 shadow-2xl">
               <span className="font-mono text-[11px] text-slate-300">
                 {symbol} FUT ({selectedChainExpiry ? formatShortExpiry(selectedChainExpiry) : "--"}) @{" "}
                 <strong className="text-white">{futuresPrice.toFixed(1)}</strong>

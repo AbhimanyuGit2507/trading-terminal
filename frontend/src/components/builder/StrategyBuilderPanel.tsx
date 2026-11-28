@@ -609,8 +609,8 @@ export function StrategyBuilderPanel() {
                       e.preventDefault();
                       setLegMenu({
                         legId: leg.leg_id,
-                        x: e.clientX,
-                        y: e.clientY,
+                        x: Math.min(window.innerWidth - 220, Math.max(12, e.clientX)),
+                        y: Math.min(window.innerHeight - 210, Math.max(12, e.clientY)),
                       });
                     }}
                     className={`transition-colors hover:bg-slate-800/40 ${
@@ -846,7 +846,7 @@ export function StrategyBuilderPanel() {
       {/* Per-Leg Action / Right-Click Context Modal */}
       {legMenu && legForMenu && (
         <div
-          className="fixed z-50 w-52 rounded-lg border border-slate-700 bg-[#0f172a] p-1 text-xs text-slate-200 shadow-2xl"
+          className="pop-enter fixed z-50 w-52 rounded-lg border border-slate-700 bg-[#0f172a] p-1 text-xs text-slate-200 shadow-2xl"
           style={{ left: legMenu.x, top: legMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >

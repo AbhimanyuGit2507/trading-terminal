@@ -189,7 +189,7 @@ export function TopBar() {
                       <ChevronDown className="h-3 w-3 opacity-80" />
                     </button>
                     {chartsDropdownOpen && (
-                      <div className="absolute left-0 top-full z-40 mt-1 w-48 rounded-lg border border-slate-700 bg-[#111827] p-1 shadow-2xl">
+                      <div className="pop-enter absolute left-0 top-full z-40 mt-1 w-48 rounded-lg border border-slate-700 bg-[#111827] p-1 shadow-2xl">
                         {(
                           [
                             { key: "rolling_straddle", label: "Rolling Straddle Chart" },

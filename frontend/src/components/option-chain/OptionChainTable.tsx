@@ -78,6 +78,7 @@ export function OptionChainTable() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const expiryRailRef = useRef<HTMLDivElement>(null);
   const [addonsOpen, setAddonsOpen] = useState(false);
+  const [hoveredStrike, setHoveredStrike] = useState<number | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   useEffect(() => {
@@ -206,7 +207,7 @@ export function OptionChainTable() {
             <span>Add ons</span>
           </button>
           {addonsOpen && (
-            <div className="absolute left-0 top-full z-40 mt-1 w-60 space-y-2 rounded-lg border border-slate-700 bg-[#111827] p-3 text-xs shadow-2xl">
+            <div className="pop-enter absolute left-0 top-full z-40 mt-1 w-60 space-y-2 rounded-lg border border-slate-700 bg-[#111827] p-3 text-xs shadow-2xl">
               <div className="font-semibold text-slate-300">Option Chain Columns</div>
               {(
                 [
@@ -471,7 +472,7 @@ export function OptionChainTable() {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody onMouseLeave={() => setHoveredStrike(null)}>
               {visibleStrikes.map((strike) => (
                 <OptionChainRowItem
                   key={strike}
@@ -482,11 +483,43 @@ export function OptionChainTable() {
                   cePosition={positionsByStrikeType[`${strike}:CE`]}
                   pePosition={positionsByStrikeType[`${strike}:PE`]}
                   onAddLeg={handleAddLeg}
+                  onHoverStrike={setHoveredStrike}
                   onRowContextMenu={handleRowContextMenu}
                 />
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Zero-delay single-strip hovered strike Bid/Ask + Greeks inspector */}
+      {strikes.length > 0 && (
+        <div className="flex min-h-[26px] items-center justify-between border-t border-slate-800 bg-[#0d1422] px-3 py-1 font-mono text-[10px] tabular-nums text-slate-400">
+          {hoveredStrike !== null && rowsByStrike[hoveredStrike] && addons.showGreeksTooltip ? (
+            (() => {
+              const hr = rowsByStrike[hoveredStrike];
+              return (
+                <>
+                  <span>
+                    <strong className="text-emerald-300">CE {hoveredStrike}</strong>{" "}
+                    Bid {hr.ce_bid.toFixed(1)}/{hr.ce_ask.toFixed(1)} · θ{" "}
+                    {hr.ce_theta.toFixed(1)} · ΔOI{" "}
+                    {formatSignedCompactOi(hr.ce_oi_change)}
+                  </span>
+                  <span>
+                    <strong className="text-rose-300">PE {hoveredStrike}</strong>{" "}
+                    Bid {hr.pe_bid.toFixed(1)}/{hr.pe_ask.toFixed(1)} · θ{" "}
+                    {hr.pe_theta.toFixed(1)} · ΔOI{" "}
+                    {formatSignedCompactOi(hr.pe_oi_change)}
+                  </span>
+                </>
+              );
+            })()
+          ) : (
+            <span className="font-sans text-slate-500">
+              Hover strike for instant Bid/Ask &amp; Greeks · Right-click for quick actions
+            </span>
+          )}
         </div>
       )}
 
@@ -497,7 +530,7 @@ export function OptionChainTable() {
           aria-label={`Quick actions for strike ${contextMenu.strike}`}
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 w-60 rounded-lg border border-slate-700 bg-[#111827] p-1.5 text-xs text-slate-200 shadow-2xl"
+          className="pop-enter fixed z-50 w-60 rounded-lg border border-slate-700 bg-[#111827] p-1.5 text-xs text-slate-200 shadow-2xl"
         >
           <div className="border-b border-slate-800 px-2.5 py-1.5 font-mono text-[11px] font-bold text-teal-300">
             {symbol} {contextMenu.strike} · {selectedChainExpiry ? formatShortExpiry(selectedChainExpiry) : ""}

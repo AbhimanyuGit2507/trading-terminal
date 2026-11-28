@@ -91,8 +91,15 @@ export function WhatIfControls({
             max={maxSpot}
             step={10}
             value={clamp(Math.round(targetSpot), minSpot, maxSpot)}
+            style={
+              {
+                "--attr-min": minSpot,
+                "--attr-max": maxSpot,
+                "--control-value": clamp(Math.round(targetSpot), minSpot, maxSpot),
+              } as React.CSSProperties
+            }
             onChange={(e) => onChangeTargetSpot(Number(e.target.value))}
-            className="h-1.5 w-full cursor-pointer accent-blue-500"
+            className="whatif-slider"
           />
         </div>
 
@@ -100,7 +107,7 @@ export function WhatIfControls({
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-slate-400">Target Date</span>
-            <span className="font-mono text-[10px] font-medium text-slate-200">
+            <span className="font-mono text-[10px] font-medium tabular-nums text-slate-200">
               {formatIstDateTime(new Date(curMs).toISOString())}
             </span>
           </div>
@@ -111,12 +118,19 @@ export function WhatIfControls({
             max={100}
             step={1}
             value={timeProgress}
+            style={
+              {
+                "--attr-min": 0,
+                "--attr-max": 100,
+                "--control-value": timeProgress,
+              } as React.CSSProperties
+            }
             onChange={(e) => {
               const frac = Number(e.target.value) / 100;
               const nextMs = Math.round(baseMs + frac * (maxMs - baseMs));
               onChangeTargetDatetime(new Date(nextMs).toISOString());
             }}
-            className="h-1.5 w-full cursor-pointer accent-blue-500"
+            className="whatif-slider"
           />
         </div>
 
@@ -124,7 +138,7 @@ export function WhatIfControls({
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-slate-400">IV Shift</span>
-            <span className="font-mono font-semibold text-slate-100">
+            <span className="font-mono font-semibold tabular-nums text-slate-100">
               {ivShiftPct >= 0 ? `+${ivShiftPct}%` : `${ivShiftPct}%`}
             </span>
           </div>
@@ -135,8 +149,15 @@ export function WhatIfControls({
             max={20}
             step={0.5}
             value={ivShiftPct}
+            style={
+              {
+                "--attr-min": -20,
+                "--attr-max": 20,
+                "--control-value": ivShiftPct,
+              } as React.CSSProperties
+            }
             onChange={(e) => onChangeIvShift(Number(e.target.value))}
-            className="h-1.5 w-full cursor-pointer accent-blue-500"
+            className="whatif-slider"
           />
         </div>
       </div>

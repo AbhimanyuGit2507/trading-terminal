@@ -2,7 +2,7 @@
 
 import React from "react";
 import type { OptionSide } from "@/lib/api/types";
-import { formatCompactOi, formatSignedCompactOi } from "@/lib/format";
+import { formatCompactOi } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -14,6 +14,7 @@ interface OptionChainRowItemProps {
   cePosition?: { side: OptionSide; lots: number };
   pePosition?: { side: OptionSide; lots: number };
   onAddLeg: (strike: number, optionType: "CE" | "PE", side: OptionSide) => void;
+  onHoverStrike?: (strike: number | null) => void;
   onRowContextMenu: (
     e: React.MouseEvent<HTMLTableRowElement>,
     strike: number
@@ -28,6 +29,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
   cePosition,
   pePosition,
   onAddLeg,
+  onHoverStrike,
   onRowContextMenu,
 }: OptionChainRowItemProps) {
   const row = useMarketStore((s) => s.rowsByStrike[strike]);
@@ -52,14 +54,10 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
       ? "bg-[#151d2e]"
       : "bg-[#0d131f]";
 
-  const hoverSummary = addons.showGreeksTooltip
-    ? `${strike} | CE Bid ${row.ce_bid.toFixed(2)} / Ask ${row.ce_ask.toFixed(2)} | OI ${formatCompactOi(row.ce_oi)} (${formatSignedCompactOi(row.ce_oi_change)}) | θ ${row.ce_theta.toFixed(1)} · PE Bid ${row.pe_bid.toFixed(2)} / Ask ${row.pe_ask.toFixed(2)} | OI ${formatCompactOi(row.pe_oi)} (${formatSignedCompactOi(row.pe_oi_change)}) | θ ${row.pe_theta.toFixed(1)} · Right-click for quick actions`
-    : "Right-click row for quick actions";
-
   return (
     <tr
       data-strike={strike}
-      title={hoverSummary}
+      onMouseEnter={() => addons.showGreeksTooltip && onHoverStrike?.(strike)}
       onContextMenu={(e) => onRowContextMenu(e, strike)}
       className={`group cursor-context-menu border-b border-slate-800/80 text-[11px] tabular-nums transition-colors hover:bg-slate-800/60 ${
         isAtm ? "ring-1 ring-inset ring-teal-500/50" : ""

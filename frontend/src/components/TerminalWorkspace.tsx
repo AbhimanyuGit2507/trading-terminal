@@ -12,6 +12,7 @@ import { OrdersDrawer } from "@/components/modals/OrdersDrawer";
 import { PartialExitDialog } from "@/components/modals/PartialExitDialog";
 import { SafetyGuardModals } from "@/components/modals/SafetyGuardModals";
 import { StrategiesDrawer } from "@/components/modals/StrategiesDrawer";
+import { ToastViewport } from "@/components/modals/ToastViewport";
 import { OptionChainFullPanel } from "@/components/option-chain/OptionChainFullPanel";
 import { OptionChainTable } from "@/components/option-chain/OptionChainTable";
 import { PayoffPanel } from "@/components/payoff/PayoffPanel";
@@ -133,6 +134,36 @@ export function TerminalWorkspace() {
     wsRef.current.subscribe(symbol, selectedChainExpiry || null, contracts);
   }, [simMode, symbol, selectedChainExpiry, activeLegContractsKey]);
 
+  // Zero-overhead Simulator keyboard shortcuts (Space = Play/Pause, Arrows = ±5m)
+  useEffect(() => {
+    if (simMode !== "simulator") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const sim = useSimulatorStore.getState();
+      if (e.code === "Space") {
+        e.preventDefault();
+        sim.togglePlay();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        void sim.stepTime("-5m");
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        void sim.stepTime("+5m");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [simMode]);
+
   return (
     <div className="min-h-screen bg-[#0b0f17] text-slate-100">
       <TopBar />
@@ -193,6 +224,7 @@ export function TerminalWorkspace() {
       <IngestHistoryModal />
       <LiveConfirmModal />
       <SafetyGuardModals />
+      <ToastViewport />
     </div>
   );
 }

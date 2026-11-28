@@ -933,8 +933,8 @@ export function PayoffPanel() {
           )
         : null;
     setChartMenu({
-      x: e.clientX,
-      y: e.clientY,
+      x: Math.min(window.innerWidth - 250, Math.max(12, e.clientX)),
+      y: Math.min(window.innerHeight - 255, Math.max(12, e.clientY)),
       spotAtCursor,
       nearestStrike,
     });
@@ -1405,7 +1405,7 @@ export function PayoffPanel() {
       {/* Right-Click Chart Context Modal */}
       {chartMenu && (
         <div
-          className="fixed z-50 w-60 rounded-lg border border-slate-700 bg-[#0f172a] p-1.5 text-xs text-slate-200 shadow-2xl"
+          className="pop-enter fixed z-50 w-60 rounded-lg border border-slate-700 bg-[#0f172a] p-1.5 text-xs text-slate-200 shadow-2xl"
           style={{ left: chartMenu.x, top: chartMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
