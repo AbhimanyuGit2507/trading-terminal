@@ -24,7 +24,7 @@ DEBUG_MODE=0
 PROD_MODE=0
 CHECK_ONLY=0
 RESET_PORTS=0
-AUTO_PORT=0
+AUTO_PORT=1
 JITTER_ENABLED=1
 START_DB=1
 
@@ -77,7 +77,8 @@ Options:
   --prod                Run production build (next build + next start, no --reload)
   --backend-port PORT   Override backend port (default: 8000; syncs frontend URLs)
   --frontend-port PORT  Override frontend port (default: 3000; syncs CORS_ORIGINS)
-  --auto-port           Auto-pick next free port if 8000/3000 is held by another app
+  --auto-port           Auto-pick next free port if busy (enabled by default)
+  --strict-ports        Fail instead of auto-switching when target port is busy
   --reset-ports         Terminate existing processes on target ports before starting
   --no-jitter           Disable synthetic live price breathing (deterministic prices)
   --no-db-start         Skip `docker compose up -d postgres` (use already-running DB)
@@ -98,6 +99,7 @@ while [[ $# -gt 0 ]]; do
     --check)         CHECK_ONLY=1; shift ;;
     --reset-ports)   RESET_PORTS=1; shift ;;
     --auto-port)     AUTO_PORT=1; shift ;;
+    --strict-ports)  AUTO_PORT=0; shift ;;
     --no-jitter)     JITTER_ENABLED=0; shift ;;
     --no-db-start)   START_DB=0; shift ;;
     --backend-port)  BACKEND_PORT="${2:?Missing port after --backend-port}"; shift 2 ;;
@@ -219,12 +221,28 @@ find_port_pids() {
   fi
 }
 
+is_port_busy() {
+  local port="$1"
+  python3 - "$port" <<'PY' >/dev/null 2>&1
+import socket, sys
+port = int(sys.argv[1])
+for family, host in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::")):
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as s:
+            s.bind((host, port))
+    except OSError:
+        sys.exit(0)  # busy
+sys.exit(1)  # free
+PY
+}
+
 check_or_clear_port() {
-  local port_var="$1" port="$2" name="$3"
+  local port_var="$1" port="$2" name="$3" reserved_port="${4:-}"
   local pids
   pids="$(find_port_pids "${port}")"
-  if [[ -n "${pids}" ]]; then
-    if [[ "${RESET_PORTS}" -eq 1 ]]; then
+
+  if is_port_busy "${port}" || [[ -n "${pids}" ]] || [[ -n "${reserved_port}" && "${port}" == "${reserved_port}" ]]; then
+    if [[ "${RESET_PORTS}" -eq 1 && -n "${pids}" ]]; then
       log_warn "PORT" "Clearing existing ${name} listener(s) on port ${port}: ${pids//$'\n'/ }"
       echo "${pids}" | xargs -r kill -TERM 2>/dev/null || true
       sleep 1
@@ -233,22 +251,33 @@ check_or_clear_port() {
         echo "${pids}" | xargs -r kill -KILL 2>/dev/null || true
         sleep 0.5
       fi
-    elif [[ "${AUTO_PORT}" -eq 1 ]]; then
-      local orig="${port}"
-      while [[ -n "$(find_port_pids "${port}")" ]]; do
-        port=$((port + 1))
-      done
-      printf -v "${port_var}" "%s" "${port}"
-      log_warn "PORT" "Port ${orig} (${name}) busy (PID ${pids//$'\n'/ }); auto-switched ${name} -> port ${port}"
-    else
-      log_err "PORT" "Port ${port} (${name}) is already in use by PID(s): ${pids//$'\n'/ }. Use '--auto-port', '--backend-port/--frontend-port', or '--reset-ports'."
-      exit 1
+    fi
+
+    if is_port_busy "${port}" || [[ -n "$(find_port_pids "${port}")" ]] || [[ -n "${reserved_port}" && "${port}" == "${reserved_port}" ]]; then
+      if [[ "${AUTO_PORT}" -eq 1 ]]; then
+        local orig="${port}"
+        local tries=0
+        while is_port_busy "${port}" || [[ -n "$(find_port_pids "${port}")" ]] || [[ -n "${reserved_port}" && "${port}" == "${reserved_port}" ]]; do
+          port=$((port + 1))
+          tries=$((tries + 1))
+          if [[ "${tries}" -gt 100 ]]; then
+            log_err "PORT" "Could not find a free port near ${orig} for ${name}."
+            exit 1
+          fi
+        done
+        printf -v "${port_var}" "%s" "${port}"
+        local holder="${pids:+ (PID ${pids//$'\n'/ })}"
+        log_warn "PORT" "Port ${orig} (${name}) already in use${holder}; auto-switched ${name} -> port ${port}"
+      else
+        log_err "PORT" "Port ${port} (${name}) is already in use${pids:+ by PID(s): ${pids//$'\n'/ }}. Remove '--strict-ports' or pass '--reset-ports'."
+        exit 1
+      fi
     fi
   fi
 }
 
 check_or_clear_port BACKEND_PORT "${BACKEND_PORT}" "FastAPI Backend"
-check_or_clear_port FRONTEND_PORT "${FRONTEND_PORT}" "Next.js Frontend"
+check_or_clear_port FRONTEND_PORT "${FRONTEND_PORT}" "Next.js Frontend" "${BACKEND_PORT}"
 
 export NEXT_PUBLIC_API_BASE_URL="http://localhost:${BACKEND_PORT}"
 export NEXT_PUBLIC_WS_URL="ws://localhost:${BACKEND_PORT}/api/v1/ws/stream"
