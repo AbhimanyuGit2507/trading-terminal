@@ -4,7 +4,6 @@ import * as echarts from "echarts";
 import {
   Activity,
   BarChart3,
-  Download,
   RefreshCw,
   TrendingUp,
 } from "lucide-react";
@@ -23,6 +22,7 @@ export function ChartsPanel() {
   const chartsSubTab = useUiStore((s) => s.chartsSubTab);
   const setChartsSubTab = useUiStore((s) => s.setChartsSubTab);
   const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
+  const openIngestPrompt = useUiStore((s) => s.openIngestPrompt);
 
   const [tradeDate, setTradeDate] = useState(
     () => (asOfIso ? asOfIso.slice(0, 10) : new Date().toISOString().slice(0, 10))
@@ -350,15 +350,6 @@ export function ChartsPanel() {
             <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveDrawer("ingest")}
-            className="inline-flex items-center gap-1 rounded border border-blue-500/40 bg-blue-600/20 px-2.5 py-1 text-xs font-medium text-blue-200 hover:bg-blue-600/30"
-          >
-            <Download className="h-3 w-3" />
-            Download History
-          </button>
         </div>
       </div>
 
@@ -375,25 +366,35 @@ export function ChartsPanel() {
               {loading
                 ? "Loading chart data…"
                 : chartsSubTab === "rolling_straddle"
-                ? `No 1-minute Parquet or intraday bars found for ${symbol} on ${tradeDate}. Download Dhan expired options history first.`
-                : `No OI/IV chain data loaded for ${symbol}. Connect DhanHQ or select a downloaded historical date.`}
+                ? `No cached 1-minute bars found for ${symbol} on ${tradeDate}. Download this date range from DhanHQ to plot Rolling Straddle.`
+                : `No OI/IV chain data loaded for ${symbol}. Connect DhanHQ or select a cached NIFTY date.`}
             </p>
             {!loading && (
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveDrawer("dhan")}
-                  className="rounded border border-blue-500/40 bg-blue-600/20 px-3 py-1 text-xs font-semibold text-blue-200"
-                >
-                  Connect Dhan API
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveDrawer("ingest")}
-                  className="rounded border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200"
-                >
-                  Download History
-                </button>
+                {chartsSubTab !== "rolling_straddle" ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveDrawer("dhan")}
+                    className="rounded border border-blue-500/40 bg-blue-600/20 px-3 py-1 text-xs font-semibold text-blue-200"
+                  >
+                    Connect Dhan API
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openIngestPrompt({
+                        symbol,
+                        fromDate: tradeDate,
+                        toDate: tradeDate,
+                        reason: `Date ${tradeDate} for ${symbol} is outside the local Parquet cache. Download from DhanHQ?`,
+                      })
+                    }
+                    className="rounded border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200"
+                  >
+                    Download Historical Data for {tradeDate}
+                  </button>
+                )}
               </div>
             )}
           </div>

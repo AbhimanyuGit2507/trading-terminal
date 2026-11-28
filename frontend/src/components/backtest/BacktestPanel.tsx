@@ -3,7 +3,6 @@
 import * as echarts from "echarts";
 import {
   Calendar,
-  Download,
   Play,
   Plus,
   Trash2,
@@ -30,11 +29,15 @@ const WEEKDAY_LABELS = [
 
 export function BacktestPanel() {
   const defaultSymbol = useMarketStore((s) => s.symbol);
-  const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
+  const openIngestPrompt = useUiStore((s) => s.openIngestPrompt);
+  const activeDrawer = useUiStore((s) => s.activeDrawer);
 
   const [symbol, setSymbol] = useState<IndexSymbol>(defaultSymbol);
-  const [fromDate, setFromDate] = useState("2026-11-01");
-  const [toDate, setToDate] = useState("2026-11-30");
+  const [fromDate, setFromDate] = useState("2026-11-18");
+  const [toDate, setToDate] = useState("2026-11-27");
+  const [cachedMinDate, setCachedMinDate] = useState<string | null>(null);
+  const [cachedMaxDate, setCachedMaxDate] = useState<string | null>(null);
+  const [cachedDates, setCachedDates] = useState<string[]>([]);
   const [entryTime, setEntryTime] = useState("09:20");
   const [exitTime, setExitTime] = useState("15:20");
   const [strategyType, setStrategyType] = useState<
@@ -80,8 +83,12 @@ export function BacktestPanel() {
   const chartRef = useRef<echarts.ECharts | null>(null);
 
   useEffect(() => {
+    if (activeDrawer !== null) return;
     void getAvailableSimulatorDates(symbol)
       .then((res) => {
+        setCachedDates(res.dates);
+        setCachedMinDate(res.min_date ?? null);
+        setCachedMaxDate(res.max_date ?? null);
         if (res.min_date && res.max_date) {
           setFromDate(res.min_date);
           setToDate(res.max_date);
@@ -89,11 +96,11 @@ export function BacktestPanel() {
             `${res.dates.length} day(s): ${res.min_date} to ${res.max_date}`
           );
         } else {
-          setAvailableRange("No local Parquet data yet");
+          setAvailableRange("No local historical data cached yet");
         }
       })
       .catch(() => setAvailableRange("Unable to check local Parquet dates"));
-  }, [symbol]);
+  }, [symbol, activeDrawer]);
 
   useEffect(() => {
     if (!chartElRef.current) return;
@@ -173,6 +180,31 @@ export function BacktestPanel() {
   const handleRunBacktest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (legRules.length === 0) return;
+
+    const outOfCache =
+      cachedDates.length === 0 ||
+      (cachedMinDate !== null && fromDate < cachedMinDate) ||
+      (cachedMaxDate !== null && toDate > cachedMaxDate);
+
+    if (outOfCache) {
+      const missEnd =
+        cachedMinDate && fromDate < cachedMinDate
+          ? new Date(Date.parse(`${cachedMinDate}T00:00:00Z`) - 86_400_000)
+              .toISOString()
+              .slice(0, 10)
+          : toDate;
+      openIngestPrompt({
+        symbol,
+        fromDate,
+        toDate: missEnd >= fromDate ? missEnd : toDate,
+        reason:
+          cachedDates.length === 0
+            ? `No local historical Parquet data for ${symbol}. Download from DhanHQ to run this backtest.`
+            : `Requested backtest (${fromDate} to ${toDate}) goes beyond cached ${symbol} data (${cachedMinDate} to ${cachedMaxDate}). Download missing range from DhanHQ?`,
+      });
+      return;
+    }
+
     setIsRunning(true);
     setError(null);
     try {
@@ -345,14 +377,6 @@ export function BacktestPanel() {
               className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-slate-200 hover:border-blue-500/50"
             >
               Iron Fly
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveDrawer("ingest")}
-              className="inline-flex items-center gap-1 rounded border border-blue-500/40 bg-blue-600/20 px-2.5 py-1 font-medium text-blue-200 hover:bg-blue-600/35"
-            >
-              <Download className="h-3 w-3" />
-              Download History
             </button>
           </div>
         </div>

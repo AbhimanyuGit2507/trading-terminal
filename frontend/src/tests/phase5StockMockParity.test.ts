@@ -128,4 +128,26 @@ describe("Phase 5: Dark-Mode Lock, StockMock 5-Mode Navigation & Clean Offline S
     expect(cur.pcr).toBe(0.76);
     expect(cur.maxPain).toBe(52400);
   });
+
+  it("opens Historical Data download modal ONLY with contextual prompt when requested dates go beyond local cache", () => {
+    const ui = useUiStore.getState();
+    ui.setActiveDrawer(null);
+    expect(useUiStore.getState().ingestPrompt).toBeNull();
+
+    ui.openIngestPrompt({
+      symbol: "NIFTY",
+      fromDate: "2026-10-18",
+      toDate: "2026-11-17",
+      reason: "Requested historical replay beyond cached NIFTY window (2026-11-18 to 2026-11-27).",
+    });
+
+    const opened = useUiStore.getState();
+    expect(opened.activeDrawer).toBe("ingest");
+    expect(opened.ingestPrompt?.fromDate).toBe("2026-10-18");
+    expect(opened.ingestPrompt?.toDate).toBe("2026-11-17");
+
+    opened.setActiveDrawer(null);
+    expect(useUiStore.getState().activeDrawer).toBeNull();
+    expect(useUiStore.getState().ingestPrompt).toBeNull();
+  });
 });

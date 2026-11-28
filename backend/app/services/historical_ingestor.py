@@ -143,7 +143,7 @@ def write_parquet_partitions(
                     SELECT * FROM (
                         SELECT *, 1 AS _prio FROM incoming
                         UNION ALL
-                        SELECT *, 2 AS _prio FROM read_parquet('{existing_sql}')
+                        SELECT *, 2 AS _prio FROM read_parquet('{existing_sql}', hive_partitioning=false)
                     )
                     QUALIFY ROW_NUMBER() OVER (
                         PARTITION BY timestamp_ist, expiry, strike, option_type

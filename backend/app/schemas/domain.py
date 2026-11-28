@@ -401,6 +401,10 @@ class SimulatorStepResponse(BaseModel):
     new_as_of: datetime
     data_source: Literal["parquet", "mock_fallback"] = "parquet"
     end_of_data: bool = False
+    requires_download: bool = False
+    requested_date: date | None = None
+    min_available_date: date | None = None
+    max_available_date: date | None = None
     chain: OptionChainSnapshotSchema
     leg_quotes: dict[str, LegQuoteSchema]
     settled_legs: list[SettledLegEventSchema] = Field(default_factory=list)

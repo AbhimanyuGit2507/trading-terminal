@@ -2068,6 +2068,17 @@ export interface components {
              * @default false
              */
             end_of_data: boolean;
+            /**
+             * Requires Download
+             * @default false
+             */
+            requires_download: boolean;
+            /** Requested Date */
+            requested_date?: string | null;
+            /** Min Available Date */
+            min_available_date?: string | null;
+            /** Max Available Date */
+            max_available_date?: string | null;
             chain: components["schemas"]["OptionChainSnapshotSchema"];
             /** Leg Quotes */
             leg_quotes: {

@@ -7,7 +7,6 @@ import {
   ChevronRight,
   ChevronsLeft,
   Crosshair,
-  Download,
   KeyRound,
   Minus,
   Plus,
@@ -425,10 +424,10 @@ export function OptionChainTable() {
       {strikes.length === 0 && !isLoadingChain ? (
         <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
           <p className="text-sm font-semibold text-slate-200">
-            No Live or Historical Option Chain Loaded for {symbol}
+            No Live Option Chain Loaded for {symbol}
           </p>
           <p className="max-w-md text-xs text-slate-400">
-            Dummy randomized data generation is disabled. Connect your DhanHQ v2 API token for live exchange chains or download historical expired options data from DhanHQ into DuckDB Parquet.
+            Recent NIFTY history is cached locally. For live exchange chains or {symbol} strikes, connect your DhanHQ v2 API token.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
@@ -438,14 +437,6 @@ export function OptionChainTable() {
             >
               <KeyRound className="h-3.5 w-3.5" />
               <span>Connect DhanHQ Token</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveDrawer("ingest")}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Download Historical Data</span>
             </button>
           </div>
         </div>

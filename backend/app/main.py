@@ -40,6 +40,7 @@ from app.core.logging_config import configure_logging
 from app.db.session import AsyncSessionLocal, engine, get_db_session
 from app.providers.dhan_broker import DhanBrokerError, resolve_dhan_env
 from app.services.dhan_auth import DhanAuthError
+from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
 from app.services.risk_guard import is_market_hours_ist
 
 configure_logging()
@@ -95,6 +96,13 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         except (OSError, SQLAlchemyError) as exc:
             logger.warning("Skipping startup DB state load: %s", exc)
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
+        asyncio.create_task(
+            ensure_recent_nifty_parquet(
+                parquet_dir=settings.parquet_data_dir,
+                client_id=str(token_mgr.client_id or ""),
+                access_token=str(token_mgr.access_token or ""),
+            )
+        )
         logger.info(
             "Startup complete | execution_mode=%s feed_mode=%s kill_switch=%s market_source=%s",
             risk_guard.active_execution_mode,

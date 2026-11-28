@@ -1,6 +1,6 @@
 "use client";
 
-import { Calendar, Clock, Database, Download, Pause, Play } from "lucide-react";
+import { Calendar, Clock, Database, Pause, Play } from "lucide-react";
 import type { SimulatorStepSize } from "@/lib/api/types";
 import { useMarketStore } from "@/stores/marketStore";
 import { type PlaybackSpeed, useSimulatorStore } from "@/stores/simulatorStore";
@@ -21,7 +21,6 @@ function stepLabel(s: SimulatorStepSize): string {
 
 export function SimulatorBar() {
   const navMode = useUiStore((s) => s.navMode);
-  const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
 
   const mode = useSimulatorStore((s) => s.mode);
   const simDatetimeIso = useSimulatorStore((s) => s.simDatetimeIso);
@@ -34,6 +33,7 @@ export function SimulatorBar() {
   const isStepping = useSimulatorStore((s) => s.isStepping);
   const stepTime = useSimulatorStore((s) => s.stepTime);
   const jumpToDateTime = useSimulatorStore((s) => s.jumpToDateTime);
+  const promptBeyondCache = useSimulatorStore((s) => s.promptBeyondCache);
   const togglePlay = useSimulatorStore((s) => s.togglePlay);
   const setPlaybackSpeed = useSimulatorStore((s) => s.setPlaybackSpeed);
   const setAutoStepSize = useSimulatorStore((s) => s.setAutoStepSize);
@@ -88,7 +88,13 @@ export function SimulatorBar() {
               <select
                 aria-label="Replay Date"
                 value={availableDates.includes(currentDatePart) ? currentDatePart : availableDates[0]}
-                onChange={(e) => jumpParts(e.target.value, currentHourPart, currentMinPart)}
+                onChange={(e) => {
+                  if (e.target.value === "__BEYOND__") {
+                    promptBeyondCache();
+                    return;
+                  }
+                  jumpParts(e.target.value, currentHourPart, currentMinPart);
+                }}
                 disabled={isStepping}
                 className="bg-transparent font-mono text-xs font-semibold text-white focus:outline-none"
               >
@@ -97,6 +103,9 @@ export function SimulatorBar() {
                     {d} {expirySet.has(d) ? "(Exp)" : ""}
                   </option>
                 ))}
+                <option value="__BEYOND__" className="bg-[#0b101b] text-blue-300">
+                  Go Earlier / Download Older…
+                </option>
               </select>
             ) : (
               <input
@@ -213,17 +222,8 @@ export function SimulatorBar() {
             }`}
           >
             <Database className="h-3 w-3" />
-            <span>{dataSource === "parquet" ? "Dhan Parquet 1m" : "No Historical Data"}</span>
+            <span>{dataSource === "parquet" ? "Dhan Parquet 1m" : "No Cached Range"}</span>
           </span>
-
-          <button
-            type="button"
-            onClick={() => setActiveDrawer("ingest")}
-            className="inline-flex items-center gap-1 rounded border border-blue-500/40 bg-blue-500/15 px-2.5 py-1 text-[11px] font-semibold text-blue-300 hover:bg-blue-500/25"
-          >
-            <Download className="h-3 w-3" />
-            <span>Download History</span>
-          </button>
         </div>
       </div>
     </section>

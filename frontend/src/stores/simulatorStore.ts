@@ -7,15 +7,25 @@ import {
 import type { IndexSymbol, SimulatorStepSize } from "@/lib/api/types";
 import { useMarketStore } from "./marketStore";
 import { getEffectiveLegs, useStrategyStore } from "./strategyStore";
+import { useUiStore } from "./uiStore";
 
 export type AppMode = "builder" | "simulator";
 export type PlaybackSpeed = 1 | 2 | 5 | 10;
+
+function shiftIsoDate(dateStr: string, deltaDays: number): string {
+  const parts = dateStr.split("-").map(Number);
+  if (parts.length !== 3) return dateStr;
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
 
 export interface SimulatorState {
   mode: AppMode;
   simDatetimeIso: string;
   availableDates: string[];
   expiryDates: string[];
+  minDate: string | null;
+  maxDate: string | null;
   dataSource: "parquet" | "mock_fallback";
   endOfData: boolean;
   isPlaying: boolean;
@@ -32,6 +42,7 @@ export interface SimulatorState {
   togglePlay: () => void;
   stopPlay: () => void;
   loadAvailableDates: (symbol: IndexSymbol) => Promise<string[]>;
+  promptBeyondCache: (requestedDate?: string) => void;
   jumpToDateTime: (targetIso: string) => Promise<void>;
   stepTime: (step: SimulatorStepSize) => Promise<void>;
 }
@@ -41,6 +52,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
   simDatetimeIso: "",
   availableDates: [],
   expiryDates: [],
+  minDate: null,
+  maxDate: null,
   dataSource: "parquet",
   endOfData: false,
   isPlaying: false,
@@ -90,6 +103,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       set({
         availableDates: res.dates,
         expiryDates: res.expiry_dates,
+        minDate: res.min_date ?? (res.dates[0] ?? null),
+        maxDate: res.max_date ?? (res.dates[res.dates.length - 1] ?? null),
         dataSource: res.data_source,
         isLoadingDates: false,
       });
@@ -98,6 +113,24 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       set({ isLoadingDates: false });
       return [];
     }
+  },
+
+  promptBeyondCache: (requestedDate) => {
+    const market = useMarketStore.getState();
+    const { minDate, maxDate } = get();
+    const toDate = minDate ? shiftIsoDate(minDate, -1) : new Date().toISOString().slice(0, 10);
+    const fromDate = requestedDate && requestedDate < toDate
+      ? requestedDate
+      : shiftIsoDate(toDate, -30);
+    const reason = minDate && maxDate
+      ? `Requested historical replay beyond cached ${market.symbol} window (${minDate} to ${maxDate}). Download older candles from DhanHQ?`
+      : `No local historical Parquet data cached for ${market.symbol}. Download from DhanHQ?`;
+    useUiStore.getState().openIngestPrompt({
+      symbol: market.symbol,
+      fromDate,
+      toDate,
+      reason,
+    });
   },
 
   jumpToDateTime: async (targetIso) => {
@@ -131,6 +164,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
         targetSpot: res.chain.spot,
         targetDatetimeIso: res.new_as_of,
       });
+      if (res.requires_download) {
+        get().promptBeyondCache(res.requested_date ?? targetIso.slice(0, 10));
+      }
     } catch (err) {
       set({
         isStepping: false,
@@ -179,6 +215,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
         targetSpot: res.chain.spot,
         targetDatetimeIso: res.new_as_of,
       });
+      if (res.requires_download) {
+        get().promptBeyondCache(res.requested_date ?? curIso.slice(0, 10));
+      }
     } catch (err) {
       set({
         isStepping: false,

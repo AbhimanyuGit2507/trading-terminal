@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { IndexSymbol } from "@/lib/api/types";
 
 export type ThemeMode = "dark";
 export type PnlUnit = "INR" | "POINTS";
@@ -15,6 +16,13 @@ export type PayoffRightTab =
   | "table"
   | "greeks";
 export type ChartsSubTab = "rolling_straddle" | "oi_profile" | "iv_skew";
+
+export interface IngestPromptContext {
+  symbol: IndexSymbol;
+  fromDate: string;
+  toDate: string;
+  reason: string;
+}
 
 export interface ChartOverlaysState {
   expiryPayoff: boolean;
@@ -59,6 +67,7 @@ export interface UiState {
   strikeWindow: StrikeWindow;
   defaultLots: number;
   activeDrawer: ActiveDrawer;
+  ingestPrompt: IngestPromptContext | null;
   partialExitLegId: string | null;
   liveOrderTicketOpen: boolean;
   liveModeConfirmOpen: boolean;
@@ -79,6 +88,7 @@ export interface UiState {
   setStrikeWindow: (win: StrikeWindow) => void;
   setDefaultLots: (lots: number) => void;
   setActiveDrawer: (drawer: ActiveDrawer) => void;
+  openIngestPrompt: (prompt: IngestPromptContext) => void;
   openPartialExitModal: (legId: string | null) => void;
   setLiveOrderTicketOpen: (open: boolean) => void;
   setLiveModeConfirmOpen: (open: boolean) => void;
@@ -110,6 +120,7 @@ export const useUiStore = create<UiState>((set) => ({
   strikeWindow: 15,
   defaultLots: 1,
   activeDrawer: null,
+  ingestPrompt: null,
   partialExitLegId: null,
   liveOrderTicketOpen: false,
   liveModeConfirmOpen: false,
@@ -145,7 +156,13 @@ export const useUiStore = create<UiState>((set) => ({
   setDisplayQtyMode: (displayQtyMode) => set({ displayQtyMode }),
   setStrikeWindow: (strikeWindow) => set({ strikeWindow }),
   setDefaultLots: (lots) => set({ defaultLots: Math.max(1, Math.floor(lots)) }),
-  setActiveDrawer: (activeDrawer) => set({ activeDrawer }),
+  setActiveDrawer: (activeDrawer) =>
+    set((s) => ({
+      activeDrawer,
+      ingestPrompt: activeDrawer === null ? null : s.ingestPrompt,
+    })),
+  openIngestPrompt: (ingestPrompt) =>
+    set({ ingestPrompt, activeDrawer: "ingest" }),
   openPartialExitModal: (partialExitLegId) => set({ partialExitLegId }),
   setLiveOrderTicketOpen: (liveOrderTicketOpen) => set({ liveOrderTicketOpen }),
   setLiveModeConfirmOpen: (liveModeConfirmOpen) => set({ liveModeConfirmOpen }),

@@ -5136,6 +5136,47 @@
             "title": "End Of Data",
             "default": false
           },
+          "requires_download": {
+            "type": "boolean",
+            "title": "Requires Download",
+            "default": false
+          },
+          "requested_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Date"
+          },
+          "min_available_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Available Date"
+          },
+          "max_available_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Available Date"
+          },
           "chain": {
             "$ref": "#/components/schemas/OptionChainSnapshotSchema"
           },

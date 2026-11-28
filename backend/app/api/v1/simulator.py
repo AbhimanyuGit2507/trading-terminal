@@ -374,11 +374,21 @@ async def jump_simulator(
     hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
     mock_provider: MarketDataProvider = Depends(get_market_provider),
 ) -> SimulatorStepResponse:
-    target_ist = _clamp_session_bar(to_ist(req.target_dt))
+    req_ist = _clamp_session_bar(to_ist(req.target_dt))
+    req_date = req_ist.date()
     avail_dates = hist_provider.get_available_dates(req.symbol)
+    today_ist = datetime.now(IST).date()
+
+    requires_download = (
+        not avail_dates
+        or req_date < avail_dates[0]
+        or (req_date > avail_dates[-1] and is_trading_day(req_date) and req_date <= today_ist)
+    )
+
     end_of_data = False
+    target_ist = req_ist
     if avail_dates:
-        target_ist, end_of_data = _snap_to_available_date(target_ist, avail_dates, direction=1)
+        target_ist, end_of_data = _snap_to_available_date(req_ist, avail_dates, direction=1)
 
     try:
         snap, leg_quotes, data_source = await _load_snapshot_and_quotes(
@@ -398,6 +408,10 @@ async def jump_simulator(
         new_as_of=target_ist,
         data_source=data_source,  # type: ignore[arg-type]
         end_of_data=end_of_data,
+        requires_download=requires_download,
+        requested_date=req_date if requires_download else None,
+        min_available_date=avail_dates[0] if avail_dates else None,
+        max_available_date=avail_dates[-1] if avail_dates else None,
         chain=snap,
         leg_quotes=leg_quotes,
         settled_legs=[],
@@ -417,10 +431,19 @@ async def step_simulator(
     direction = -1 if req.step.startswith("-") else 1
 
     avail_dates = hist_provider.get_available_dates(req.symbol)
+    today_ist = datetime.now(IST).date()
     end_of_data = False
     new_ist = raw_new_ist
-    if avail_dates:
+    requires_download = False
+    if not avail_dates:
+        requires_download = True
+    else:
         new_ist, end_of_data = _snap_to_available_date(raw_new_ist, avail_dates, direction=direction)
+        raw_d = raw_new_ist.date()
+        if (direction < 0 and raw_d < avail_dates[0]) or (
+            direction > 0 and raw_d > avail_dates[-1] and is_trading_day(raw_d) and raw_d <= today_ist
+        ):
+            requires_download = True
 
     try:
         snap, leg_quotes, data_source = await _load_snapshot_and_quotes(
@@ -453,6 +476,10 @@ async def step_simulator(
         new_as_of=new_ist,
         data_source=data_source,  # type: ignore[arg-type]
         end_of_data=end_of_data,
+        requires_download=requires_download,
+        requested_date=raw_new_ist.date() if requires_download else None,
+        min_available_date=avail_dates[0] if avail_dates else None,
+        max_available_date=avail_dates[-1] if avail_dates else None,
         chain=snap,
         leg_quotes=leg_quotes,
         settled_legs=settled_legs,

@@ -161,6 +161,23 @@ def test_simulator_mtm_and_auto_expiry_settlement(tmp_path: Path) -> None:
             orders = client.get("/api/v1/orders").json()
             assert len(orders) == 2
             assert all(o["action"] == "SETTLED_AT_EXPIRY" for o in orders)
+
+            # Stepping backward before min_available_date requests historical download
+            r_back = client.post(
+                "/api/v1/simulator/step",
+                json={
+                    "symbol": "NIFTY",
+                    "current_as_of": datetime(2026, 11, 23, 9, 15, tzinfo=IST).isoformat(),
+                    "step": "-1d",
+                    "chain_expiry": exp.isoformat(),
+                    "active_contracts": [],
+                    "open_legs": [],
+                },
+            )
+            assert r_back.status_code == 200
+            back_data = r_back.json()
+            assert back_data["requires_download"] is True
+            assert back_data["min_available_date"] == "2026-11-23"
     finally:
         app.dependency_overrides.clear()
         asyncio.run(engine.dispose())

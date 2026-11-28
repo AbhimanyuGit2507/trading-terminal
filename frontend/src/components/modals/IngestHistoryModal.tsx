@@ -13,21 +13,28 @@ const SYMBOLS: IndexSymbol[] = ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"];
 export function IngestHistoryModal() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const activeDrawer = useUiStore((s) => s.activeDrawer);
+  const ingestPrompt = useUiStore((s) => s.ingestPrompt);
   const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
   const currentSymbol = useMarketStore((s) => s.symbol);
   const loadAvailableDates = useSimulatorStore((s) => s.loadAvailableDates);
 
   const isOpen = activeDrawer === "ingest";
   const [symbol, setSymbol] = useState<IndexSymbol>(currentSymbol);
-  const [fromDate, setFromDate] = useState("2026-10-01");
-  const [toDate, setToDate] = useState("2026-11-25");
+  const [fromDate, setFromDate] = useState("2026-10-18");
+  const [toDate, setToDate] = useState("2026-11-17");
   const [expiryFlag, setExpiryFlag] = useState<"WEEK" | "MONTH">("WEEK");
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
 
   useEffect(() => {
-    setSymbol(currentSymbol);
-  }, [currentSymbol]);
+    if (ingestPrompt) {
+      setSymbol(ingestPrompt.symbol);
+      setFromDate(ingestPrompt.fromDate);
+      setToDate(ingestPrompt.toDate);
+    } else {
+      setSymbol(currentSymbol);
+    }
+  }, [currentSymbol, ingestPrompt]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -103,9 +110,15 @@ export function IngestHistoryModal() {
       </div>
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 px-5 py-4 text-xs">
-        <p className="text-slate-400">
-          Pulls real 1-minute expired option candles from DhanHQ <code className="text-slate-200">/v2/charts/rollingoption</code> into local DuckDB Parquet for Simulator, Backtest, &amp; Charts.
-        </p>
+        {ingestPrompt?.reason ? (
+          <div className="rounded border border-amber-500/40 bg-amber-950/30 px-3 py-2 text-amber-200">
+            {ingestPrompt.reason}
+          </div>
+        ) : (
+          <p className="text-slate-400">
+            Pulls real 1-minute expired option candles from DhanHQ <code className="text-slate-200">/v2/charts/rollingoption</code> into local DuckDB Parquet for dates beyond the local recent cache.
+          </p>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <div>

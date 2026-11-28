@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_dhan_broker, get_risk_guard, get_token_manager
+from app.core.config import get_settings
 from app.db.session import get_db_session
 from app.providers.dhan_broker import DhanBrokerError, DhanExecutionProvider
 from app.schemas.domain import (
@@ -20,6 +22,7 @@ from app.schemas.domain import (
     FundLimitResponse,
 )
 from app.services.dhan_auth import DhanAuthError, DhanTokenManager
+from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
 from app.services.risk_guard import RiskGuardService
 
 router = APIRouter(prefix="/broker/dhan", tags=["broker"])
@@ -40,6 +43,19 @@ async def get_dhan_status(
     return manager.get_status()
 
 
+def _schedule_recent_nifty_sync(manager: DhanTokenManager) -> None:
+    if manager.has_live_credentials():
+        settings = get_settings()
+        asyncio.create_task(
+            ensure_recent_nifty_parquet(
+                parquet_dir=settings.parquet_data_dir,
+                client_id=str(manager.client_id or ""),
+                access_token=str(manager.access_token or ""),
+                force_dhan_sync=True,
+            )
+        )
+
+
 @router.post("/token", response_model=DhanStatusResponse)
 async def save_dhan_token(
     req: DhanTokenSaveRequest,
@@ -47,11 +63,13 @@ async def save_dhan_token(
     manager: DhanTokenManager = Depends(get_token_manager),
 ) -> DhanStatusResponse:
     try:
-        return await manager.validate_and_save_token(
+        status = await manager.validate_and_save_token(
             session=session,
             client_id=req.client_id,
             access_token=req.access_token,
         )
+        _schedule_recent_nifty_sync(manager)
+        return status
     except DhanAuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -62,7 +80,9 @@ async def renew_dhan_token(
     manager: DhanTokenManager = Depends(get_token_manager),
 ) -> DhanStatusResponse:
     try:
-        return await manager.renew_active_token(session=session)
+        status = await manager.renew_active_token(session=session)
+        _schedule_recent_nifty_sync(manager)
+        return status
     except DhanAuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -74,12 +94,14 @@ async def generate_dhan_totp_token(
     manager: DhanTokenManager = Depends(get_token_manager),
 ) -> DhanStatusResponse:
     try:
-        return await manager.generate_totp_token(
+        status = await manager.generate_totp_token(
             session=session,
             client_id=req.client_id,
             pin=req.pin,
             totp=req.totp,
         )
+        _schedule_recent_nifty_sync(manager)
+        return status
     except DhanAuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

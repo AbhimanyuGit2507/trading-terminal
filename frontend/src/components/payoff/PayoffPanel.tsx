@@ -127,6 +127,7 @@ export function PayoffPanel() {
   const toggleChartOverlay = useUiStore((s) => s.toggleChartOverlay);
   const defaultLots = useUiStore((s) => s.defaultLots);
   const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
+  const openIngestPrompt = useUiStore((s) => s.openIngestPrompt);
 
   // Main Payoff ECharts instance
   const chartElRef = useRef<HTMLDivElement | null>(null);
@@ -1097,7 +1098,7 @@ export function PayoffPanel() {
                 <LineChart className="h-7 w-7 text-slate-600" />
                 <p className="max-w-md text-xs text-slate-300">
                   {spot <= 0
-                    ? "No live or downloaded market data loaded yet. Connect DhanHQ or download historical Parquet data, then select legs to render payoff."
+                    ? `No live feed active for ${symbol}. Connect your DhanHQ v2 token or switch to cached NIFTY to build and analyze strategies.`
                     : "Add an option or futures leg from the Option Chain or choose a Strategy Preset above to view your live payoff diagram."}
                 </p>
                 {spot <= 0 && (
@@ -1108,13 +1109,6 @@ export function PayoffPanel() {
                       className="rounded border border-blue-500/40 bg-blue-600/20 px-2.5 py-1 text-[11px] font-semibold text-blue-200 hover:bg-blue-600/30"
                     >
                       Connect Dhan API
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveDrawer("ingest")}
-                      className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
-                    >
-                      Download History
                     </button>
                   </div>
                 )}
@@ -1210,10 +1204,17 @@ export function PayoffPanel() {
                   {!subLoading && rightTab !== "oi" && (
                     <button
                       type="button"
-                      onClick={() => setActiveDrawer("ingest")}
+                      onClick={() =>
+                        openIngestPrompt({
+                          symbol,
+                          fromDate: tradeDateStr,
+                          toDate: tradeDateStr,
+                          reason: `No 1-minute data cached for ${symbol} on ${tradeDateStr}. Download historical candles from DhanHQ?`,
+                        })
+                      }
                       className="rounded border border-blue-500/40 bg-blue-600/20 px-2.5 py-1 text-[11px] font-semibold text-blue-200 hover:bg-blue-600/30"
                     >
-                      Download History
+                      Download {tradeDateStr} History
                     </button>
                   )}
                 </div>

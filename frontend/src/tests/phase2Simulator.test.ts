@@ -159,6 +159,7 @@ describe("Phase 2 Simulator Store: Clock Step, Auto-Settlement, and Mode Isolati
       new_as_of: "2026-11-25T09:15:00+05:30",
       data_source: "parquet",
       end_of_data: false,
+      requires_download: false,
       chain: makeSnapshot("2026-11-25T09:15:00+05:30", 24420, 140),
       leg_quotes: {
         "NSE_FNO:NIFTY:2026-11-23:24350:CE": {
