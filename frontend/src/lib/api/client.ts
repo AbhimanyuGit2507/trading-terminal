@@ -1,3 +1,4 @@
+import { logUiEvent } from "@/lib/devLogger";
 import type {
   AvailableDatesResponse,
   BatchOrderRequest,
@@ -34,14 +35,29 @@ const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-    cache: "no-store",
-  });
+  const started = typeof performance !== "undefined" ? performance.now() : 0;
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+      cache: "no-store",
+    });
+  } catch (networkErr) {
+    logUiEvent(
+      "API",
+      `Network failure on ${init?.method ?? "GET"} ${path}: ${
+        networkErr instanceof Error ? networkErr.message : String(networkErr)
+      }`,
+      "error"
+    );
+    throw networkErr;
+  }
+
+  const elapsedMs = typeof performance !== "undefined" ? performance.now() - started : 0;
   if (!res.ok) {
     let message = `HTTP ${res.status}`;
     try {
@@ -52,7 +68,19 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // ignore non-json body
     }
+    logUiEvent(
+      "API",
+      `${init?.method ?? "GET"} ${path} failed (${res.status}) in ${elapsedMs.toFixed(0)}ms: ${message}`,
+      res.status >= 500 ? "error" : "warn"
+    );
     throw new Error(message);
+  }
+  if (elapsedMs >= 500) {
+    logUiEvent(
+      "API",
+      `Slow response ${init?.method ?? "GET"} ${path} (${elapsedMs.toFixed(0)}ms)`,
+      "warn"
+    );
   }
   if (res.status === 204) {
     return undefined as T;

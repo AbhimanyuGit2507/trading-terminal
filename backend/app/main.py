@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
+import time
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -22,12 +25,15 @@ from app.api.deps import (
 from app.api.v1 import analytics, broker, market, orders, risk, simulator, strategies, system
 from app.api.ws import router as ws_router
 from app.core.config import get_settings
+from app.core.logging_config import configure_logging
 from app.db.session import AsyncSessionLocal, engine, get_db_session
 from app.providers.dhan_broker import DhanBrokerError, resolve_dhan_env
 from app.services.dhan_auth import DhanAuthError
 from app.services.risk_guard import is_market_hours_ist
 
+configure_logging()
 logger = logging.getLogger(__name__)
+access_logger = logging.getLogger("app.access")
 settings = get_settings()
 
 
@@ -78,6 +84,13 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         except (OSError, SQLAlchemyError) as exc:
             logger.warning("Skipping startup DB state load: %s", exc)
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
+        logger.info(
+            "Startup complete | execution_mode=%s feed_mode=%s kill_switch=%s market_source=%s",
+            risk_guard.active_execution_mode,
+            token_mgr.get_status().mode,
+            risk_guard.daily_kill_switch_active,
+            settings.market_data_source,
+        )
 
     yield
 
@@ -104,6 +117,51 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def detailed_request_logging_middleware(request: Request, call_next) -> Response:
+    req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:8]
+    start = time.perf_counter()
+    path = request.url.path
+    query = f"?{request.url.query}" if request.url.query else ""
+    try:
+        response: Response = await call_next(request)
+    except Exception:
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        access_logger.exception(
+            "req=%s %s %s%s -> 500 UNHANDLED ERROR (%.1fms)",
+            req_id,
+            request.method,
+            path,
+            query,
+            elapsed_ms,
+        )
+        raise
+
+    elapsed_ms = (time.perf_counter() - start) * 1000.0
+    response.headers["X-Request-ID"] = req_id
+    verbose = os.getenv("DEV_VERBOSE_LOGS", "0") == "1"
+
+    # Skip noisy /api/v1/system/client-log echo and healthy rapid /health pings unless verbose
+    if path == "/api/v1/system/client-log":
+        return response
+    if path == "/health" and response.status_code < 400 and not verbose:
+        return response
+
+    line = (
+        f"req={req_id} {request.method} {path}{query} -> "
+        f"{response.status_code} ({elapsed_ms:.1f}ms)"
+    )
+    if response.status_code >= 500:
+        access_logger.error(line)
+    elif response.status_code >= 400:
+        access_logger.warning(line)
+    elif elapsed_ms >= 250.0:
+        access_logger.warning("SLOW %s", line)
+    else:
+        access_logger.info(line)
+    return response
 
 
 @app.get("/health")

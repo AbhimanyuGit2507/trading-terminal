@@ -1,3 +1,4 @@
+import { logUiEvent } from "@/lib/devLogger";
 import type { IndexSymbol, WsSubscribeMessage, WsTickFrame } from "./types";
 
 const DEFAULT_WS_URL =
@@ -41,6 +42,7 @@ export class MarketStreamClient {
 
     ws.onopen = () => {
       this.opts.onStatusChange("connected");
+      logUiEvent("WS", `Stream connected (${DEFAULT_WS_URL})`, "info");
       this.startFlushLoop();
       if (this.currentSub) {
         this.sendRaw(this.currentSub);
@@ -63,6 +65,7 @@ export class MarketStreamClient {
       this.ws = null;
       this.opts.onStatusChange("disconnected");
       if (!this.closedByCaller) {
+        logUiEvent("WS", "Stream disconnected — retrying in 1.5s", "warn");
         this.reconnectTimer = setTimeout(() => this.connect(), 1500);
       }
     };

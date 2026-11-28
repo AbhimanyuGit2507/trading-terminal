@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { logUiEvent } from "@/lib/devLogger";
 import {
   getDhanFunds,
   getEgressIp,
@@ -111,6 +112,11 @@ export const useRiskStore = create<RiskStoreState>((set, get) => ({
     set({ lastRiskError: null });
     try {
       const next = await switchExecutionMode({ mode: targetMode, confirmed });
+      logUiEvent(
+        "MODE",
+        `Switched trading mode -> ${next.active_execution_mode}`,
+        next.active_execution_mode === "DHAN_LIVE" ? "warn" : "info"
+      );
       set({
         riskState: next,
         executionMode: next.active_execution_mode,
@@ -155,6 +161,7 @@ export const useRiskStore = create<RiskStoreState>((set, get) => ({
   armOrTriggerKillSwitch: async (reason) => {
     if (!get().isKillArmed) {
       if (armResetTimer) clearTimeout(armResetTimer);
+      logUiEvent("RISK", "Kill switch ARMED — waiting 5s for confirmation click", "warn");
       set({ isKillArmed: true, lastRiskError: null });
       armResetTimer = setTimeout(() => {
         set({ isKillArmed: false });
@@ -170,6 +177,10 @@ export const useRiskStore = create<RiskStoreState>((set, get) => ({
     set({ isKillArmed: false, isTriggeringKill: true, lastRiskError: null });
     try {
       const res = await triggerKillSwitch(reason);
+      logUiEvent("RISK", `KILL SWITCH TRIGGERED (${res.reason})`, "error", {
+        cancelled: res.cancelled_orders,
+        exited: res.exited_positions,
+      });
       await get().loadRiskState();
       set({ isTriggeringKill: false });
       return { armed: false, triggered: res };

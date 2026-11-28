@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import suppress
 from datetime import date
 
@@ -14,6 +15,7 @@ from app.core.config import get_settings
 from app.providers.base import MarketDataProvider
 from app.schemas.domain import IndexSymbol, WsSubscribeMessage, WsTickFrameSchema
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["ws"])
 
 
@@ -26,6 +28,8 @@ async def websocket_stream(
     await websocket.accept()
     settings = get_settings()
     cadence_sec = (interval_ms if interval_ms is not None else settings.ws_tick_interval_ms) / 1000.0
+    client_host = websocket.client.host if websocket.client else "unknown"
+    logger.info("WS connected from %s (cadence=%.0fms)", client_host, cadence_sec * 1000.0)
 
     state: dict[str, object] = {
         "subscribed": False,
@@ -72,11 +76,18 @@ async def websocket_stream(
                 state["active_contracts"] = msg.active_contracts
                 state["subscribed"] = True
                 sub_event.set()
+                logger.info(
+                    "WS subscribe symbol=%s expiry=%s active_contracts=%d",
+                    msg.symbol,
+                    msg.chain_expiry,
+                    len(msg.active_contracts),
+                )
             elif msg.action == "unsubscribe":
                 state["subscribed"] = False
                 sub_event.clear()
+                logger.info("WS unsubscribed (%s)", client_host)
     except WebSocketDisconnect:
-        pass
+        logger.info("WS disconnected (%s)", client_host)
     finally:
         sender_task.cancel()
         with suppress(asyncio.CancelledError):

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { evaluateAnalytics, getDhanStatus, getInstruments } from "@/lib/api/client";
 import { MarketStreamClient } from "@/lib/api/wsClient";
+import { installGlobalUiErrorHooks, logUiEvent } from "@/lib/devLogger";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -50,6 +51,8 @@ export function TerminalWorkspace() {
 
   // Hydrate persisted light/dark theme + initial market data
   useEffect(() => {
+    const uninstallHooks = installGlobalUiErrorHooks();
+    logUiEvent("BOOT", "TerminalWorkspace mounted (browser observability active)");
     hydrateThemeFromStorage();
     const onStorage = (e: StorageEvent) => {
       if (e.key === "stockmock-theme") hydrateThemeFromStorage();
@@ -86,6 +89,7 @@ export function TerminalWorkspace() {
 
     return () => {
       mounted = false;
+      uninstallHooks();
       window.removeEventListener("storage", onStorage);
     };
   }, [hydrateThemeFromStorage]);

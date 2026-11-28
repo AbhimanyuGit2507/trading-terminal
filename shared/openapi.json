@@ -1378,6 +1378,48 @@
           }
         }
       }
+    },
+    "/api/v1/system/client-log": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Ingest Client Log",
+        "description": "Bridge key browser events & uncaught errors into the unified backend terminal log.",
+        "operationId": "ingest_client_log_api_v1_system_client_log_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientLogEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientLogEventResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1811,6 +1853,54 @@
           "positions"
         ],
         "title": "BrokerReconcileResponse"
+      },
+      "ClientLogEventRequest": {
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ],
+            "title": "Level",
+            "default": "info"
+          },
+          "scope": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Scope",
+            "default": "UI"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Message"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Meta"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "ClientLogEventRequest"
+      },
+      "ClientLogEventResponse": {
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "title": "Accepted",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "ClientLogEventResponse"
       },
       "ClosedLegRecordSchema": {
         "properties": {

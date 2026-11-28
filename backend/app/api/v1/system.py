@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 import httpx
 from fastapi import APIRouter
 
 from app.core.config import get_settings
-from app.schemas.domain import EgressIpResponse
+from app.schemas.domain import ClientLogEventRequest, ClientLogEventResponse, EgressIpResponse
 
 router = APIRouter(prefix="/system", tags=["system"])
+ui_logger = logging.getLogger("app.ui")
 
 
 @router.get("/egress-ip", response_model=EgressIpResponse)
@@ -36,4 +38,20 @@ async def get_egress_ip() -> EgressIpResponse:
             checked_at=now_utc,
             error=str(exc),
         )
+
+
+@router.post("/client-log", response_model=ClientLogEventResponse)
+async def ingest_client_log(req: ClientLogEventRequest) -> ClientLogEventResponse:
+    """Bridge key browser events & uncaught errors into the unified backend terminal log."""
+    meta_str = f" | meta={req.meta}" if req.meta else ""
+    text = f"[{req.scope}] {req.message}{meta_str}"
+    if req.level == "error":
+        ui_logger.error(text)
+    elif req.level == "warn":
+        ui_logger.warning(text)
+    elif req.level == "debug":
+        ui_logger.debug(text)
+    else:
+        ui_logger.info(text)
+    return ClientLogEventResponse(accepted=True)
 

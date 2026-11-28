@@ -483,6 +483,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/client-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Client Log
+         * @description Bridge key browser events & uncaught errors into the unified backend terminal log.
+         */
+        post: operations["ingest_client_log_api_v1_system_client_log_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -645,6 +665,34 @@ export interface components {
             orders: components["schemas"]["BrokerOrderRecordSchema"][];
             /** Positions */
             positions: components["schemas"]["BrokerPositionRecordSchema"][];
+        };
+        /** ClientLogEventRequest */
+        ClientLogEventRequest: {
+            /**
+             * Level
+             * @default info
+             * @enum {string}
+             */
+            level: "debug" | "info" | "warn" | "error";
+            /**
+             * Scope
+             * @default UI
+             */
+            scope: string;
+            /** Message */
+            message: string;
+            /** Meta */
+            meta?: {
+                [key: string]: unknown;
+            };
+        };
+        /** ClientLogEventResponse */
+        ClientLogEventResponse: {
+            /**
+             * Accepted
+             * @default true
+             */
+            accepted: boolean;
         };
         /** ClosedLegRecordSchema */
         ClosedLegRecordSchema: {
@@ -2706,6 +2754,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EgressIpResponse"];
+                };
+            };
+        };
+    };
+    ingest_client_log_api_v1_system_client_log_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientLogEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientLogEventResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

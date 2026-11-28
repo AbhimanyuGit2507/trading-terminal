@@ -536,3 +536,14 @@ class EgressIpResponse(BaseModel):
     provider: str = "api.ipify.org"
     checked_at: datetime
     error: str | None = None
+
+
+class ClientLogEventRequest(BaseModel):
+    level: Literal["debug", "info", "warn", "error"] = "info"
+    scope: str = Field(default="UI", max_length=32)
+    message: str = Field(min_length=1, max_length=1000)
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class ClientLogEventResponse(BaseModel):
+    accepted: bool = True
