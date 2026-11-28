@@ -52,9 +52,9 @@ function makeStraddleLegs(): QuantLeg[] {
 }
 
 describe("Phase 1.5 UI Parity: Multiplier, Points, Payoff Table, Leg Greeks & SD Bands", () => {
-  it("keeps uiStore defaults aligned with StockMock parity (light theme, INR, graph tab, charges OFF)", () => {
+  it("keeps uiStore defaults aligned with StockMock dark-mode parity (dark theme, INR, graph tab, charges OFF)", () => {
     const ui = useUiStore.getState();
-    expect(ui.theme).toBe("light");
+    expect(ui.theme).toBe("dark");
     expect(ui.pnlUnit).toBe("INR");
     expect(ui.rightTab).toBe("graph");
     expect(ui.includeCharges).toBe(false);

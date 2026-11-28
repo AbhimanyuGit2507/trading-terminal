@@ -1,160 +1,142 @@
 "use client";
 
-import type { CSSProperties } from "react";
 import { RotateCcw } from "lucide-react";
 import { formatIstDateTime } from "@/lib/format";
-import { useMarketStore } from "@/stores/marketStore";
-import { useStrategyStore } from "@/stores/strategyStore";
 
-function sliderCssVars(min: number, max: number, val: number): CSSProperties {
-  return {
-    "--attr-min": String(min),
-    "--attr-max": String(max),
-    "--control-value": String(val),
-  } as CSSProperties;
+export interface WhatIfControlsProps {
+  spot: number;
+  targetSpot: number;
+  targetDatetimeIso: string;
+  baseDatetimeIso: string;
+  nearestExpiry: string | null;
+  ivShiftPct: number;
+  onChangeTargetSpot: (nextSpot: number) => void;
+  onChangeTargetDatetime: (nextIso: string) => void;
+  onChangeIvShift: (nextIvPct: number) => void;
+  onReset: () => void;
 }
 
-export function WhatIfControls() {
-  const spot = useMarketStore((s) => s.spot);
-  const strikeStep = useMarketStore((s) => s.strikeStep);
-  const asOfIso = useMarketStore((s) => s.asOfIso);
-  const selectedChainExpiry = useMarketStore((s) => s.selectedChainExpiry);
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
 
-  const legs = useStrategyStore((s) => s.legs);
-  const whatIf = useStrategyStore((s) => s.whatIf);
-  const setWhatIf = useStrategyStore((s) => s.setWhatIf);
-  const resetWhatIf = useStrategyStore((s) => s.resetWhatIf);
+export function WhatIfControls({
+  spot,
+  targetSpot,
+  targetDatetimeIso,
+  baseDatetimeIso,
+  nearestExpiry,
+  ivShiftPct,
+  onChangeTargetSpot,
+  onChangeTargetDatetime,
+  onChangeIvShift,
+  onReset,
+}: WhatIfControlsProps) {
+  const safeSpot = spot > 0 ? spot : 24000;
+  const minSpot = Math.round(safeSpot * 0.9);
+  const maxSpot = Math.round(safeSpot * 1.1);
+  const spotDiffPct =
+    safeSpot > 0 ? (((targetSpot - safeSpot) / safeSpot) * 100).toFixed(2) : "0.00";
 
-  const spotMin = Math.max(100, Math.round(spot * 0.88));
-  const spotMax = Math.round(spot * 1.12);
-  const spotStep = Math.max(5, Math.round(strikeStep / 2));
-  const clampedTargetSpot = Math.min(spotMax, Math.max(spotMin, whatIf.targetSpot || spot));
-
-  const openExpiries = legs
-    .filter((l) => l.enabled && l.status === "OPEN")
-    .map((l) => l.expiry)
-    .sort();
-  const targetEndExpiry = openExpiries[0] ?? selectedChainExpiry;
-
-  const baseMs = Date.parse(asOfIso) || Date.now();
-  const expMs = targetEndExpiry
-    ? Date.parse(`${targetEndExpiry}T15:30:00+05:30`)
-    : baseMs + 7 * 86400 * 1000;
-  const maxTimeMs = Math.max(baseMs + 3600 * 1000, expMs);
-  const currentTargetMs = Math.min(
-    maxTimeMs,
-    Math.max(baseMs, Date.parse(whatIf.targetDatetimeIso) || baseMs)
+  const baseMs = Date.parse(baseDatetimeIso || new Date().toISOString());
+  const expiryEndIso = nearestExpiry
+    ? `${nearestExpiry}T15:30:00+05:30`
+    : new Date(baseMs + 7 * 86_400_000).toISOString();
+  const maxMs = Math.max(baseMs + 60_000, Date.parse(expiryEndIso));
+  const curMs = clamp(
+    Date.parse(targetDatetimeIso || baseDatetimeIso) || baseMs,
+    baseMs,
+    maxMs
   );
-
-  const totalSteps = 1000;
-  const timeStepIdx =
-    maxTimeMs > baseMs
-      ? Math.round(((currentTargetMs - baseMs) / (maxTimeMs - baseMs)) * totalSteps)
-      : 0;
-
-  const spotPctMove = spot > 0 ? ((clampedTargetSpot - spot) / spot) * 100 : 0;
+  const timeProgress =
+    maxMs > baseMs ? Math.round(((curMs - baseMs) / (maxMs - baseMs)) * 100) : 0;
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#0d1422]">
-      <div className="mb-2.5 flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-          What-If Simulation Sliders
+    <div className="border-t border-slate-800 bg-[#0d1422] px-3 py-2.5 text-xs">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          What-If Target Simulator (Spot · Time Decay · IV Shift)
         </span>
         <button
           type="button"
-          onClick={() => resetWhatIf(spot, asOfIso)}
-          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+          onClick={onReset}
+          className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-slate-600 hover:text-white"
         >
-          <RotateCcw className="h-3 w-3" />
-          <span>Reset</span>
+          <RotateCcw className="h-2.5 w-2.5" />
+          Reset
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-3">
         {/* Target Spot */}
-        <div>
-          <div className="flex items-center justify-between text-xs">
-            <label htmlFor="whatif-spot" className="text-slate-600 dark:text-slate-400">
-              Target Spot
-            </label>
-            <span className="font-mono font-semibold text-slate-900 tabular-nums dark:text-slate-100">
-              {clampedTargetSpot.toLocaleString("en-IN")}{" "}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-slate-400">Target Spot</span>
+            <span className="font-mono font-semibold text-slate-100">
+              {Math.round(targetSpot)}{" "}
               <span
-                className={`text-[11px] ${
-                  spotPctMove >= 0
-                    ? "text-[#16A34A] dark:text-emerald-400"
-                    : "text-[#DC2626] dark:text-rose-400"
-                }`}
+                className={
+                  Number(spotDiffPct) >= 0 ? "text-emerald-400" : "text-rose-400"
+                }
               >
-                ({spotPctMove >= 0 ? "+" : ""}
-                {spotPctMove.toFixed(2)}%)
+                ({Number(spotDiffPct) >= 0 ? "+" : ""}
+                {spotDiffPct}%)
               </span>
             </span>
           </div>
           <input
-            id="whatif-spot"
             type="range"
-            className="whatif-slider mt-1"
-            min={spotMin}
-            max={spotMax}
-            step={spotStep}
-            value={clampedTargetSpot}
-            style={sliderCssVars(spotMin, spotMax, clampedTargetSpot)}
-            aria-valuetext={`${clampedTargetSpot} (${spotPctMove.toFixed(2)}%)`}
-            onChange={(e) => setWhatIf({ targetSpot: Number(e.target.value) })}
+            aria-label="Target Spot"
+            min={minSpot}
+            max={maxSpot}
+            step={10}
+            value={clamp(Math.round(targetSpot), minSpot, maxSpot)}
+            onChange={(e) => onChangeTargetSpot(Number(e.target.value))}
+            className="h-1.5 w-full cursor-pointer accent-blue-500"
           />
         </div>
 
-        {/* Target Date/Time */}
-        <div>
-          <div className="flex items-center justify-between text-xs">
-            <label htmlFor="whatif-time" className="text-slate-600 dark:text-slate-400">
-              Target Date / Time
-            </label>
-            <span className="font-mono text-[11px] font-medium text-blue-700 tabular-nums dark:text-sky-300">
-              {formatIstDateTime(new Date(currentTargetMs).toISOString())}
+        {/* Target Time */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-slate-400">Target Date</span>
+            <span className="font-mono text-[10px] font-medium text-slate-200">
+              {formatIstDateTime(new Date(curMs).toISOString())}
             </span>
           </div>
           <input
-            id="whatif-time"
             type="range"
-            className="whatif-slider mt-1"
+            aria-label="Target Date Progress"
             min={0}
-            max={totalSteps}
+            max={100}
             step={1}
-            value={timeStepIdx}
-            style={sliderCssVars(0, totalSteps, timeStepIdx)}
-            aria-valuetext={formatIstDateTime(new Date(currentTargetMs).toISOString())}
+            value={timeProgress}
             onChange={(e) => {
-              const idx = Number(e.target.value);
-              const nextMs = baseMs + (idx / totalSteps) * (maxTimeMs - baseMs);
-              setWhatIf({ targetDatetimeIso: new Date(nextMs).toISOString() });
+              const frac = Number(e.target.value) / 100;
+              const nextMs = Math.round(baseMs + frac * (maxMs - baseMs));
+              onChangeTargetDatetime(new Date(nextMs).toISOString());
             }}
+            className="h-1.5 w-full cursor-pointer accent-blue-500"
           />
         </div>
 
-        {/* IV Shift % */}
-        <div>
-          <div className="flex items-center justify-between text-xs">
-            <label htmlFor="whatif-iv" className="text-slate-600 dark:text-slate-400">
-              IV Shift
-            </label>
-            <span className="font-mono font-semibold text-amber-700 tabular-nums dark:text-amber-300">
-              {whatIf.ivShiftPct >= 0 ? "+" : ""}
-              {whatIf.ivShiftPct.toFixed(1)}%
+        {/* IV Shift */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-slate-400">IV Shift</span>
+            <span className="font-mono font-semibold text-slate-100">
+              {ivShiftPct >= 0 ? `+${ivShiftPct}%` : `${ivShiftPct}%`}
             </span>
           </div>
           <input
-            id="whatif-iv"
             type="range"
-            className="whatif-slider mt-1"
+            aria-label="IV Shift Percentage"
             min={-20}
-            max={30}
+            max={20}
             step={0.5}
-            value={whatIf.ivShiftPct}
-            style={sliderCssVars(-20, 30, whatIf.ivShiftPct)}
-            aria-valuetext={`${whatIf.ivShiftPct.toFixed(1)} percent`}
-            onChange={(e) => setWhatIf({ ivShiftPct: Number(e.target.value) })}
+            value={ivShiftPct}
+            onChange={(e) => onChangeIvShift(Number(e.target.value))}
+            className="h-1.5 w-full cursor-pointer accent-blue-500"
           />
         </div>
       </div>

@@ -27,6 +27,18 @@ export type BrokerPositionRecord = ApiSchemas["BrokerPositionRecordSchema"];
 export type BrokerReconcileResponse = ApiSchemas["BrokerReconcileResponse"];
 export type EgressIpResponse = ApiSchemas["EgressIpResponse"];
 
+export type HistoryIngestRequest = ApiSchemas["HistoryIngestRequest"];
+export type HistoryIngestResponse = ApiSchemas["HistoryIngestResponse"];
+export type BacktestLegRule = ApiSchemas["BacktestLegRule"];
+export type BacktestRunRequest = ApiSchemas["BacktestRunRequest"];
+export type BacktestRunResponse = ApiSchemas["BacktestRunResponse"];
+export type BacktestTradeRecord = ApiSchemas["BacktestTradeRecord"];
+export type BacktestEquityPoint = ApiSchemas["BacktestEquityPoint"];
+export type RollingStraddleResponse = ApiSchemas["RollingStraddleResponse"];
+export type OiProfileResponse = ApiSchemas["OiProfileResponse"];
+export type IntradayMtmRequest = ApiSchemas["IntradayMtmRequest"];
+export type IntradayMtmResponse = ApiSchemas["IntradayMtmResponse"];
+
 export type InstrumentSpec = ApiSchemas["InstrumentSpecSchema"];
 export type ExpiryInfo = ApiSchemas["ExpiryInfoSchema"];
 export type LegQuote = ApiSchemas["LegQuoteSchema"];

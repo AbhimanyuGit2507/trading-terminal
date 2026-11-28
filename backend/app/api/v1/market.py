@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.api.deps import get_market_provider
 from app.core.calendar import IST, to_ist
 from app.providers.base import MarketDataProvider
+from app.quant.mock_chain import compute_chain_analytics
 from app.schemas.domain import (
     ExpiryInfoSchema,
     IndexSymbol,
@@ -78,7 +79,16 @@ async def get_option_chain(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    feed_status = getattr(provider, "feed_status", "MOCK_FALLBACK")
+    feed_status = getattr(provider, "feed_status", "DISCONNECTED")
+    summary = compute_chain_analytics(
+        rows=chain.rows,
+        spot=chain.spot,
+        futures_price=chain.futures_price,
+        forward_price=chain.forward_price,
+        atm_strike=chain.atm_strike,
+        strike_step=chain.strike_step,
+        day_open=getattr(chain, "day_open", chain.spot),
+    )
     return OptionChainSnapshotSchema(
         symbol=symbol,
         exchange=chain.exchange,  # type: ignore[arg-type]
@@ -93,6 +103,19 @@ async def get_option_chain(
         strike_step=chain.strike_step,
         futures_contract_id=chain.futures_contract_id,
         feed_status=feed_status,
+        day_open=summary.day_open,
+        spot_change=summary.spot_change,
+        spot_change_pct=summary.spot_change_pct,
+        atm_strike_fut=summary.atm_strike_fut,
+        atm_strike_synth=summary.atm_strike_synth,
+        atm_iv=summary.atm_iv,
+        straddle_premium=summary.straddle_premium,
+        pcr=summary.pcr,
+        total_call_oi=summary.total_call_oi,
+        total_put_oi=summary.total_put_oi,
+        total_call_oi_change=summary.total_call_oi_change,
+        total_put_oi_change=summary.total_put_oi_change,
+        max_pain=summary.max_pain,
         expiries=[
             ExpiryInfoSchema(
                 expiry_date=e.expiry_date,

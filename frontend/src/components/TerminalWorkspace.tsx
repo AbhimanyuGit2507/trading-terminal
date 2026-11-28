@@ -1,111 +1,119 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { evaluateAnalytics, getDhanStatus, getInstruments } from "@/lib/api/client";
+import { PanelLeftOpen } from "lucide-react";
+import { useEffect, useMemo, useRef } from "react";
+import { BacktestPanel } from "@/components/backtest/BacktestPanel";
+import { StrategyBuilderPanel } from "@/components/builder/StrategyBuilderPanel";
+import { ChartsPanel } from "@/components/charts/ChartsPanel";
+import { DhanConnectModal } from "@/components/modals/DhanConnectModal";
+import { IngestHistoryModal } from "@/components/modals/IngestHistoryModal";
+import { LiveConfirmModal } from "@/components/modals/LiveConfirmModal";
+import { OrdersDrawer } from "@/components/modals/OrdersDrawer";
+import { PartialExitDialog } from "@/components/modals/PartialExitDialog";
+import { SafetyGuardModals } from "@/components/modals/SafetyGuardModals";
+import { StrategiesDrawer } from "@/components/modals/StrategiesDrawer";
+import { OptionChainFullPanel } from "@/components/option-chain/OptionChainFullPanel";
+import { OptionChainTable } from "@/components/option-chain/OptionChainTable";
+import { PayoffPanel } from "@/components/payoff/PayoffPanel";
+import { SimulatorBar } from "@/components/simulator/SimulatorBar";
+import { MarketContextStrip } from "@/components/topbar/MarketContextStrip";
+import { TopBar } from "@/components/topbar/TopBar";
+import { getDhanStatus, getInstruments } from "@/lib/api/client";
 import { MarketStreamClient } from "@/lib/api/wsClient";
-import { installGlobalUiErrorHooks, logUiEvent } from "@/lib/devLogger";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
-import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
-import { useUiStore } from "@/stores/uiStore";
-import { StrategyBuilderPanel } from "./builder/StrategyBuilderPanel";
-import { DhanConnectModal } from "./modals/DhanConnectModal";
-import { LiveConfirmModal } from "./modals/LiveConfirmModal";
-import { OrdersDrawer } from "./modals/OrdersDrawer";
-import { PartialExitDialog } from "./modals/PartialExitDialog";
-import { SafetyGuardModals } from "./modals/SafetyGuardModals";
-import { StrategiesDrawer } from "./modals/StrategiesDrawer";
-import { OptionChainTable } from "./option-chain/OptionChainTable";
-import { PayoffPanel } from "./payoff/PayoffPanel";
-import { SimulatorBar } from "./simulator/SimulatorBar";
-import { TopBar } from "./topbar/TopBar";
+import { useStrategyStore } from "@/stores/strategyStore";
+import { applyThemeToDocument, useUiStore } from "@/stores/uiStore";
 
 export function TerminalWorkspace() {
-  const wsRef = useRef<MarketStreamClient | null>(null);
-
   const symbol = useMarketStore((s) => s.symbol);
   const selectedChainExpiry = useMarketStore((s) => s.selectedChainExpiry);
-  const spot = useMarketStore((s) => s.spot);
-  const asOfIso = useMarketStore((s) => s.asOfIso);
-  const indiaVix = useMarketStore((s) => s.indiaVix);
-  const activeLegQuotes = useMarketStore((s) => s.activeLegQuotes);
   const error = useMarketStore((s) => s.error);
+  const setInstruments = useMarketStore((s) => s.setInstruments);
+  const setWsStatus = useMarketStore((s) => s.setWsStatus);
+  const setDhanStatus = useMarketStore((s) => s.setDhanStatus);
+  const applyTickFrame = useMarketStore((s) => s.applyTickFrame);
+  const loadChain = useMarketStore((s) => s.loadChain);
 
   const legs = useStrategyStore((s) => s.legs);
-  const lotMultiplier = useStrategyStore((s) => s.lotMultiplier);
-  const realizedPnl = useStrategyStore((s) => s.realizedPnl);
-  const dailyMaxLossLimit = useStrategyStore((s) => s.dailyMaxLossLimit);
-  const checkMaxLossCircuitBreaker = useStrategyStore((s) => s.checkMaxLossCircuitBreaker);
-  const setMargin = useStrategyStore((s) => s.setMargin);
-  const setIsLoadingMargin = useStrategyStore((s) => s.setIsLoadingMargin);
+  const simMode = useSimulatorStore((s) => s.mode);
+  const navMode = useUiStore((s) => s.navMode);
+  const optionChainHidden = useUiStore((s) => s.optionChainHidden);
+  const setOptionChainHidden = useUiStore((s) => s.setOptionChainHidden);
 
-  const mode = useSimulatorStore((s) => s.mode);
-  const isPlaying = useSimulatorStore((s) => s.isPlaying);
-  const playbackSpeed = useSimulatorStore((s) => s.playbackSpeed);
-  const autoStepSize = useSimulatorStore((s) => s.autoStepSize);
-  const stepTime = useSimulatorStore((s) => s.stepTime);
+  const wsRef = useRef<MarketStreamClient | null>(null);
 
-  const includeCharges = useUiStore((s) => s.includeCharges);
-  const hydrateThemeFromStorage = useUiStore((s) => s.hydrateThemeFromStorage);
+  const activeLegContractsKey = useMemo(
+    () =>
+      legs
+        .filter((l) => l.status === "OPEN")
+        .map((l) => l.contract_id)
+        .sort()
+        .join("|"),
+    [legs]
+  );
 
-  // Hydrate persisted light/dark theme + initial market data
+  // Enforce Dark Mode + initial backend bootstrap
   useEffect(() => {
-    const uninstallHooks = installGlobalUiErrorHooks();
-    logUiEvent("BOOT", "TerminalWorkspace mounted (browser observability active)");
-    hydrateThemeFromStorage();
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === "stockmock-theme") hydrateThemeFromStorage();
-    };
-    window.addEventListener("storage", onStorage);
-
+    applyThemeToDocument();
     let mounted = true;
-    const market = useMarketStore.getState();
-    const strategy = useStrategyStore.getState();
+    const risk = useRiskStore.getState();
 
-    getInstruments()
-      .then((specs) => {
-        if (mounted) market.setInstruments(specs);
-      })
-      .catch(() => undefined);
-
-    getDhanStatus()
+    void risk.loadRiskState();
+    void risk.loadEgressIp();
+    void getDhanStatus()
       .then((st) => {
-        if (mounted) market.setDhanStatus(st);
+        if (mounted) setDhanStatus(st);
       })
       .catch(() => undefined);
 
-    void useRiskStore.getState().loadRiskState();
-    void useRiskStore.getState().loadEgressIp();
+    void getInstruments()
+      .then((specs) => {
+        if (mounted) setInstruments(specs);
+      })
+      .catch(() => undefined);
 
-    market
-      .loadChain("NIFTY")
+    void loadChain("NIFTY")
       .then((snap) => {
-        if (mounted) {
-          strategy.resetWhatIf(snap.spot, snap.as_of);
+        if (mounted && snap.spot > 0) {
+          useStrategyStore.getState().resetWhatIf(snap.spot, snap.as_of);
         }
       })
       .catch(() => undefined);
 
     return () => {
       mounted = false;
-      uninstallHooks();
-      window.removeEventListener("storage", onStorage);
     };
-  }, [hydrateThemeFromStorage]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Unified coalesced WebSocket lifecycle (Builder live/mock stream)
+  // Poll Dhan status & Risk state periodically when live or connected
   useEffect(() => {
+    const timer = setInterval(() => {
+      void getDhanStatus()
+        .then((st) => setDhanStatus(st))
+        .catch(() => undefined);
+      void useRiskStore.getState().loadRiskState();
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [setDhanStatus]);
+
+  // Coalesced WebSocket stream (only outside Simulator historical replay)
+  useEffect(() => {
+    if (simMode === "simulator") {
+      if (wsRef.current) {
+        wsRef.current.disconnect();
+        wsRef.current = null;
+      }
+      setWsStatus("disconnected");
+      return;
+    }
+
     const client = new MarketStreamClient({
+      onFrame: (frame) => applyTickFrame(frame),
+      onStatusChange: (status) => setWsStatus(status),
       flushIntervalMs: 100,
-      onFrame: (frame) => {
-        if (useSimulatorStore.getState().mode === "builder") {
-          useMarketStore.getState().applyTickFrame(frame);
-        }
-      },
-      onStatusChange: (status) => {
-        useMarketStore.getState().setWsStatus(status);
-      },
     });
     wsRef.current = client;
     client.connect();
@@ -114,123 +122,75 @@ export function TerminalWorkspace() {
       client.disconnect();
       wsRef.current = null;
     };
-  }, []);
+  }, [simMode, applyTickFrame, setWsStatus]);
 
-  // Re-subscribe whenever symbol, viewed expiry, or open multi-expiry legs change
+  // Update active WS subscriptions on symbol/expiry/leg change
   useEffect(() => {
-    if (!wsRef.current || mode !== "builder" || !selectedChainExpiry) return;
-    const activeContracts = Array.from(
-      new Set(legs.filter((l) => l.status === "OPEN").map((l) => l.contract_id))
-    );
-    wsRef.current.subscribe(symbol, selectedChainExpiry, activeContracts);
-  }, [symbol, selectedChainExpiry, legs, mode]);
-
-  // Debounced backend margin estimation (/api/v1/analytics/evaluate) with lotMultiplier
-  useEffect(() => {
-    const activeLegs = getEffectiveLegs(
-      legs.filter((l) => l.enabled && l.status === "OPEN"),
-      lotMultiplier
-    );
-    if (activeLegs.length === 0) {
-      setMargin(null);
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      setIsLoadingMargin(true);
-      evaluateAnalytics({
-        symbol,
-        spot,
-        as_of: asOfIso || new Date().toISOString(),
-        legs: activeLegs,
-        realized_pnl: realizedPnl,
-        include_charges: includeCharges,
-        atm_iv: Math.max(indiaVix / 100.0, 0.08),
-      })
-        .then((res) => setMargin(res.margin))
-        .catch(() => undefined)
-        .finally(() => setIsLoadingMargin(false));
-    }, 180);
-
-    return () => clearTimeout(timer);
-  }, [
-    legs,
-    lotMultiplier,
-    symbol,
-    spot,
-    asOfIso,
-    realizedPnl,
-    includeCharges,
-    indiaVix,
-    setMargin,
-    setIsLoadingMargin,
-  ]);
-
-  // Daily Max-Loss Circuit Breaker monitor in Builder / Paper-Live mode
-  useEffect(() => {
-    if (mode !== "builder" || dailyMaxLossLimit === null) return;
-    const openLegs = getEffectiveLegs(
-      legs.filter((l) => l.status === "OPEN" && l.enabled),
-      lotMultiplier
-    );
-    if (openLegs.length === 0) return;
-    let unrealized = 0;
-    for (const leg of openLegs) {
-      const ltp = activeLegQuotes[leg.contract_id]?.ltp ?? leg.entry_price;
-      const diff = leg.side === "BUY" ? ltp - leg.entry_price : leg.entry_price - ltp;
-      unrealized += diff * leg.lots * leg.lot_size;
-    }
-    checkMaxLossCircuitBreaker(unrealized + realizedPnl);
-  }, [
-    mode,
-    dailyMaxLossLimit,
-    legs,
-    lotMultiplier,
-    activeLegQuotes,
-    realizedPnl,
-    checkMaxLossCircuitBreaker,
-  ]);
-
-  // Simulator AutoPlay loop
-  useEffect(() => {
-    if (mode !== "simulator" || !isPlaying) return;
-    const delayMs = Math.max(180, Math.round(1000 / playbackSpeed));
-    const timer = setInterval(() => {
-      void stepTime(autoStepSize);
-    }, delayMs);
-    return () => clearInterval(timer);
-  }, [mode, isPlaying, playbackSpeed, autoStepSize, stepTime]);
+    if (simMode === "simulator" || !wsRef.current) return;
+    const contracts = activeLegContractsKey
+      ? activeLegContractsKey.split("|")
+      : [];
+    wsRef.current.subscribe(symbol, selectedChainExpiry || null, contracts);
+  }, [simMode, symbol, selectedChainExpiry, activeLegContractsKey]);
 
   return (
-    <div className="min-h-screen bg-[#f4f6f9] text-slate-900 dark:bg-[#0b0f17] dark:text-slate-100">
+    <div className="min-h-screen bg-[#0b0f17] text-slate-100">
       <TopBar />
       <SimulatorBar />
+      <MarketContextStrip />
 
-      {error && (
-        <div className="mx-auto mt-3 max-w-[1680px] px-4">
-          <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-rose-500/40 dark:bg-rose-950/30 dark:text-rose-200">
-            Backend connection note: {error} (ensure FastAPI is running on port 8000)
+      <main className="mx-auto max-w-[1680px] space-y-3 p-3">
+        {error && (
+          <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
+            Backend connection error: {error}
           </div>
-        </div>
-      )}
+        )}
 
-      <main className="mx-auto grid max-w-[1680px] grid-cols-1 gap-4 p-4 xl:grid-cols-12">
-        {/* Left: 61-strike Option Chain */}
-        <div className="xl:col-span-5">
-          <OptionChainTable />
-        </div>
+        {navMode === "backtest" && <BacktestPanel />}
 
-        {/* Right: Strategy Builder + ECharts Payoff / Table / Greeks */}
-        <div className="flex flex-col gap-4 xl:col-span-7">
-          <StrategyBuilderPanel />
-          <PayoffPanel />
-        </div>
+        {navMode === "option_chain" && <OptionChainFullPanel />}
+
+        {navMode === "charts" && <ChartsPanel />}
+
+        {(navMode === "builder" || navMode === "simulator") && (
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+            {!optionChainHidden && (
+              <div className="lg:col-span-5">
+                <OptionChainTable />
+              </div>
+            )}
+
+            <div
+              className={`space-y-3 ${
+                optionChainHidden ? "lg:col-span-12" : "lg:col-span-7"
+              }`}
+            >
+              {optionChainHidden && (
+                <div className="flex justify-start">
+                  <button
+                    type="button"
+                    onClick={() => setOptionChainHidden(false)}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-blue-500/50 hover:text-white"
+                  >
+                    <PanelLeftOpen className="h-3.5 w-3.5 text-blue-400" />
+                    Show Option Chain
+                  </button>
+                </div>
+              )}
+
+              <StrategyBuilderPanel />
+              <PayoffPanel />
+            </div>
+          </div>
+        )}
       </main>
 
+      {/* Dialogs & Drawers */}
       <PartialExitDialog />
       <StrategiesDrawer />
       <OrdersDrawer />
       <DhanConnectModal />
+      <IngestHistoryModal />
       <LiveConfirmModal />
       <SafetyGuardModals />
     </div>

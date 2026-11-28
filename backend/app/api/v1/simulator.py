@@ -9,7 +9,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_historical_provider, get_market_provider
+from app.api.deps import get_historical_provider, get_market_provider, get_token_manager
 from app.core.calendar import (
     IST,
     MARKET_OPEN_IST,
@@ -18,14 +18,18 @@ from app.core.calendar import (
     is_trading_day,
     to_ist,
 )
+from app.core.config import get_settings
 from app.db.session import get_db_session
 from app.providers.base import MarketDataProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.providers.virtual_broker import VirtualSimulatorBroker
+from app.quant.mock_chain import compute_chain_analytics
 from app.schemas.domain import (
     AvailableDatesResponse,
     BatchOrderRequest,
     ExpiryInfoSchema,
+    HistoryIngestRequest,
+    HistoryIngestResponse,
     IndexSymbol,
     OptionChainRowSchema,
     OptionChainSnapshotSchema,
@@ -38,6 +42,8 @@ from app.schemas.domain import (
     SimulatorStepSize,
     StrategyLegSchema,
 )
+from app.services.dhan_auth import DhanTokenManager
+from app.services.historical_ingestor import DhanRollingOptionIngestor
 
 router = APIRouter(prefix="/simulator", tags=["simulator"])
 
@@ -45,6 +51,7 @@ LAST_BAR_IST = time(15, 29)
 SETTLEMENT_CLOCK_IST = time(15, 30)
 
 _MINUTE_STEPS: dict[SimulatorStepSize, int] = {
+    "-2h": -120,
     "-30m": -30,
     "-15m": -15,
     "-5m": -5,
@@ -53,6 +60,7 @@ _MINUTE_STEPS: dict[SimulatorStepSize, int] = {
     "+5m": 5,
     "+15m": 15,
     "+30m": 30,
+    "+2h": 120,
 }
 
 
@@ -73,6 +81,10 @@ def _clamp_session_bar(dt_ist: datetime) -> datetime:
 def advance_sim_clock(current: datetime, step: SimulatorStepSize) -> datetime:
     """Advance/rewind simulator clock respecting 09:15..15:29 IST session boundaries."""
     cur = to_ist(current).replace(second=0, microsecond=0)
+    if step == "SOD":
+        return datetime.combine(cur.date(), MARKET_OPEN_IST, tzinfo=IST)
+    if step == "EOD":
+        return datetime.combine(cur.date(), LAST_BAR_IST, tzinfo=IST)
     if step == "+1d":
         nxt_d = _shift_trading_days(cur.date(), 1)
         return _clamp_session_bar(datetime.combine(nxt_d, cur.time(), tzinfo=IST))
@@ -271,6 +283,16 @@ async def _load_snapshot_and_quotes(
         else {}
     )
 
+    summary = compute_chain_analytics(
+        rows=chain.rows,
+        spot=chain.spot,
+        futures_price=chain.futures_price,
+        forward_price=chain.forward_price,
+        atm_strike=chain.atm_strike,
+        strike_step=chain.strike_step,
+        day_open=getattr(chain, "day_open", chain.spot),
+    )
+
     snap = OptionChainSnapshotSchema(
         symbol=symbol,
         exchange=chain.exchange,  # type: ignore[arg-type]
@@ -284,6 +306,19 @@ async def _load_snapshot_and_quotes(
         lot_size=chain.lot_size,
         strike_step=chain.strike_step,
         futures_contract_id=chain.futures_contract_id,
+        day_open=summary.day_open,
+        spot_change=summary.spot_change,
+        spot_change_pct=summary.spot_change_pct,
+        atm_strike_fut=summary.atm_strike_fut,
+        atm_strike_synth=summary.atm_strike_synth,
+        atm_iv=summary.atm_iv,
+        straddle_premium=summary.straddle_premium,
+        pcr=summary.pcr,
+        total_call_oi=summary.total_call_oi,
+        total_put_oi=summary.total_put_oi,
+        total_call_oi_change=summary.total_call_oi_change,
+        total_put_oi_change=summary.total_put_oi_change,
+        max_pain=summary.max_pain,
         expiries=[
             ExpiryInfoSchema(
                 expiry_date=e.expiry_date,
@@ -422,4 +457,39 @@ async def step_simulator(
         leg_quotes=leg_quotes,
         settled_legs=settled_legs,
         realized_pnl_delta=realized_delta,
+    )
+
+
+@router.post("/ingest", response_model=HistoryIngestResponse)
+async def ingest_dhan_history(
+    req: HistoryIngestRequest,
+    token_manager: DhanTokenManager = Depends(get_token_manager),
+    hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
+) -> HistoryIngestResponse:
+    """Download real historical expired option bars from DhanHQ /charts/rollingoption into Parquet."""
+    if not token_manager.has_live_credentials():
+        raise HTTPException(
+            status_code=400,
+            detail="Connect a valid DhanHQ API token first to ingest historical expired option data.",
+        )
+
+    settings = get_settings()
+    ingestor = DhanRollingOptionIngestor(
+        client_id=str(token_manager.client_id),
+        access_token=str(token_manager.access_token),
+        parquet_dir=settings.parquet_data_dir,
+    )
+    stats = await ingestor.ingest_range(
+        symbol=req.symbol,
+        from_date=req.from_date,
+        to_date=req.to_date,
+        expiry_flag=req.expiry_flag,
+    )
+    return HistoryIngestResponse(
+        symbol=req.symbol,
+        bars_written=stats.bars_written,
+        files_written=stats.files_written,
+        iv_backfilled=stats.iv_backfilled,
+        requests_made=stats.requests_made,
+        available_dates=hist_provider.get_available_dates(req.symbol),
     )

@@ -1,9 +1,8 @@
-"""MockStaticProvider: SVI-consistent static or live-jitter Indian F&O MarketDataProvider."""
+"""Deterministic analytical Black-76 MarketDataProvider (unit tests & parity CLI)."""
 
 from __future__ import annotations
 
 import math
-import random
 from collections import defaultdict
 from datetime import date, datetime
 
@@ -37,42 +36,10 @@ from app.schemas.domain import (
 
 
 class MockStaticProvider:
-    """MarketDataProvider backed by SVI + Black-76 option chain generator.
+    """Zero-RNG deterministic MarketDataProvider for tests & theoretical Black-76 verification."""
 
-    - `deterministic=True`: returns exact reproducible prices for tests.
-    - `live_jitter=True`: applies subtle mean-reverting spot & VIX micro-oscillations
-      across consecutive ticks so Milestone 3/4 UI & WS pipelines can be stress-tested.
-    """
-
-    def __init__(
-        self,
-        deterministic: bool = True,
-        live_jitter: bool = False,
-        seed: int = 42,
-    ) -> None:
+    def __init__(self, deterministic: bool = True) -> None:
         self.deterministic = deterministic
-        self.live_jitter = live_jitter and not deterministic
-        self._rng = random.Random(seed)
-        self._spots: dict[str, float] = dict(DEFAULT_SPOTS)
-        self._vix: float = DEFAULT_VIX
-        self._tick_seq: int = 0
-
-    def _current_spot_and_vix(self, symbol: str) -> tuple[float, float]:
-        sym = symbol.upper()
-        base_spot = DEFAULT_SPOTS[sym]
-        if not self.live_jitter:
-            return base_spot, DEFAULT_VIX
-
-        cur = self._spots.get(sym, base_spot)
-        # Mean-reverting micro random walk (~0.025% std dev per tick)
-        revert = 0.04 * (base_spot - cur)
-        shock = self._rng.gauss(0.0, base_spot * 0.00025)
-        nxt = round(max(100.0, cur + revert + shock), 2)
-        self._spots[sym] = nxt
-
-        vix_revert = 0.05 * (DEFAULT_VIX - self._vix)
-        self._vix = round(max(9.0, min(40.0, self._vix + vix_revert + self._rng.gauss(0.0, 0.04))), 2)
-        return nxt, self._vix
 
     async def get_instrument_spec(
         self, symbol: str, as_of: datetime | date | None = None
@@ -93,15 +60,13 @@ class MockStaticProvider:
         if not expiries:
             raise ValueError(f"No active expiries found for {symbol}")
         chosen_expiry = expiry or expiries[0].expiry_date
-        spot_val, vix_val = self._current_spot_and_vix(symbol)
-        seed_offset = 42 if self.deterministic else (42 + (self._tick_seq % 997))
+        sym = symbol.upper()
         chain = generate_mock_option_chain(
-            symbol=symbol,
+            symbol=sym,
             expiry=chosen_expiry,
             as_of=now_ist,
-            spot_override=spot_val,
-            vix_override=vix_val,
-            seed=seed_offset,
+            spot_override=DEFAULT_SPOTS[sym],
+            vix_override=DEFAULT_VIX,
         )
         return chain, expiries
 
@@ -127,7 +92,9 @@ class MockStaticProvider:
 
             for cid, kind, strike in items:
                 if kind == "FUT":
-                    spread = max(spec.tick_size, round_to_tick(chain.futures_price * 0.0002, spec.tick_size))
+                    spread = max(
+                        spec.tick_size, round_to_tick(chain.futures_price * 0.0002, spec.tick_size)
+                    )
                     quotes[cid] = LegQuoteSchema(
                         contract_id=cid,
                         expiry=exp_date,
@@ -149,42 +116,24 @@ class MockStaticProvider:
                 assert strike is not None
                 row = by_strike.get(float(strike))
                 if row is not None:
-                    if kind == "CE":
-                        quotes[cid] = LegQuoteSchema(
-                            contract_id=cid,
-                            expiry=exp_date,
-                            strike=row.strike,
-                            option_type="CE",
-                            ltp=row.ce_ltp,
-                            bid=row.ce_bid,
-                            ask=row.ce_ask,
-                            iv=row.ce_iv,
-                            delta=row.ce_delta,
-                            gamma=row.ce_gamma,
-                            theta=row.ce_theta,
-                            vega=row.ce_vega,
-                            forward_price=chain.forward_price,
-                            updated_at=now_ist,
-                        )
-                    else:
-                        quotes[cid] = LegQuoteSchema(
-                            contract_id=cid,
-                            expiry=exp_date,
-                            strike=row.strike,
-                            option_type="PE",
-                            ltp=row.pe_ltp,
-                            bid=row.pe_bid,
-                            ask=row.pe_ask,
-                            iv=row.pe_iv,
-                            delta=row.pe_delta,
-                            gamma=row.pe_gamma,
-                            theta=row.pe_theta,
-                            vega=row.pe_vega,
-                            forward_price=chain.forward_price,
-                            updated_at=now_ist,
-                        )
+                    is_ce = kind == "CE"
+                    quotes[cid] = LegQuoteSchema(
+                        contract_id=cid,
+                        expiry=exp_date,
+                        strike=row.strike,
+                        option_type="CE" if is_ce else "PE",
+                        ltp=row.ce_ltp if is_ce else row.pe_ltp,
+                        bid=row.ce_bid if is_ce else row.pe_bid,
+                        ask=row.ce_ask if is_ce else row.pe_ask,
+                        iv=row.ce_iv if is_ce else row.pe_iv,
+                        delta=row.ce_delta if is_ce else row.pe_delta,
+                        gamma=row.ce_gamma if is_ce else row.pe_gamma,
+                        theta=row.ce_theta if is_ce else row.pe_theta,
+                        vega=row.ce_vega if is_ce else row.pe_vega,
+                        forward_price=chain.forward_price,
+                        updated_at=now_ist,
+                    )
                 else:
-                    # Fallback for far wing strikes outside +/-30 chain window
                     term_adj = 1.0 + 0.04 * math.exp(-t_years * 52.0)
                     atm_iv = (chain.india_vix / 100.0) * term_adj
                     iv_val = float(
@@ -230,7 +179,6 @@ class MockStaticProvider:
         active_contracts: list[str],
         as_of: datetime | None = None,
     ) -> WsTickFrameSchema:
-        self._tick_seq += 1
         now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
         chain, _ = await self.get_option_chain(symbol, expiry=chain_expiry, as_of=now_ist)
         leg_quotes = (
@@ -248,6 +196,9 @@ class MockStaticProvider:
             forward_price=chain.forward_price,
             india_vix=chain.india_vix,
             atm_strike=chain.atm_strike,
-            chain_deltas=[OptionChainRowSchema.model_validate(r, from_attributes=True) for r in chain.rows],
+            chain_deltas=[
+                OptionChainRowSchema.model_validate(r, from_attributes=True)
+                for r in chain.rows
+            ],
             leg_quotes=leg_quotes,
         )

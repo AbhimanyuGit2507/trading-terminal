@@ -1,7 +1,7 @@
-.PHONY: help up down migrate dev-backend dev-frontend seed-history ingest-dhan backend-test frontend-test typegen parity-check lint
+.PHONY: help up down migrate dev-backend dev-frontend ingest-dhan backend-test frontend-test typegen parity-check lint
 
 help:
-	@echo "Targets: up, down, migrate, dev-backend, dev-frontend, seed-history, ingest-dhan, backend-test, frontend-test, typegen, parity-check, lint"
+	@echo "Targets: up, down, migrate, dev-backend, dev-frontend, ingest-dhan, backend-test, frontend-test, typegen, parity-check, lint"
 
 up:
 	docker compose up -d postgres
@@ -13,13 +13,10 @@ migrate:
 	cd backend && uv run alembic upgrade head
 
 dev-backend:
-	cd backend && MOCK_LIVE_JITTER=true uv run uvicorn app.main:app --reload --port 8000
+	cd backend && uv run uvicorn app.main:app --reload --port 8000
 
 dev-frontend:
 	cd frontend && pnpm dev
-
-seed-history:
-	cd backend && uv run python scripts/seed_synthetic_history.py
 
 ingest-dhan:
 	cd backend && uv run python scripts/ingest_dhan_rolling.py --symbol $(SYMBOL) --from $(FROM) --to $(TO)

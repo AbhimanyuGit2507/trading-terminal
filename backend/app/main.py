@@ -22,7 +22,18 @@ from app.api.deps import (
     get_risk_guard,
     get_token_manager,
 )
-from app.api.v1 import analytics, broker, market, orders, risk, simulator, strategies, system
+from app.api.v1 import (
+    analytics,
+    backtest,
+    broker,
+    charts,
+    market,
+    orders,
+    risk,
+    simulator,
+    strategies,
+    system,
+)
 from app.api.ws import router as ws_router
 from app.core.config import get_settings
 from app.core.logging_config import configure_logging
@@ -179,6 +190,8 @@ async def health() -> dict[str, str | bool]:
 
 app.include_router(market.router, prefix=settings.api_v1_prefix)
 app.include_router(analytics.router, prefix=settings.api_v1_prefix)
+app.include_router(backtest.router, prefix=settings.api_v1_prefix)
+app.include_router(charts.router, prefix=settings.api_v1_prefix)
 app.include_router(orders.router, prefix=settings.api_v1_prefix)
 app.include_router(strategies.router, prefix=settings.api_v1_prefix)
 app.include_router(simulator.router, prefix=settings.api_v1_prefix)

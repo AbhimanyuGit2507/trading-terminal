@@ -1,50 +1,109 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
 import * as echarts from "echarts";
-import { formatCompactOi, formatPnl, formatShortExpiry } from "@/lib/format";
+import {
+  Activity,
+  BarChart3,
+  Crosshair,
+  LineChart,
+  PlusCircle,
+  RefreshCw,
+  Sigma,
+  Table2,
+  TrendingUp,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  evaluateAnalytics,
+  getIntradayMtm,
+  getOiProfile,
+  getRollingStraddle,
+} from "@/lib/api/client";
+import type {
+  IntradayMtmResponse,
+  OiProfileResponse,
+  OptionSide,
+  RollingStraddleResponse,
+  StrategyLeg,
+} from "@/lib/api/types";
+import {
+  formatCompactOi,
+  formatPnl,
+} from "@/lib/format";
 import {
   buildPayoffTableRows,
   computeLegGreeksBreakdown,
-  convertPnlByUnit,
   evaluatePayoff,
-  type QuantLeg,
+  greeksBlack76Scalar,
   splitSeriesForECharts,
+  timeToExpiryYears,
+  type QuantLeg,
 } from "@/lib/quant";
 import { useMarketStore } from "@/stores/marketStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
-import {
-  type ChartOverlayKey,
-  type PayoffRightTab,
-  useUiStore,
-} from "@/stores/uiStore";
+import { type PayoffRightTab, useUiStore } from "@/stores/uiStore";
 import { MetricsRibbon } from "./MetricsRibbon";
 import { WhatIfControls } from "./WhatIfControls";
 
-const OVERLAY_OPTIONS: Array<{ key: ChartOverlayKey; label: string }> = [
-  { key: "expiryPayoff", label: "Expiry Payoff" },
-  { key: "targetMtm", label: "Target (T+0)" },
-  { key: "sdBands", label: "SD Bands (1σ / 2σ)" },
-  { key: "oiOverlay", label: "OI Overlay" },
-];
+function toQuantLeg(
+  leg: StrategyLeg,
+  spot: number,
+  activeQuote?: { iv: number; forward_price?: number | null }
+): QuantLeg {
+  return {
+    leg_id: leg.leg_id,
+    symbol: leg.symbol,
+    expiry: leg.expiry,
+    option_type: leg.option_type,
+    side: leg.side,
+    lots: leg.lots,
+    lot_size: leg.lot_size,
+    entry_price: leg.entry_price,
+    entry_iv: activeQuote?.iv && activeQuote.iv > 0 ? activeQuote.iv : leg.entry_iv,
+    strike: leg.strike ?? null,
+    forward_at_base: activeQuote?.forward_price ?? spot,
+    enabled: leg.enabled,
+    status: leg.status,
+    exchange: leg.exchange ?? "NSE_FNO",
+  };
+}
 
-const RIGHT_TABS: Array<{ key: PayoffRightTab; label: string }> = [
-  { key: "graph", label: "Payoff Graph" },
-  { key: "table", label: "Payoff Table" },
-  { key: "greeks", label: "Greeks" },
+interface ChartContextMenuState {
+  x: number;
+  y: number;
+  spotAtCursor: number;
+  nearestStrike: number | null;
+}
+
+const DARK_TOOLTIP_STYLE = {
+  backgroundColor: "#0f172a",
+  borderColor: "#334155",
+  borderWidth: 1,
+  textStyle: { color: "#f8fafc", fontSize: 11 },
+};
+
+const TABS: Array<{ id: PayoffRightTab; label: string; icon: typeof LineChart }> = [
+  { id: "graph", label: "Payoff Chart", icon: LineChart },
+  { id: "strategy", label: "Strategy", icon: TrendingUp },
+  { id: "oi", label: "OI", icon: BarChart3 },
+  { id: "rolling_straddle", label: "Rolling Straddle", icon: Activity },
+  { id: "table", label: "Payoff Table", icon: Table2 },
+  { id: "greeks", label: "Greeks", icon: Sigma },
 ];
 
 export function PayoffPanel() {
-  const chartContainerRef = useRef<HTMLDivElement>(null);
-  const chartInstanceRef = useRef<echarts.ECharts | null>(null);
-
+  const symbol = useMarketStore((s) => s.symbol);
+  const exchange = useMarketStore((s) => s.exchange);
   const spot = useMarketStore((s) => s.spot);
-  const lotSize = useMarketStore((s) => s.lotSize);
   const asOfIso = useMarketStore((s) => s.asOfIso);
-  const indiaVix = useMarketStore((s) => s.indiaVix);
-  const activeLegQuotes = useMarketStore((s) => s.activeLegQuotes);
+  const selectedChainExpiry = useMarketStore((s) => s.selectedChainExpiry);
+  const lotSize = useMarketStore((s) => s.lotSize);
   const strikes = useMarketStore((s) => s.strikes);
   const rowsByStrike = useMarketStore((s) => s.rowsByStrike);
+  const activeLegQuotes = useMarketStore((s) => s.activeLegQuotes);
+  const marketPcr = useMarketStore((s) => s.pcr);
+  const marketMaxPain = useMarketStore((s) => s.maxPain);
+  const marketAtmIv = useMarketStore((s) => s.atmIv);
 
   const legs = useStrategyStore((s) => s.legs);
   const lotMultiplier = useStrategyStore((s) => s.lotMultiplier);
@@ -52,753 +111,1370 @@ export function PayoffPanel() {
   const margin = useStrategyStore((s) => s.margin);
   const isLoadingMargin = useStrategyStore((s) => s.isLoadingMargin);
   const whatIf = useStrategyStore((s) => s.whatIf);
+  const setWhatIf = useStrategyStore((s) => s.setWhatIf);
+  const resetWhatIf = useStrategyStore((s) => s.resetWhatIf);
+  const setMargin = useStrategyStore((s) => s.setMargin);
+  const setIsLoadingMargin = useStrategyStore((s) => s.setIsLoadingMargin);
+  const addLeg = useStrategyStore((s) => s.addLeg);
 
-  const includeCharges = useUiStore((s) => s.includeCharges);
-  const theme = useUiStore((s) => s.theme);
-  const pnlUnit = useUiStore((s) => s.pnlUnit);
   const rightTab = useUiStore((s) => s.rightTab);
   const setRightTab = useUiStore((s) => s.setRightTab);
+  const pnlUnit = useUiStore((s) => s.pnlUnit);
+  const togglePnlUnit = useUiStore((s) => s.togglePnlUnit);
+  const includeCharges = useUiStore((s) => s.includeCharges);
+  const toggleIncludeCharges = useUiStore((s) => s.toggleIncludeCharges);
   const chartOverlays = useUiStore((s) => s.chartOverlays);
   const toggleChartOverlay = useUiStore((s) => s.toggleChartOverlay);
+  const defaultLots = useUiStore((s) => s.defaultLots);
+  const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
 
+  // Main Payoff ECharts instance
+  const chartElRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<echarts.ECharts | null>(null);
+
+  // Secondary chart instances (Strategy MTM, OI Profile, Rolling Straddle)
+  const subChartElRef = useRef<HTMLDivElement | null>(null);
+  const subChartRef = useRef<echarts.ECharts | null>(null);
+
+  const [chartMenu, setChartMenu] = useState<ChartContextMenuState | null>(null);
+  const [strategyMtm, setStrategyMtm] = useState<IntradayMtmResponse | null>(null);
+  const [oiProfile, setOiProfile] = useState<OiProfileResponse | null>(null);
+  const [oiMetricMode, setOiMetricMode] = useState<"oi" | "oi_change">("oi");
+  const [rollingStraddle, setRollingStraddle] =
+    useState<RollingStraddleResponse | null>(null);
+  const [subLoading, setSubLoading] = useState(false);
+  const [subError, setSubError] = useState<string | null>(null);
+
+  const effectiveLegs = useMemo(
+    () => getEffectiveLegs(legs, lotMultiplier),
+    [legs, lotMultiplier]
+  );
+
+  const activeOpenLegs = useMemo(
+    () => effectiveLegs.filter((l) => l.enabled && l.status === "OPEN"),
+    [effectiveLegs]
+  );
+
+  const primaryLotSize = activeOpenLegs[0]?.lot_size ?? (lotSize > 0 ? lotSize : 65);
   const baseDtIso = asOfIso || new Date().toISOString();
-  const targetDtIso = whatIf.targetDatetimeIso || baseDtIso;
-  const targetSpot = whatIf.targetSpot || spot;
+  const effectiveSpot = spot > 0 ? spot : 24000;
+  const tradeDateStr = baseDtIso.slice(0, 10);
 
-  const effectiveQuantLegs: QuantLeg[] = useMemo(
+  const quantLegs = useMemo(
     () =>
-      getEffectiveLegs(legs, lotMultiplier).map((l) => ({
-        leg_id: l.leg_id,
-        symbol: l.symbol,
-        expiry: l.expiry,
-        option_type: l.option_type,
-        side: l.side,
-        lots: l.lots,
-        lot_size: l.lot_size,
-        entry_price: l.entry_price,
-        entry_iv: activeLegQuotes[l.contract_id]
-          ? activeLegQuotes[l.contract_id].iv / 100.0
-          : l.entry_iv,
-        strike: l.strike ?? null,
-        forward_at_base:
-          activeLegQuotes[l.contract_id]?.forward_price ?? l.forward_at_base ?? spot,
-        enabled: l.enabled,
-        status: l.status,
-        exchange: l.exchange,
-      })),
-    [legs, lotMultiplier, activeLegQuotes, spot]
+      effectiveLegs.map((l) =>
+        toQuantLeg(l, effectiveSpot, activeLegQuotes[l.contract_id])
+      ),
+    [effectiveLegs, effectiveSpot, activeLegQuotes]
   );
 
-  // Base quant legs (1x) for LegGreeks breakdown which multiplies explicitly by lotMultiplier
-  const baseQuantLegs: QuantLeg[] = useMemo(
-    () =>
-      legs.map((l) => ({
-        leg_id: l.leg_id,
-        symbol: l.symbol,
-        expiry: l.expiry,
-        option_type: l.option_type,
-        side: l.side,
-        lots: l.lots,
-        lot_size: l.lot_size,
-        entry_price: l.entry_price,
-        entry_iv: activeLegQuotes[l.contract_id]
-          ? activeLegQuotes[l.contract_id].iv / 100.0
-          : l.entry_iv,
-        strike: l.strike ?? null,
-        forward_at_base:
-          activeLegQuotes[l.contract_id]?.forward_price ?? l.forward_at_base ?? spot,
-        enabled: l.enabled,
-        status: l.status,
-        exchange: l.exchange,
-      })),
-    [legs, activeLegQuotes, spot]
-  );
+  const nearestExpiry = useMemo(() => {
+    if (activeOpenLegs.length === 0) return selectedChainExpiry || null;
+    return activeOpenLegs.reduce(
+      (min, l) => (l.expiry < min ? l.expiry : min),
+      activeOpenLegs[0].expiry
+    );
+  }, [activeOpenLegs, selectedChainExpiry]);
 
-  // Instantaneous <0.15ms TS Float64Array evaluation for 120fps sliders
   const evaluation = useMemo(
     () =>
       evaluatePayoff({
-        spot,
-        legs: effectiveQuantLegs,
+        spot: effectiveSpot,
+        legs: quantLegs,
         baseDtIso,
-        targetSpot,
-        targetDtIso,
+        targetSpot: whatIf.targetSpot > 0 ? whatIf.targetSpot : effectiveSpot,
+        targetDtIso: whatIf.targetDatetimeIso || baseDtIso,
         ivShiftPct: whatIf.ivShiftPct,
         realizedPnl,
         includeCharges,
-        atmIv: Math.max(indiaVix / 100.0, 0.08),
-        r: 0.0,
       }),
-    [spot, effectiveQuantLegs, baseDtIso, targetSpot, targetDtIso, whatIf.ivShiftPct, realizedPnl, includeCharges, indiaVix]
+    [effectiveSpot, quantLegs, baseDtIso, whatIf, realizedPnl, includeCharges]
+  );
+
+  const splitSeries = useMemo(
+    () => splitSeriesForECharts(evaluation.points),
+    [evaluation.points]
   );
 
   const payoffTableRows = useMemo(() => {
-    if (rightTab !== "table") return [];
+    if (rightTab !== "table" || activeOpenLegs.length === 0 || spot <= 0) return [];
     return buildPayoffTableRows({
-      spot,
-      legs: effectiveQuantLegs,
+      spot: effectiveSpot,
+      legs: quantLegs,
       baseDtIso,
-      targetSpot,
-      targetDtIso,
+      targetDtIso: whatIf.targetDatetimeIso || baseDtIso,
       ivShiftPct: whatIf.ivShiftPct,
       realizedPnl,
       includeCharges,
-      atmIv: Math.max(indiaVix / 100.0, 0.08),
-      r: 0.0,
       breakevens: evaluation.breakevens,
     });
   }, [
     rightTab,
+    activeOpenLegs.length,
     spot,
-    effectiveQuantLegs,
+    effectiveSpot,
+    quantLegs,
     baseDtIso,
-    targetSpot,
-    targetDtIso,
+    whatIf.targetDatetimeIso,
     whatIf.ivShiftPct,
     realizedPnl,
     includeCharges,
-    indiaVix,
     evaluation.breakevens,
   ]);
 
   const greeksBreakdown = useMemo(() => {
-    if (rightTab !== "greeks") return null;
+    if (rightTab !== "greeks" || activeOpenLegs.length === 0) return null;
+    const baseQuantLegs = legs.map((l) =>
+      toQuantLeg(l, effectiveSpot, activeLegQuotes[l.contract_id])
+    );
     return computeLegGreeksBreakdown({
-      spot,
-      targetSpot,
+      spot: effectiveSpot,
+      targetSpot: whatIf.targetSpot > 0 ? whatIf.targetSpot : effectiveSpot,
       legs: baseQuantLegs,
       baseDtIso,
-      targetDtIso,
+      targetDtIso: whatIf.targetDatetimeIso || baseDtIso,
       ivShiftPct: whatIf.ivShiftPct,
       lotMultiplier,
-      r: 0.0,
     });
-  }, [rightTab, spot, targetSpot, baseQuantLegs, baseDtIso, targetDtIso, whatIf.ivShiftPct, lotMultiplier]);
+  }, [
+    rightTab,
+    activeOpenLegs.length,
+    legs,
+    effectiveSpot,
+    activeLegQuotes,
+    whatIf,
+    baseDtIso,
+    lotMultiplier,
+  ]);
 
-  // Initialize ECharts canvas once
+  // Margin hydration from backend analytics engine
+  const legStructureKey = useMemo(
+    () =>
+      activeOpenLegs
+        .map(
+          (l) =>
+            `${l.leg_id}:${l.contract_id}:${l.side}:${l.lots}:${l.enabled}`
+        )
+        .join("|"),
+    [activeOpenLegs]
+  );
+
   useEffect(() => {
-    const el = chartContainerRef.current;
-    if (!el) return;
-    const chart = echarts.init(el, undefined, { renderer: "canvas" });
-    chartInstanceRef.current = chart;
-
-    const ro = new ResizeObserver(() => {
-      chart.resize();
-    });
-    ro.observe(el);
+    if (activeOpenLegs.length === 0 || spot <= 0) {
+      setMargin(null);
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingMargin(true);
+    const timer = setTimeout(() => {
+      evaluateAnalytics({
+        symbol,
+        spot: effectiveSpot,
+        as_of: baseDtIso,
+        legs: activeOpenLegs,
+        realized_pnl: realizedPnl,
+        include_charges: includeCharges,
+        atm_iv: marketAtmIv > 0 ? marketAtmIv / 100 : 0.14,
+      })
+        .then((res) => {
+          if (!cancelled) setMargin(res.margin);
+        })
+        .catch(() => {
+          // retain previous margin if offline
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoadingMargin(false);
+        });
+    }, 180);
 
     return () => {
-      ro.disconnect();
-      chart.dispose();
-      chartInstanceRef.current = null;
+      cancelled = true;
+      clearTimeout(timer);
     };
-  }, []);
+  }, [
+    legStructureKey,
+    symbol,
+    spot,
+    effectiveSpot,
+    baseDtIso,
+    activeOpenLegs,
+    realizedPnl,
+    includeCharges,
+    setMargin,
+    setIsLoadingMargin,
+  ]);
+
+  // Fetch data when switching to Strategy / OI / Rolling Straddle right tabs
+  const loadSubTabData = useCallback(async () => {
+    if (rightTab === "strategy") {
+      setSubLoading(true);
+      setSubError(null);
+      try {
+        const res = await getIntradayMtm({
+          symbol,
+          trade_date: tradeDateStr,
+          legs: activeOpenLegs,
+          realized_pnl: realizedPnl,
+        });
+        setStrategyMtm(res);
+      } catch (e) {
+        setSubError(e instanceof Error ? e.message : "Failed to load Strategy MTM");
+      } finally {
+        setSubLoading(false);
+      }
+    } else if (rightTab === "oi") {
+      setSubLoading(true);
+      setSubError(null);
+      try {
+        const res = await getOiProfile(
+          symbol,
+          selectedChainExpiry || undefined,
+          asOfIso || undefined
+        );
+        setOiProfile(res);
+      } catch (e) {
+        setSubError(e instanceof Error ? e.message : "Failed to load OI profile");
+      } finally {
+        setSubLoading(false);
+      }
+    } else if (rightTab === "rolling_straddle") {
+      setSubLoading(true);
+      setSubError(null);
+      try {
+        const res = await getRollingStraddle(symbol, tradeDateStr);
+        setRollingStraddle(res);
+      } catch (e) {
+        setSubError(
+          e instanceof Error ? e.message : "Failed to load Rolling Straddle"
+        );
+      } finally {
+        setSubLoading(false);
+      }
+    }
+  }, [
+    rightTab,
+    symbol,
+    tradeDateStr,
+    activeOpenLegs,
+    realizedPnl,
+    selectedChainExpiry,
+    asOfIso,
+  ]);
 
   useEffect(() => {
-    if (rightTab === "graph") {
-      chartInstanceRef.current?.resize();
+    if (
+      rightTab === "strategy" ||
+      rightTab === "oi" ||
+      rightTab === "rolling_straddle"
+    ) {
+      void loadSubTabData();
     }
+  }, [rightTab, symbol, tradeDateStr, selectedChainExpiry, legStructureKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Dismiss chart context menu on click or Escape
+  useEffect(() => {
+    if (!chartMenu) return;
+    const onDismiss = () => setChartMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setChartMenu(null);
+    };
+    window.addEventListener("click", onDismiss);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", onDismiss);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [chartMenu]);
+
+  // Payoff Chart lifecycle & options
+  useEffect(() => {
+    if (rightTab !== "graph") {
+      if (chartRef.current) {
+        chartRef.current.dispose();
+        chartRef.current = null;
+      }
+      return;
+    }
+    if (!chartElRef.current) return;
+
+    const chart =
+      chartRef.current ??
+      echarts.init(chartElRef.current, undefined, { renderer: "canvas" });
+    chartRef.current = chart;
+
+    const handleResize = () => chart.resize();
+    window.addEventListener("resize", handleResize);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+    };
   }, [rightTab]);
 
-  // Imperatively push updated payoff curves, theme colors, & overlays
   useEffect(() => {
-    const chart = chartInstanceRef.current;
-    if (!chart) return;
+    if (rightTab !== "graph" || !chartRef.current) return;
+    if (activeOpenLegs.length === 0 || spot <= 0) {
+      chartRef.current.clear();
+      return;
+    }
 
-    const isDark = theme === "dark";
-    const axisLineColor = isDark ? "#334155" : "#cbd5e1";
-    const axisLabelColor = isDark ? "#94a3b8" : "#64748b";
-    const splitLineColor = isDark ? "rgba(51, 65, 85, 0.35)" : "rgba(203, 213, 225, 0.6)";
-    const tooltipBg = isDark ? "#0f172a" : "#ffffff";
-    const tooltipBorder = isDark ? "#334155" : "#cbd5e1";
-    const tooltipText = isDark ? "#f1f5f9" : "#0f172a";
-    const tooltipMuted = isDark ? "#94a3b8" : "#64748b";
-    const legendTextColor = isDark ? "#94a3b8" : "#475569";
-    const zeroLineColor = isDark ? "#64748b" : "#94a3b8";
+    const totalMargin = margin?.total_margin ?? 0;
+    const oneSdWidth = Math.max(1, evaluation.sd_1_high - effectiveSpot);
+    const unitScale = pnlUnit === "POINTS" && primaryLotSize > 0 ? 1 / primaryLotSize : 1;
 
-    const profitLineColor = isDark ? "#10b981" : "#16A34A";
-    const lossLineColor = isDark ? "#ef4444" : "#DC2626";
-    const profitFillTop = isDark ? "rgba(16, 185, 129, 0.38)" : "rgba(22, 163, 74, 0.22)";
-    const profitFillBot = isDark ? "rgba(16, 185, 129, 0.04)" : "rgba(22, 163, 74, 0.03)";
-    const lossFillTop = isDark ? "rgba(239, 68, 68, 0.04)" : "rgba(220, 38, 38, 0.03)";
-    const lossFillBot = isDark ? "rgba(239, 68, 68, 0.38)" : "rgba(220, 38, 38, 0.22)";
-    const targetLineColor = isDark ? "#38bdf8" : "#2563EB";
+    const posSeries = splitSeries.positiveExpiry.map(([x, y]) => [
+      x,
+      y === null ? null : Math.round(y * unitScale * 100) / 100,
+    ]);
+    const negSeries = splitSeries.negativeExpiry.map(([x, y]) => [
+      x,
+      y === null ? null : Math.round(y * unitScale * 100) / 100,
+    ]);
+    const tgtSeries = splitSeries.targetCurve.map(([x, y]) => [
+      x,
+      Math.round(y * unitScale * 100) / 100,
+    ]);
 
-    // Convert curve points to active display unit (INR or POINTS)
-    const displayPoints = evaluation.points.map((p) => ({
-      spot: p.spot,
-      expiry_pnl: convertPnlByUnit(p.expiry_pnl, pnlUnit, lotSize),
-      target_pnl: convertPnlByUnit(p.target_pnl, pnlUnit, lotSize),
-    }));
+    const xMin = evaluation.points[0]?.spot ?? effectiveSpot * 0.92;
+    const xMax =
+      evaluation.points[evaluation.points.length - 1]?.spot ?? effectiveSpot * 1.08;
 
-    const { positiveExpiry, negativeExpiry, targetCurve } = splitSeriesForECharts(displayPoints);
+    const oiData: Array<[number, number]> = [];
+    if (chartOverlays.oiOverlay && strikes.length > 0) {
+      for (const st of strikes) {
+        if (st < xMin || st > xMax) continue;
+        const r = rowsByStrike[st];
+        if (!r) continue;
+        oiData.push([st, r.ce_oi + r.pe_oi]);
+      }
+    }
 
-    const markLines: Array<Record<string, unknown>> = [
-      { yAxis: 0, lineStyle: { color: zeroLineColor, width: 1 } },
+    const markLines: Record<string, unknown>[] = [
       {
-        xAxis: spot,
-        lineStyle: { color: isDark ? "#94a3b8" : "#475569", type: "dashed", width: 1.5 },
+        xAxis: effectiveSpot,
+        lineStyle: { color: "#e2e8f0", type: "solid", width: 1.5 },
         label: {
-          formatter: `Spot ${spot.toFixed(0)}`,
-          color: isDark ? "#cbd5e1" : "#1e293b",
+          show: true,
+          position: "end",
+          formatter: `Spot: ${Math.round(effectiveSpot).toLocaleString("en-IN")}`,
+          color: "#f8fafc",
+          backgroundColor: "#1e293b",
+          borderColor: "#475569",
+          borderWidth: 1,
+          borderRadius: 4,
+          padding: [3, 6],
           fontSize: 10,
-          position: "insideEndTop",
+          fontWeight: "bold",
         },
       },
     ];
 
-    if (chartOverlays.sdBands) {
-      const sdColor = isDark ? "rgba(56, 189, 248, 0.35)" : "rgba(37, 99, 235, 0.35)";
-      const sd2Color = isDark ? "rgba(148, 163, 184, 0.28)" : "rgba(100, 116, 139, 0.3)";
-      const sdLabelColor = isDark ? "#7dd3fc" : "#2563eb";
-      const sd2LabelColor = isDark ? "#94a3b8" : "#64748b";
-      markLines.push(
-        {
-          xAxis: evaluation.sd_1_low,
-          lineStyle: { color: sdColor, type: "dotted", width: 1 },
-          label: { formatter: "-1σ", color: sdLabelColor, fontSize: 9, position: "insideStartTop" },
-        },
-        {
-          xAxis: evaluation.sd_1_high,
-          lineStyle: { color: sdColor, type: "dotted", width: 1 },
-          label: { formatter: "+1σ", color: sdLabelColor, fontSize: 9, position: "insideStartTop" },
-        },
-        {
-          xAxis: evaluation.sd_2_low,
-          lineStyle: { color: sd2Color, type: "dotted", width: 1 },
-          label: { formatter: "-2σ", color: sd2LabelColor, fontSize: 9, position: "insideStartTop" },
-        },
-        {
-          xAxis: evaluation.sd_2_high,
-          lineStyle: { color: sd2Color, type: "dotted", width: 1 },
-          label: { formatter: "+2σ", color: sd2LabelColor, fontSize: 9, position: "insideStartTop" },
-        }
-      );
-    }
-
-    if (Math.abs(targetSpot - spot) >= 1) {
+    if (
+      whatIf.targetSpot > 0 &&
+      Math.abs(whatIf.targetSpot - effectiveSpot) >= 1
+    ) {
       markLines.push({
-        xAxis: targetSpot,
-        lineStyle: { color: "#f59e0b", type: "solid", width: 1.5 },
+        xAxis: whatIf.targetSpot,
+        lineStyle: { color: "#60a5fa", type: "dotted", width: 1.5 },
         label: {
-          formatter: `Target ${targetSpot.toFixed(0)}`,
-          color: isDark ? "#fcd34d" : "#b45309",
+          show: true,
+          position: "insideEndTop",
+          formatter: `Target: ${Math.round(whatIf.targetSpot)}`,
+          color: "#93c5fd",
           fontSize: 10,
-          position: "insideEndBottom",
         },
       });
     }
 
-    const breakevenPins = evaluation.breakevens.map((be) => ({
-      name: "BE",
-      coord: [be, 0],
-      value: be.toFixed(0),
-      itemStyle: { color: "#f59e0b" },
-    }));
-
-    const series: Array<Record<string, unknown>> = [];
-    const legendNames: string[] = [];
-
-    // Optional Call / Put OI distribution overlay
-    let maxVisibleOi = 1;
-    if (chartOverlays.oiOverlay && displayPoints.length >= 2) {
-      const minX = displayPoints[0].spot;
-      const maxX = displayPoints[displayPoints.length - 1].spot;
-      const callOiData: Array<[number, number]> = [];
-      const putOiData: Array<[number, number]> = [];
-      for (const k of strikes) {
-        if (k < minX || k > maxX) continue;
-        const r = rowsByStrike[k];
-        if (!r) continue;
-        if (r.ce_oi > maxVisibleOi) maxVisibleOi = r.ce_oi;
-        if (r.pe_oi > maxVisibleOi) maxVisibleOi = r.pe_oi;
-        callOiData.push([k, r.ce_oi]);
-        putOiData.push([k, r.pe_oi]);
+    if (chartOverlays.sdBands && evaluation.sd_1_low > 0) {
+      const sdPoints: Array<{ val: number; tag: string }> = [
+        { val: evaluation.sd_2_low, tag: "-2σ" },
+        { val: evaluation.sd_1_low, tag: "-1σ" },
+        { val: evaluation.sd_1_high, tag: "+1σ" },
+        { val: evaluation.sd_2_high, tag: "+2σ" },
+      ];
+      for (const sd of sdPoints) {
+        if (sd.val >= xMin && sd.val <= xMax) {
+          markLines.push({
+            xAxis: sd.val,
+            lineStyle: { color: "#475569", type: "dashed", width: 1 },
+            label: {
+              show: true,
+              position: "insideStartTop",
+              formatter: sd.tag,
+              color: "#94a3b8",
+              fontSize: 10,
+            },
+          });
+        }
       }
-
-      legendNames.push("Call OI", "Put OI");
-      series.push(
-        {
-          name: "Call OI",
-          type: "bar",
-          yAxisIndex: 1,
-          barWidth: 5,
-          itemStyle: { color: isDark ? "rgba(16, 185, 129, 0.25)" : "rgba(22, 163, 74, 0.22)" },
-          data: callOiData,
-          z: 1,
-        },
-        {
-          name: "Put OI",
-          type: "bar",
-          yAxisIndex: 1,
-          barWidth: 5,
-          itemStyle: { color: isDark ? "rgba(239, 68, 68, 0.25)" : "rgba(220, 38, 38, 0.22)" },
-          data: putOiData,
-          z: 1,
-        }
-      );
     }
 
-    if (chartOverlays.expiryPayoff) {
-      legendNames.push("Profit (Expiry)", "Loss (Expiry)");
-      series.push(
-        {
-          name: "Profit (Expiry)",
-          type: "line",
-          yAxisIndex: 0,
-          symbol: "none",
-          smooth: false,
-          connectNulls: false,
-          lineStyle: { color: profitLineColor, width: 2 },
-          areaStyle: {
-            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: profitFillTop },
-              { offset: 1, color: profitFillBot },
-            ]),
-          },
-          data: positiveExpiry,
-          markLine: {
-            symbol: "none",
-            silent: true,
-            data: markLines,
-          },
-          markPoint: {
-            symbol: "pin",
-            symbolSize: 32,
-            label: { fontSize: 9, color: "#0b0f17", fontWeight: "bold" },
-            data: breakevenPins,
-          },
-          z: 3,
-        },
-        {
-          name: "Loss (Expiry)",
-          type: "line",
-          yAxisIndex: 0,
-          symbol: "none",
-          smooth: false,
-          connectNulls: false,
-          lineStyle: { color: lossLineColor, width: 2 },
-          areaStyle: {
-            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: lossFillTop },
-              { offset: 1, color: lossFillBot },
-            ]),
-          },
-          data: negativeExpiry,
-          z: 3,
-        }
-      );
-    }
+    const activeQuantLegs = quantLegs.filter((l) => l.enabled && l.status === "OPEN");
+    const targetDtIso = whatIf.targetDatetimeIso || baseDtIso;
+    const ivDelta = whatIf.ivShiftPct / 100.0;
 
-    if (chartOverlays.targetMtm) {
-      legendNames.push("Target / T+0 MTM");
-      series.push({
-        name: "Target / T+0 MTM",
+    const seriesList: echarts.SeriesOption[] = [
+      {
+        name: "Expiry Profit",
         type: "line",
-        yAxisIndex: 0,
-        symbol: "none",
-        smooth: true,
-        lineStyle: { color: targetLineColor, width: 2, type: "dashed" },
-        data: targetCurve,
-        markLine: !chartOverlays.expiryPayoff
-          ? { symbol: "none", silent: true, data: markLines }
-          : undefined,
+        showSymbol: false,
+        smooth: false,
+        lineStyle: { color: "#22c55e", width: 2 },
+        areaStyle: { color: "rgba(22, 163, 74, 0.22)" },
+        data: chartOverlays.expiryPayoff ? posSeries : [],
+        markLine: {
+          symbol: ["none", "none"],
+          silent: true,
+          data: markLines as never,
+        },
+        z: 3,
+      },
+      {
+        name: "Expiry Loss",
+        type: "line",
+        showSymbol: false,
+        smooth: false,
+        lineStyle: { color: "#ef4444", width: 2 },
+        areaStyle: { color: "rgba(220, 38, 38, 0.22)" },
+        data: chartOverlays.expiryPayoff ? negSeries : [],
+        z: 3,
+      },
+      {
+        name: "Target (T+0)",
+        type: "line",
+        showSymbol: false,
+        smooth: 0.2,
+        lineStyle: { color: "#60a5fa", width: 2, type: "dashed" },
+        data: chartOverlays.targetMtm ? tgtSeries : [],
         z: 4,
+      },
+    ];
+
+    if (chartOverlays.oiOverlay && oiData.length > 0) {
+      seriesList.push({
+        name: "Total OI",
+        type: "bar",
+        yAxisIndex: 1,
+        barWidth: 6,
+        itemStyle: { color: "rgba(148, 163, 184, 0.22)" },
+        data: oiData,
+        z: 1,
       });
     }
 
-    chart.setOption(
+    chartRef.current.setOption(
       {
+        backgroundColor: "#0b0f17",
         animation: false,
-        backgroundColor: "transparent",
-        grid: { left: 68, right: 24, top: 36, bottom: 32 },
+        grid: { left: 64, right: chartOverlays.oiOverlay ? 58 : 24, top: 34, bottom: 30 },
         tooltip: {
+          ...DARK_TOOLTIP_STYLE,
           trigger: "axis",
-          backgroundColor: tooltipBg,
-          borderColor: tooltipBorder,
-          textStyle: { color: tooltipText, fontSize: 11 },
-          axisPointer: { type: "cross", lineStyle: { color: axisLineColor } },
+          axisPointer: {
+            type: "cross",
+            lineStyle: { color: "#64748b", type: "dashed" },
+            crossStyle: { color: "#64748b" },
+            label: { backgroundColor: "#1e293b", color: "#f8fafc" },
+          },
           formatter: (params: unknown) => {
             const arr = Array.isArray(params) ? params : [];
             if (arr.length === 0) return "";
-            const first = arr[0] as { axisValue: number };
-            const xSpot = Number(first.axisValue);
-            const pt = evaluation.points.reduce((best, p) =>
-              Math.abs(p.spot - xSpot) < Math.abs(best.spot - xSpot) ? p : best
-            );
-            const expClr = pt.expiry_pnl >= 0 ? profitLineColor : lossLineColor;
-            const tgtClr = pt.target_pnl >= 0 ? targetLineColor : lossLineColor;
+            const first = arr[0] as { axisValue?: number; dataIndex?: number };
+            const hoverSpot = Number(first.axisValue ?? effectiveSpot);
+            const pt = evaluation.points[first.dataIndex ?? 0];
+            const expInr = pt?.expiry_pnl ?? 0;
+            const tgtInr = pt?.target_pnl ?? 0;
+            const pctMove = ((hoverSpot - effectiveSpot) / effectiveSpot) * 100;
+            const sigmaDist = (hoverSpot - effectiveSpot) / oneSdWidth;
 
-            let oiBlock = "";
-            if (chartOverlays.oiOverlay && strikes.length > 0) {
-              const nearestStrike = strikes.reduce((b, k) =>
-                Math.abs(k - xSpot) < Math.abs(b - xSpot) ? k : b
-              );
-              const oiRow = rowsByStrike[nearestStrike];
-              if (oiRow) {
-                oiBlock = `<div style="margin-top:4px;font-size:10px;color:${tooltipMuted};">Strike ${nearestStrike}: CE OI ${formatCompactOi(oiRow.ce_oi)} · PE OI ${formatCompactOi(oiRow.pe_oi)}</div>`;
+            // Exact black-76 delta at hovered spot
+            let hoverDelta = 0;
+            for (const leg of activeQuantLegs) {
+              const sQty = leg.lots * leg.lot_size * (leg.side === "BUY" ? 1 : -1);
+              if (leg.option_type === "FUT") {
+                hoverDelta += sQty;
+              } else {
+                const tBase = timeToExpiryYears(baseDtIso, leg.expiry);
+                const tEval = timeToExpiryYears(targetDtIso, leg.expiry);
+                const basis = (leg.forward_at_base ?? effectiveSpot) - effectiveSpot;
+                const bScale = tBase > 1e-9 ? tEval / tBase : 0;
+                const fwd = Math.max(hoverSpot + basis * bScale, 0.01);
+                const g = greeksBlack76Scalar(
+                  fwd,
+                  leg.strike ?? hoverSpot,
+                  tEval,
+                  Math.max(leg.entry_iv + ivDelta, 0.005),
+                  leg.option_type,
+                  0.0
+                );
+                hoverDelta += sQty * g.delta;
               }
             }
 
-            return `
-              <div style="font-variant-numeric: tabular-nums;">
-                <div style="color:${tooltipMuted};margin-bottom:4px;">Spot: <strong style="color:${tooltipText}">${xSpot.toFixed(1)}</strong></div>
-                <div>Expiry P&L: <strong style="color:${expClr}">${formatPnl(pt.expiry_pnl, pnlUnit, lotSize, { signed: true, decimals: pnlUnit === "POINTS" ? 2 : 0 })}</strong></div>
-                <div>Target MTM: <strong style="color:${tgtClr}">${formatPnl(pt.target_pnl, pnlUnit, lotSize, { signed: true, decimals: pnlUnit === "POINTS" ? 2 : 0 })}</strong></div>
-                ${oiBlock}
-              </div>
-            `;
+            const roiExp =
+              totalMargin > 0
+                ? ` (${((expInr / totalMargin) * 100).toFixed(2)}%)`
+                : "";
+            const roiTgt =
+              totalMargin > 0
+                ? ` (${((tgtInr / totalMargin) * 100).toFixed(2)}%)`
+                : "";
+
+            return [
+              `<div style="font-family:ui-monospace,monospace;min-width:190px">`,
+              `<div style="display:flex;justify-content:space-between;font-weight:700;margin-bottom:4px;border-bottom:1px solid #334155;padding-bottom:3px">`,
+              `<span>Spot: ${Math.round(hoverSpot).toLocaleString("en-IN")}</span>`,
+              `<span style="color:${pctMove >= 0 ? "#4ade80" : "#f87171"}">${pctMove >= 0 ? "+" : ""}${pctMove.toFixed(2)}% (${sigmaDist >= 0 ? "+" : ""}${sigmaDist.toFixed(2)}σ)</span>`,
+              `</div>`,
+              `<div style="display:flex;justify-content:space-between;margin:2px 0">`,
+              `<span style="color:#94a3b8">On Expiry:</span>`,
+              `<span style="font-weight:700;color:${expInr >= 0 ? "#4ade80" : "#f87171"}">${formatPnl(expInr, pnlUnit, primaryLotSize, { signed: true })}${roiExp}</span>`,
+              `</div>`,
+              `<div style="display:flex;justify-content:space-between;margin:2px 0">`,
+              `<span style="color:#94a3b8">Target MTM:</span>`,
+              `<span style="font-weight:700;color:#60a5fa">${formatPnl(tgtInr, pnlUnit, primaryLotSize, { signed: true })}${roiTgt}</span>`,
+              `</div>`,
+              `<div style="display:flex;justify-content:space-between;margin-top:3px;border-top:1px solid #1e293b;padding-top:3px">`,
+              `<span style="color:#94a3b8">Projected Δ:</span>`,
+              `<span style="color:#e2e8f0">${hoverDelta.toFixed(1)}</span>`,
+              `</div>`,
+              `<div style="margin-top:4px;font-size:10px;color:#64748b">Right-click chart to pin Target Spot or add strike</div>`,
+              `</div>`,
+            ].join("");
           },
-        },
-        legend: {
-          top: 4,
-          right: 16,
-          textStyle: { color: legendTextColor, fontSize: 11 },
-          data: legendNames,
         },
         xAxis: {
           type: "value",
-          scale: true,
-          axisLine: { lineStyle: { color: axisLineColor } },
+          min: xMin,
+          max: xMax,
+          axisLine: { lineStyle: { color: "#334155" } },
           axisLabel: {
-            color: axisLabelColor,
+            color: "#94a3b8",
             fontSize: 10,
-            formatter: (v: number) => v.toFixed(0),
+            formatter: (v: number) => Math.round(v).toString(),
           },
-          splitLine: { lineStyle: { color: splitLineColor } },
+          splitLine: { lineStyle: { color: "#1e293b", type: "dashed" } },
         },
         yAxis: [
           {
             type: "value",
-            scale: true,
-            axisLine: { lineStyle: { color: axisLineColor } },
+            axisLine: { lineStyle: { color: "#334155" } },
             axisLabel: {
-              color: axisLabelColor,
+              color: "#94a3b8",
               fontSize: 10,
-              formatter: (v: number) => {
-                if (pnlUnit === "POINTS") return `${v.toFixed(0)} pt`;
-                return Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : `${v.toFixed(0)}`;
-              },
+              formatter: (v: number) =>
+                pnlUnit === "POINTS"
+                  ? `${Math.round(v)}p`
+                  : Math.abs(v) >= 1000
+                  ? `${(v / 1000).toFixed(0)}k`
+                  : `${Math.round(v)}`,
             },
-            splitLine: { lineStyle: { color: splitLineColor } },
+            splitLine: { lineStyle: { color: "#1e293b" } },
           },
           {
             type: "value",
-            show: false,
-            min: 0,
-            max: maxVisibleOi * 2.6,
+            show: chartOverlays.oiOverlay,
+            splitLine: { show: false },
+            axisLabel: {
+              color: "#64748b",
+              fontSize: 9,
+              formatter: (v: number) => formatCompactOi(v),
+            },
           },
         ],
-        series,
+        series: seriesList,
       },
-      { notMerge: true }
+      true
     );
   }, [
-    evaluation,
+    rightTab,
+    activeOpenLegs.length,
     spot,
-    targetSpot,
-    theme,
-    pnlUnit,
-    lotSize,
+    effectiveSpot,
+    evaluation,
+    splitSeries,
     chartOverlays,
+    whatIf,
+    pnlUnit,
+    primaryLotSize,
+    margin,
     strikes,
     rowsByStrike,
+    quantLegs,
+    baseDtIso,
   ]);
 
-  return (
-    <section className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-[#111827] dark:shadow-lg">
-      <MetricsRibbon
-        evaluation={evaluation}
-        realizedPnl={realizedPnl}
-        margin={margin}
-        isLoadingMargin={isLoadingMargin}
-      />
+  // Sub-tab ECharts lifecycle & rendering (Strategy MTM, OI Profile, Rolling Straddle)
+  useEffect(() => {
+    const isSubChart =
+      rightTab === "strategy" ||
+      rightTab === "oi" ||
+      rightTab === "rolling_straddle";
+    if (!isSubChart) {
+      if (subChartRef.current) {
+        subChartRef.current.dispose();
+        subChartRef.current = null;
+      }
+      return;
+    }
+    if (!subChartElRef.current) return;
+    const chart =
+      subChartRef.current ??
+      echarts.init(subChartElRef.current, undefined, { renderer: "canvas" });
+    subChartRef.current = chart;
+    const onResize = () => chart.resize();
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+    };
+  }, [rightTab]);
 
-      {/* Right-Panel Tabs + Chart Layer Overlay Checkboxes */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
-        <div
-          className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-[#0e1523]"
-          role="tablist"
-          aria-label="Strategy Analysis View"
-        >
-          {RIGHT_TABS.map((t) => (
+  useEffect(() => {
+    if (!subChartRef.current) return;
+
+    if (rightTab === "strategy") {
+      const pts = strategyMtm?.points ?? [];
+      if (pts.length === 0) {
+        subChartRef.current.clear();
+        return;
+      }
+      const xTimes = pts.map((p) => p.timestamp_ist.slice(11, 16));
+      subChartRef.current.setOption(
+        {
+          backgroundColor: "#0b0f17",
+          animation: false,
+          grid: { left: 58, right: 54, top: 28, bottom: 28 },
+          tooltip: { ...DARK_TOOLTIP_STYLE, trigger: "axis" },
+          legend: {
+            top: 4,
+            textStyle: { color: "#94a3b8", fontSize: 10 },
+          },
+          xAxis: {
+            type: "category",
+            data: xTimes,
+            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLine: { lineStyle: { color: "#334155" } },
+          },
+          yAxis: [
+            {
+              type: "value",
+              name: "MTM ₹",
+              nameTextStyle: { color: "#94a3b8", fontSize: 10 },
+              axisLabel: { color: "#94a3b8", fontSize: 10 },
+              splitLine: { lineStyle: { color: "#1e293b" } },
+            },
+            {
+              type: "value",
+              name: "Spot",
+              scale: true,
+              nameTextStyle: { color: "#64748b", fontSize: 10 },
+              axisLabel: { color: "#64748b", fontSize: 10 },
+              splitLine: { show: false },
+            },
+          ],
+          series: [
+            {
+              name: "Intraday MTM",
+              type: "line",
+              showSymbol: false,
+              lineStyle: { color: "#22c55e", width: 2 },
+              areaStyle: { color: "rgba(34, 197, 94, 0.16)" },
+              data: pts.map((p) => p.mtm_pnl),
+            },
+            {
+              name: `${symbol} Spot`,
+              type: "line",
+              yAxisIndex: 1,
+              showSymbol: false,
+              lineStyle: { color: "#94a3b8", width: 1.5, type: "dashed" },
+              data: pts.map((p) => p.spot),
+            },
+          ],
+        },
+        true
+      );
+    } else if (rightTab === "oi") {
+      const pts = oiProfile?.points ?? [];
+      if (pts.length === 0) {
+        subChartRef.current.clear();
+        return;
+      }
+      subChartRef.current.setOption(
+        {
+          backgroundColor: "#0b0f17",
+          animation: false,
+          grid: { left: 56, right: 20, top: 32, bottom: 30 },
+          tooltip: { ...DARK_TOOLTIP_STYLE, trigger: "axis" },
+          legend: {
+            top: 4,
+            textStyle: { color: "#94a3b8", fontSize: 10 },
+          },
+          xAxis: {
+            type: "category",
+            data: pts.map((p) => String(p.strike)),
+            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLine: { lineStyle: { color: "#334155" } },
+          },
+          yAxis: {
+            type: "value",
+            axisLabel: {
+              color: "#94a3b8",
+              fontSize: 10,
+              formatter: (v: number) => formatCompactOi(v),
+            },
+            splitLine: { lineStyle: { color: "#1e293b" } },
+          },
+          series: [
+            {
+              name: oiMetricMode === "oi" ? "Call OI" : "Call OI Chg",
+              type: "bar",
+              itemStyle: { color: "#ef4444" },
+              data: pts.map((p) =>
+                oiMetricMode === "oi" ? p.ce_oi : p.ce_oi_change
+              ),
+            },
+            {
+              name: oiMetricMode === "oi" ? "Put OI" : "Put OI Chg",
+              type: "bar",
+              itemStyle: { color: "#22c55e" },
+              data: pts.map((p) =>
+                oiMetricMode === "oi" ? p.pe_oi : p.pe_oi_change
+              ),
+            },
+          ],
+        },
+        true
+      );
+    } else if (rightTab === "rolling_straddle") {
+      const pts = rollingStraddle?.points ?? [];
+      if (pts.length === 0) {
+        subChartRef.current.clear();
+        return;
+      }
+      subChartRef.current.setOption(
+        {
+          backgroundColor: "#0b0f17",
+          animation: false,
+          grid: { left: 54, right: 56, top: 32, bottom: 28 },
+          tooltip: { ...DARK_TOOLTIP_STYLE, trigger: "axis" },
+          legend: {
+            top: 4,
+            textStyle: { color: "#94a3b8", fontSize: 10 },
+          },
+          xAxis: {
+            type: "category",
+            data: pts.map((p) => p.timestamp_ist.slice(11, 16)),
+            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLine: { lineStyle: { color: "#334155" } },
+          },
+          yAxis: [
+            {
+              type: "value",
+              name: "Straddle Prem",
+              scale: true,
+              nameTextStyle: { color: "#60a5fa", fontSize: 10 },
+              axisLabel: { color: "#94a3b8", fontSize: 10 },
+              splitLine: { lineStyle: { color: "#1e293b" } },
+            },
+            {
+              type: "value",
+              name: "Spot",
+              scale: true,
+              nameTextStyle: { color: "#94a3b8", fontSize: 10 },
+              axisLabel: { color: "#64748b", fontSize: 10 },
+              splitLine: { show: false },
+            },
+          ],
+          series: [
+            {
+              name: "Combined Straddle",
+              type: "line",
+              showSymbol: false,
+              lineStyle: { color: "#3b82f6", width: 2 },
+              data: pts.map((p) => p.straddle_premium),
+            },
+            {
+              name: "VWAP",
+              type: "line",
+              showSymbol: false,
+              lineStyle: { color: "#f59e0b", width: 1.5, type: "dotted" },
+              data: pts.map((p) => p.vwap),
+            },
+            {
+              name: `${symbol} Spot`,
+              type: "line",
+              yAxisIndex: 1,
+              showSymbol: false,
+              lineStyle: { color: "#94a3b8", width: 1.3, type: "dashed" },
+              data: pts.map((p) => p.spot),
+            },
+          ],
+        },
+        true
+      );
+    }
+  }, [rightTab, strategyMtm, oiProfile, oiMetricMode, rollingStraddle, symbol]);
+
+  const handleChartContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!chartRef.current || !chartElRef.current || spot <= 0) return;
+    e.preventDefault();
+    const rect = chartElRef.current.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const coord = chartRef.current.convertFromPixel({ seriesIndex: 0 }, [px, py]);
+    if (!Array.isArray(coord) || !Number.isFinite(coord[0])) return;
+    const spotAtCursor = Math.round(coord[0]);
+    const nearestStrike =
+      strikes.length > 0
+        ? strikes.reduce(
+            (best, s) =>
+              Math.abs(s - spotAtCursor) < Math.abs(best - spotAtCursor) ? s : best,
+            strikes[0]
+          )
+        : null;
+    setChartMenu({
+      x: e.clientX,
+      y: e.clientY,
+      spotAtCursor,
+      nearestStrike,
+    });
+  };
+
+  const handleQuickAddFromChart = (
+    optionType: "CE" | "PE",
+    side: OptionSide,
+    strike: number
+  ) => {
+    const row = rowsByStrike[strike];
+    const expiry = selectedChainExpiry;
+    if (!row || !expiry) return;
+    const price = optionType === "CE" ? row.ce_ltp : row.pe_ltp;
+    const iv = optionType === "CE" ? row.ce_iv : row.pe_iv;
+    addLeg({
+      leg_id: crypto.randomUUID(),
+      contract_id: `${exchange}:${symbol}:${expiry}:${strike}:${optionType}`,
+      symbol,
+      exchange,
+      expiry,
+      strike,
+      option_type: optionType,
+      side,
+      lots: defaultLots,
+      lot_size: lotSize || 65,
+      entry_price: price,
+      entry_iv: iv > 0 ? iv : 0.14,
+      enabled: true,
+      status: "OPEN",
+      target_price: null,
+      stop_loss_price: null,
+      trailing_jump: null,
+      product_type: "MARGIN",
+    });
+    setChartMenu(null);
+  };
+
+  return (
+    <section className="flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#111827] shadow-lg">
+      {/* StockMock Right Panel Header Tabs + Overlays */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0e1523] px-3 py-2">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/80 p-0.5 text-xs">
+          {TABS.map(({ id, label, icon: Icon }) => (
             <button
-              key={t.key}
+              key={id}
               type="button"
-              role="tab"
-              aria-selected={rightTab === t.key}
-              onClick={() => setRightTab(t.key)}
-              className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
-                rightTab === t.key
-                  ? "bg-white text-blue-700 shadow-sm dark:bg-blue-600 dark:text-white"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+              onClick={() => setRightTab(id)}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                rightTab === id
+                  ? "bg-blue-600/25 text-blue-200 shadow-sm ring-1 ring-blue-500/40"
+                  : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-200"
               }`}
             >
-              {t.label}
+              <Icon className="h-3.5 w-3.5" />
+              {label}
             </button>
           ))}
         </div>
 
-        {rightTab === "graph" && (
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-700 dark:text-slate-300">
-            {OVERLAY_OPTIONS.map((opt) => (
-              <label key={opt.key} className="inline-flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  checked={chartOverlays[opt.key]}
-                  onChange={() => toggleChartOverlay(opt.key)}
-                  className="h-3.5 w-3.5 rounded border-slate-300 accent-blue-600 dark:border-slate-600"
-                />
-                <span>{opt.label}</span>
-              </label>
-            ))}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          {rightTab === "graph" && (
+            <>
+              <button
+                type="button"
+                onClick={() => toggleChartOverlay("targetMtm")}
+                className={`rounded border px-2 py-0.5 font-medium ${
+                  chartOverlays.targetMtm
+                    ? "border-blue-500/50 bg-blue-500/15 text-blue-300"
+                    : "border-slate-700 bg-slate-900 text-slate-400"
+                }`}
+              >
+                T+0 Line
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleChartOverlay("sdBands")}
+                className={`rounded border px-2 py-0.5 font-medium ${
+                  chartOverlays.sdBands
+                    ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-300"
+                    : "border-slate-700 bg-slate-900 text-slate-400"
+                }`}
+              >
+                ±1σ / ±2σ
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleChartOverlay("oiOverlay")}
+                className={`rounded border px-2 py-0.5 font-medium ${
+                  chartOverlays.oiOverlay
+                    ? "border-slate-500 bg-slate-700/60 text-slate-100"
+                    : "border-slate-700 bg-slate-900 text-slate-400"
+                }`}
+              >
+                OI Bars
+              </button>
+            </>
+          )}
+
+          {rightTab === "oi" && (
+            <div className="flex items-center rounded border border-slate-700 bg-slate-900 p-0.5 text-[10px]">
+              <button
+                type="button"
+                onClick={() => setOiMetricMode("oi")}
+                className={`rounded px-2 py-0.5 font-semibold ${
+                  oiMetricMode === "oi"
+                    ? "bg-slate-700 text-white"
+                    : "text-slate-400"
+                }`}
+              >
+                Total OI
+              </button>
+              <button
+                type="button"
+                onClick={() => setOiMetricMode("oi_change")}
+                className={`rounded px-2 py-0.5 font-semibold ${
+                  oiMetricMode === "oi_change"
+                    ? "bg-slate-700 text-white"
+                    : "text-slate-400"
+                }`}
+              >
+                OI Change
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={togglePnlUnit}
+            className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-200 hover:border-slate-600 hover:text-white"
+            title="Switch payoff units between ₹ INR and Index Points"
+          >
+            {pnlUnit === "INR" ? "₹ INR" : "Pts"}
+          </button>
+        </div>
+      </div>
+
+      {/* Metrics Summary Ribbon */}
+      <MetricsRibbon
+        evaluation={evaluation}
+        margin={margin}
+        isLoadingMargin={isLoadingMargin}
+        includeCharges={includeCharges}
+        onToggleCharges={toggleIncludeCharges}
+        realizedPnl={realizedPnl}
+        pnlUnit={pnlUnit}
+        primaryLotSize={primaryLotSize}
+        hasOpenLegs={activeOpenLegs.length > 0}
+      />
+
+      {/* Main Content Area */}
+      {rightTab === "graph" && (
+        <>
+          <div
+            className="relative h-[360px] w-full bg-[#0b0f17]"
+            onContextMenu={handleChartContextMenu}
+          >
+            <div ref={chartElRef} className="h-full w-full" />
+            {(activeOpenLegs.length === 0 || spot <= 0) && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#0b0f17]/90 px-6 text-center">
+                <LineChart className="h-7 w-7 text-slate-600" />
+                <p className="max-w-md text-xs text-slate-300">
+                  {spot <= 0
+                    ? "No live or downloaded market data loaded yet. Connect DhanHQ or download historical Parquet data, then select legs to render payoff."
+                    : "Add an option or futures leg from the Option Chain or choose a Strategy Preset above to view your live payoff diagram."}
+                </p>
+                {spot <= 0 && (
+                  <div className="mt-1 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveDrawer("dhan")}
+                      className="rounded border border-blue-500/40 bg-blue-600/20 px-2.5 py-1 text-[11px] font-semibold text-blue-200 hover:bg-blue-600/30"
+                    >
+                      Connect Dhan API
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveDrawer("ingest")}
+                      className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
+                    >
+                      Download History
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
-      {/* Tab 1: Interactive ECharts Payoff Graph */}
-      <div
-        className={
-          rightTab === "graph"
-            ? "rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-[#0b101b]"
-            : "hidden"
-        }
-      >
-        <div
-          ref={chartContainerRef}
-          aria-label="Strategy Payoff Graph"
-          className="h-[340px] w-full"
-        />
-      </div>
+          <WhatIfControls
+            spot={effectiveSpot}
+            targetSpot={whatIf.targetSpot > 0 ? whatIf.targetSpot : effectiveSpot}
+            targetDatetimeIso={whatIf.targetDatetimeIso || baseDtIso}
+            baseDatetimeIso={baseDtIso}
+            nearestExpiry={nearestExpiry}
+            ivShiftPct={whatIf.ivShiftPct}
+            onChangeTargetSpot={(nextSpot) => setWhatIf({ targetSpot: nextSpot })}
+            onChangeTargetDatetime={(nextIso) =>
+              setWhatIf({ targetDatetimeIso: nextIso })
+            }
+            onChangeIvShift={(nextIvPct) => setWhatIf({ ivShiftPct: nextIvPct })}
+            onReset={() => resetWhatIf(effectiveSpot, baseDtIso)}
+          />
+        </>
+      )}
 
-      {/* Tab 2: Payoff Table (-5% to +5% in 0.5% steps + Current Spot + Breakevens) */}
-      {rightTab === "table" && (
-        <div className="terminal-scroll max-h-[360px] overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
-          <table className="w-full border-separate border-spacing-0 text-xs tabular-nums">
-            <thead className="sticky top-0 z-10 bg-slate-100 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:bg-[#0d1422] dark:text-slate-400">
-              <tr>
-                <th className="border-b border-slate-200 px-3 py-2 text-left dark:border-slate-800">
-                  Target Spot
-                </th>
-                <th className="border-b border-slate-200 px-3 py-2 text-right dark:border-slate-800">
-                  % Chg
-                </th>
-                <th className="border-b border-slate-200 px-3 py-2 text-right dark:border-slate-800">
-                  Target Date P&amp;L ({pnlUnit === "POINTS" ? "Pts" : "₹"})
-                </th>
-                <th className="border-b border-slate-200 px-3 py-2 text-right dark:border-slate-800">
-                  Expiry P&amp;L ({pnlUnit === "POINTS" ? "Pts" : "₹"})
-                </th>
-                <th className="border-b border-slate-200 px-3 py-2 text-right dark:border-slate-800">
-                  Target Delta
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {payoffTableRows.map((row, idx) => {
-                const highlight = row.isBreakeven
-                  ? "bg-amber-50 dark:bg-amber-500/10"
-                  : row.isCurrentSpot
-                    ? "bg-blue-50 dark:bg-blue-500/10"
-                    : "hover:bg-slate-50 dark:hover:bg-slate-800/30";
-                return (
-                  <tr
-                    key={`${row.spot}-${idx}`}
-                    className={`border-b border-slate-200 dark:border-slate-800/60 ${highlight}`}
-                  >
-                    <td className="px-3 py-1.5 font-mono font-semibold text-slate-900 dark:text-slate-100">
-                      <div className="flex items-center gap-1.5">
-                        <span>{row.spot.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</span>
-                        {row.isCurrentSpot && (
-                          <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[9px] font-bold text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">
-                            SPOT
-                          </span>
-                        )}
-                        {row.isBreakeven && (
-                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 dark:bg-amber-500/25 dark:text-amber-300">
-                            BE
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td
-                      className={`px-3 py-1.5 text-right font-mono ${
-                        row.pctChange > 0
-                          ? "text-[#16A34A] dark:text-emerald-400"
-                          : row.pctChange < 0
-                            ? "text-[#DC2626] dark:text-rose-400"
-                            : "text-slate-600 dark:text-slate-400"
-                      }`}
+      {(rightTab === "strategy" ||
+        rightTab === "oi" ||
+        rightTab === "rolling_straddle") && (
+        <div className="flex flex-col bg-[#0b0f17]">
+          <div className="flex items-center justify-between border-b border-slate-800/80 px-3 py-1.5 text-[11px] text-slate-400">
+            <div className="flex items-center gap-3">
+              {rightTab === "strategy" && (
+                <span>
+                  Intraday Strategy MTM ({tradeDateStr}) · Source:{" "}
+                  <strong className="text-slate-200">
+                    {strategyMtm?.data_source ?? "—"}
+                  </strong>
+                </span>
+              )}
+              {rightTab === "oi" && (
+                <span>
+                  OI Distribution · PCR:{" "}
+                  <strong className="text-slate-200">
+                    {(oiProfile?.pcr ?? marketPcr).toFixed(2)}
+                  </strong>{" "}
+                  · Max Pain:{" "}
+                  <strong className="text-slate-200">
+                    {oiProfile?.max_pain ?? marketMaxPain ?? "—"}
+                  </strong>
+                </span>
+              )}
+              {rightTab === "rolling_straddle" && (
+                <span>
+                  ATM Rolling Straddle + VWAP ({tradeDateStr}) · Source:{" "}
+                  <strong className="text-slate-200">
+                    {rollingStraddle?.data_source ?? "—"}
+                  </strong>
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadSubTabData()}
+              disabled={subLoading}
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:text-white disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${subLoading ? "animate-spin" : ""}`}
+              />
+              Refresh
+            </button>
+          </div>
+
+          <div className="relative h-[380px] w-full">
+            <div ref={subChartElRef} className="h-full w-full" />
+            {subError && (
+              <div className="absolute inset-0 flex items-center justify-center bg-[#0b0f17]/90 px-4 text-xs text-rose-300">
+                {subError}
+              </div>
+            )}
+            {!subError &&
+              ((rightTab === "strategy" && (strategyMtm?.points.length ?? 0) === 0) ||
+                (rightTab === "oi" && (oiProfile?.points.length ?? 0) === 0) ||
+                (rightTab === "rolling_straddle" &&
+                  (rollingStraddle?.points.length ?? 0) === 0)) && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#0b0f17]/90 px-6 text-center text-xs text-slate-400">
+                  <p>
+                    {subLoading
+                      ? "Loading chart data…"
+                      : rightTab === "oi"
+                      ? "No OI data available yet — connect DhanHQ or select a downloaded historical date."
+                      : "No 1-minute historical data found for this date. Download expired options history from DhanHQ to plot intraday curves."}
+                  </p>
+                  {!subLoading && rightTab !== "oi" && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveDrawer("ingest")}
+                      className="rounded border border-blue-500/40 bg-blue-600/20 px-2.5 py-1 text-[11px] font-semibold text-blue-200 hover:bg-blue-600/30"
                     >
-                      {row.pctChange > 0 ? "+" : ""}
-                      {row.pctChange.toFixed(2)}%
-                    </td>
-                    <td
-                      className={`px-3 py-1.5 text-right font-mono font-semibold ${
-                        row.targetPnl >= 0
-                          ? "text-[#16A34A] dark:text-emerald-400"
-                          : "text-[#DC2626] dark:text-rose-400"
-                      }`}
-                    >
-                      {formatPnl(row.targetPnl, pnlUnit, lotSize, {
-                        signed: true,
-                        decimals: pnlUnit === "POINTS" ? 2 : 0,
-                      })}
-                    </td>
-                    <td
-                      className={`px-3 py-1.5 text-right font-mono font-semibold ${
-                        row.expiryPnl >= 0
-                          ? "text-[#16A34A] dark:text-emerald-400"
-                          : "text-[#DC2626] dark:text-rose-400"
-                      }`}
-                    >
-                      {formatPnl(row.expiryPnl, pnlUnit, lotSize, {
-                        signed: true,
-                        decimals: pnlUnit === "POINTS" ? 2 : 0,
-                      })}
-                    </td>
-                    <td className="px-3 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
-                      {row.targetDelta.toFixed(2)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      Download History
+                    </button>
+                  )}
+                </div>
+              )}
+          </div>
         </div>
       )}
 
-      {/* Tab 3: Per-Leg & Portfolio Greeks Breakdown */}
-      {rightTab === "greeks" && (
-        <div className="terminal-scroll max-h-[360px] overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
-          {!greeksBreakdown || greeksBreakdown.rows.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-              Add active legs to inspect per-leg and portfolio Greeks.
+      {rightTab === "table" && (
+        <div className="max-h-[430px] overflow-auto bg-[#0b0f17]">
+          {payoffTableRows.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-400">
+              Add active legs on a live/historical chain to generate the Spot vs
+              Expiry/Target P&amp;L grid.
             </div>
           ) : (
-            <table className="w-full border-separate border-spacing-0 text-xs tabular-nums">
-              <thead className="sticky top-0 z-10 bg-slate-100 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:bg-[#0d1422] dark:text-slate-400">
-                <tr>
-                  <th className="border-b border-slate-200 px-2.5 py-2 text-left dark:border-slate-800">
-                    Leg
-                  </th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right dark:border-slate-800">
-                    Qty
-                  </th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right dark:border-slate-800">
-                    IV %
-                  </th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right dark:border-slate-800">
-                    Unit Δ / Pos Δ
-                  </th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right dark:border-slate-800">
-                    Unit Θ / Pos Θ
-                  </th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right dark:border-slate-800">
-                    Unit Γ / Pos Γ
-                  </th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right dark:border-slate-800">
-                    Unit V / Pos V
-                  </th>
+            <table className="w-full border-collapse text-xs">
+              <thead className="sticky top-0 bg-[#0e1523] text-[10px] uppercase tracking-wider text-slate-400">
+                <tr className="border-b border-slate-800">
+                  <th className="px-3 py-2 text-left">Spot Level</th>
+                  <th className="px-3 py-2 text-right">% Move</th>
+                  <th className="px-3 py-2 text-right">Target MTM</th>
+                  <th className="px-3 py-2 text-right">Expiry P&amp;L</th>
+                  <th className="px-3 py-2 text-right">Target Δ</th>
                 </tr>
               </thead>
-              <tbody>
-                {greeksBreakdown.rows.map((gr) => (
+              <tbody className="divide-y divide-slate-800/70 font-mono">
+                {payoffTableRows.map((row) => (
                   <tr
-                    key={gr.legId}
-                    className="border-b border-slate-200 hover:bg-slate-50 dark:border-slate-800/60 dark:hover:bg-slate-800/30"
+                    key={row.spot}
+                    className={
+                      row.isCurrentSpot
+                        ? "bg-amber-500/15 font-semibold"
+                        : row.isBreakeven
+                        ? "bg-blue-500/10"
+                        : "hover:bg-slate-800/40"
+                    }
                   >
-                    <td className="px-2.5 py-1.5">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`rounded px-1 py-0.5 text-[10px] font-bold ${
-                            gr.side === "BUY"
-                              ? "bg-[#DCFCE7] text-[#15803D] dark:bg-emerald-600/25 dark:text-emerald-300"
-                              : "bg-[#FEE2E2] text-[#B91C1C] dark:bg-rose-600/25 dark:text-rose-300"
-                          }`}
-                        >
-                          {gr.side === "BUY" ? "B" : "S"}
+                    <td className="px-3 py-1.5 text-slate-100">
+                      {row.spot.toLocaleString("en-IN")}
+                      {row.isCurrentSpot && (
+                        <span className="ml-1.5 rounded bg-amber-500/25 px-1 text-[9px] text-amber-300">
+                          SPOT
                         </span>
-                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                          {gr.label}
+                      )}
+                      {row.isBreakeven && (
+                        <span className="ml-1.5 rounded bg-blue-500/25 px-1 text-[9px] text-blue-300">
+                          BE
                         </span>
-                        <span className="text-[10px] text-slate-500">
-                          {formatShortExpiry(gr.expiry)}
-                        </span>
-                      </div>
+                      )}
                     </td>
-                    <td className="px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
-                      {gr.effectiveQty} ({gr.effectiveLots}L)
+                    <td
+                      className={`px-3 py-1.5 text-right ${
+                        row.pctChange > 0
+                          ? "text-emerald-400"
+                          : row.pctChange < 0
+                          ? "text-rose-400"
+                          : "text-slate-400"
+                      }`}
+                    >
+                      {row.pctChange >= 0 ? "+" : ""}
+                      {row.pctChange.toFixed(2)}%
                     </td>
-                    <td className="px-2 py-1.5 text-right font-mono text-slate-600 dark:text-slate-400">
-                      {gr.ivPct.toFixed(1)}%
+                    <td
+                      className={`px-3 py-1.5 text-right ${
+                        row.targetPnl >= 0 ? "text-blue-300" : "text-rose-300"
+                      }`}
+                    >
+                      {formatPnl(row.targetPnl, pnlUnit, primaryLotSize, {
+                        signed: true,
+                      })}
                     </td>
-                    <td className="px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
-                      <span className="text-slate-400">{gr.unitDelta.toFixed(2)} / </span>
-                      <strong className="text-slate-900 dark:text-white">
-                        {gr.posDelta.toFixed(1)}
-                      </strong>
+                    <td
+                      className={`px-3 py-1.5 text-right font-semibold ${
+                        row.expiryPnl >= 0
+                          ? "text-emerald-400"
+                          : "text-rose-400"
+                      }`}
+                    >
+                      {formatPnl(row.expiryPnl, pnlUnit, primaryLotSize, {
+                        signed: true,
+                      })}
                     </td>
-                    <td className="px-2 py-1.5 text-right font-mono">
-                      <span className="text-slate-400">{gr.unitTheta.toFixed(1)} / </span>
-                      <strong
-                        className={
-                          gr.posTheta >= 0
-                            ? "text-[#16A34A] dark:text-emerald-400"
-                            : "text-[#DC2626] dark:text-rose-400"
-                        }
-                      >
-                        {gr.posTheta >= 0 ? "+" : ""}
-                        {gr.posTheta.toFixed(0)}
-                      </strong>
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
-                      <span className="text-slate-400">{gr.unitGamma.toFixed(4)} / </span>
-                      <strong className="text-slate-900 dark:text-white">
-                        {gr.posGamma.toFixed(3)}
-                      </strong>
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
-                      <span className="text-slate-400">{gr.unitVega.toFixed(1)} / </span>
-                      <strong className="text-slate-900 dark:text-white">
-                        {gr.posVega.toFixed(0)}
-                      </strong>
+                    <td className="px-3 py-1.5 text-right text-slate-300">
+                      {row.targetDelta.toFixed(1)}
                     </td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot className="sticky bottom-0 bg-slate-100 font-mono font-bold text-slate-900 dark:bg-[#0d1422] dark:text-white">
-                <tr>
-                  <td colSpan={3} className="border-t border-slate-300 px-2.5 py-2 text-left dark:border-slate-700">
-                    Portfolio Total
-                  </td>
-                  <td className="border-t border-slate-300 px-2 py-2 text-right dark:border-slate-700">
-                    {greeksBreakdown.totals.delta.toFixed(1)}
-                  </td>
-                  <td
-                    className={`border-t border-slate-300 px-2 py-2 text-right dark:border-slate-700 ${
-                      greeksBreakdown.totals.theta >= 0
-                        ? "text-[#16A34A] dark:text-emerald-400"
-                        : "text-[#DC2626] dark:text-rose-400"
-                    }`}
-                  >
-                    {greeksBreakdown.totals.theta >= 0 ? "+" : ""}
-                    {greeksBreakdown.totals.theta.toFixed(0)}
-                  </td>
-                  <td className="border-t border-slate-300 px-2 py-2 text-right dark:border-slate-700">
-                    {greeksBreakdown.totals.gamma.toFixed(3)}
-                  </td>
-                  <td className="border-t border-slate-300 px-2 py-2 text-right dark:border-slate-700">
-                    {greeksBreakdown.totals.vega.toFixed(0)}
-                  </td>
-                </tr>
-              </tfoot>
             </table>
           )}
         </div>
       )}
 
-      <WhatIfControls />
+      {rightTab === "greeks" && (
+        <div className="max-h-[430px] overflow-auto bg-[#0b0f17]">
+          {!greeksBreakdown || greeksBreakdown.rows.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-400">
+              No active open legs to compute per-leg Black-76 Greeks.
+            </div>
+          ) : (
+            <table className="w-full border-collapse text-xs">
+              <thead className="sticky top-0 bg-[#0e1523] text-[10px] uppercase tracking-wider text-slate-400">
+                <tr className="border-b border-slate-800">
+                  <th className="px-3 py-2 text-left">Leg</th>
+                  <th className="px-2 py-2 text-right">Qty</th>
+                  <th className="px-2 py-2 text-right">IV%</th>
+                  <th className="px-2 py-2 text-right">Unit Δ</th>
+                  <th className="px-2 py-2 text-right">Pos Δ</th>
+                  <th className="px-2 py-2 text-right">Pos Θ</th>
+                  <th className="px-2 py-2 text-right">Pos Γ</th>
+                  <th className="px-3 py-2 text-right">Pos ν</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70 font-mono">
+                {greeksBreakdown.rows.map((r) => (
+                  <tr key={r.legId} className="hover:bg-slate-800/40">
+                    <td className="px-3 py-1.5 font-sans">
+                      <span
+                        className={`mr-1.5 inline-block rounded px-1 text-[10px] font-bold ${
+                          r.side === "BUY"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "bg-rose-500/20 text-rose-300"
+                        }`}
+                      >
+                        {r.side[0]}
+                      </span>
+                      <span className="font-medium text-slate-100">{r.label}</span>
+                    </td>
+                    <td className="px-2 py-1.5 text-right text-slate-300">
+                      {r.effectiveQty}
+                    </td>
+                    <td className="px-2 py-1.5 text-right text-slate-300">
+                      {r.ivPct.toFixed(1)}%
+                    </td>
+                    <td className="px-2 py-1.5 text-right text-slate-400">
+                      {r.unitDelta.toFixed(2)}
+                    </td>
+                    <td className="px-2 py-1.5 text-right text-slate-100">
+                      {r.posDelta.toFixed(1)}
+                    </td>
+                    <td
+                      className={`px-2 py-1.5 text-right ${
+                        r.posTheta >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {r.posTheta >= 0 ? "+" : ""}
+                      {r.posTheta.toFixed(0)}
+                    </td>
+                    <td className="px-2 py-1.5 text-right text-slate-300">
+                      {r.posGamma.toFixed(4)}
+                    </td>
+                    <td className="px-3 py-1.5 text-right text-slate-300">
+                      {r.posVega.toFixed(0)}
+                    </td>
+                  </tr>
+                ))}
+                <tr className="border-t-2 border-slate-700 bg-[#0e1523] font-bold">
+                  <td className="px-3 py-2 font-sans text-slate-200" colSpan={4}>
+                    Portfolio Net Greeks
+                  </td>
+                  <td className="px-2 py-2 text-right text-slate-100">
+                    {greeksBreakdown.totals.delta.toFixed(1)}
+                  </td>
+                  <td
+                    className={`px-2 py-2 text-right ${
+                      greeksBreakdown.totals.theta >= 0
+                        ? "text-emerald-400"
+                        : "text-rose-400"
+                    }`}
+                  >
+                    {greeksBreakdown.totals.theta >= 0 ? "+" : ""}
+                    {greeksBreakdown.totals.theta.toFixed(0)}
+                  </td>
+                  <td className="px-2 py-2 text-right text-slate-100">
+                    {greeksBreakdown.totals.gamma.toFixed(4)}
+                  </td>
+                  <td className="px-3 py-2 text-right text-slate-100">
+                    {greeksBreakdown.totals.vega.toFixed(0)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {/* Right-Click Chart Context Modal */}
+      {chartMenu && (
+        <div
+          className="fixed z-50 w-60 rounded-lg border border-slate-700 bg-[#0f172a] p-1.5 text-xs text-slate-200 shadow-2xl"
+          style={{ left: chartMenu.x, top: chartMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="border-b border-slate-800 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Chart Action @ {chartMenu.spotAtCursor.toLocaleString("en-IN")}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setWhatIf({ targetSpot: chartMenu.spotAtCursor });
+              setChartMenu(null);
+            }}
+            className="mt-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-800 hover:text-white"
+          >
+            <Crosshair className="h-3.5 w-3.5 text-blue-400" />
+            Pin Target Spot = {chartMenu.spotAtCursor.toLocaleString("en-IN")}
+          </button>
+
+          {chartMenu.nearestStrike !== null &&
+            rowsByStrike[chartMenu.nearestStrike] && (
+              <div className="mt-1 border-t border-slate-800 pt-1">
+                <div className="px-2 py-0.5 text-[10px] text-slate-400">
+                  Nearest Strike: {chartMenu.nearestStrike} ({selectedChainExpiry})
+                </div>
+                {(
+                  [
+                    { ot: "CE" as const, side: "BUY" as const },
+                    { ot: "CE" as const, side: "SELL" as const },
+                    { ot: "PE" as const, side: "BUY" as const },
+                    { ot: "PE" as const, side: "SELL" as const },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={`${item.ot}-${item.side}`}
+                    type="button"
+                    onClick={() =>
+                      handleQuickAddFromChart(
+                        item.ot,
+                        item.side,
+                        chartMenu.nearestStrike!
+                      )
+                    }
+                    className="flex w-full items-center justify-between rounded px-2 py-1 text-left hover:bg-slate-800"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <PlusCircle className="h-3 w-3 text-slate-400" />
+                      <span
+                        className={
+                          item.side === "BUY"
+                            ? "font-semibold text-emerald-400"
+                            : "font-semibold text-rose-400"
+                        }
+                      >
+                        {item.side}
+                      </span>{" "}
+                      {chartMenu.nearestStrike} {item.ot}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400">
+                      ₹
+                      {(item.ot === "CE"
+                        ? rowsByStrike[chartMenu.nearestStrike!]!.ce_ltp
+                        : rowsByStrike[chartMenu.nearestStrike!]!.pe_ltp
+                      ).toFixed(1)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+        </div>
+      )}
     </section>
   );
 }

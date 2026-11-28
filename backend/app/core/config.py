@@ -41,11 +41,10 @@ class Settings(BaseSettings):
     default_risk_free_rate: float = 0.0
     include_charges_default: bool = False
 
-    # Mock market streaming defaults
-    mock_live_jitter: bool = False
+    # WebSocket tick cadence
     ws_tick_interval_ms: int = 250
 
-    # Phase 2/3 Historical Parquet + DhanHQ v2 Live Market Feed
+    # Historical Parquet Cache & DhanHQ v2 Live Market Feed
     parquet_data_dir: str = str(_ROOT_DIR / "data" / "parquet")
     scrip_master_cache_path: str = str(_ROOT_DIR / "data" / "cache" / "dhan_scrip_master.csv")
     market_data_source: Literal["auto", "dhan", "mock"] = "auto"

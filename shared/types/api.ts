@@ -106,6 +106,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backtest/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Backtest */
+        post: operations["run_backtest_api_v1_backtest_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/charts/rolling-straddle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Rolling Straddle
+         * @description Compute minute-by-minute ATM Combined Straddle Premium + Spot + VWAP from real Parquet.
+         */
+        get: operations["get_rolling_straddle_api_v1_charts_rolling_straddle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/charts/oi-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Oi Profile
+         * @description Return Call/Put OI, OI Change, IV Smile, PCR, and Max Pain across strikes.
+         */
+        get: operations["get_oi_profile_api_v1_charts_oi_profile_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/charts/intraday-mtm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get Intraday Mtm
+         * @description Compute minute-by-minute historical intraday MTM curve for StockMock 'Strategy' chart tab.
+         */
+        post: operations["get_intraday_mtm_api_v1_charts_intraday_mtm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orders/execute": {
         parameters: {
             query?: never;
@@ -222,6 +299,26 @@ export interface paths {
         put?: never;
         /** Step Simulator */
         post: operations["step_simulator_api_v1_simulator_step_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/simulator/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Dhan History
+         * @description Download real historical expired option bars from DhanHQ /charts/rollingoption into Parquet.
+         */
+        post: operations["ingest_dhan_history_api_v1_simulator_ingest_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -527,6 +624,191 @@ export interface components {
              * @enum {string}
              */
             data_source: "parquet" | "mock_fallback";
+        };
+        /** BacktestEquityPoint */
+        BacktestEquityPoint: {
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+            /** Daily Pnl */
+            daily_pnl: number;
+            /** Cumulative Pnl */
+            cumulative_pnl: number;
+            /** Drawdown */
+            drawdown: number;
+        };
+        /** BacktestLegRule */
+        BacktestLegRule: {
+            /**
+             * Option Type
+             * @enum {string}
+             */
+            option_type: "CE" | "PE";
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /**
+             * Lots
+             * @default 1
+             */
+            lots: number;
+            /**
+             * Strike Selection
+             * @default ATM_OFFSET
+             * @enum {string}
+             */
+            strike_selection: "ATM_OFFSET" | "PREMIUM" | "DELTA";
+            /**
+             * Strike Offset
+             * @default 0
+             */
+            strike_offset: number;
+            /**
+             * Target Value
+             * @default 0
+             */
+            target_value: number;
+            /** Stop Loss Pct */
+            stop_loss_pct?: number | null;
+            /** Target Pct */
+            target_pct?: number | null;
+            /** Trail Sl Pct */
+            trail_sl_pct?: number | null;
+        };
+        /** BacktestRunRequest */
+        BacktestRunRequest: {
+            /**
+             * Symbol
+             * @enum {string}
+             */
+            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * To Date
+             * Format: date
+             */
+            to_date: string;
+            /**
+             * Entry Time
+             * @default 09:20
+             */
+            entry_time: string;
+            /**
+             * Exit Time
+             * @default 15:20
+             */
+            exit_time: string;
+            /**
+             * Strategy Type
+             * @default intraday
+             * @enum {string}
+             */
+            strategy_type: "intraday" | "btst" | "positional";
+            /** Weekdays */
+            weekdays?: number[];
+            /**
+             * Expiry Only
+             * @default false
+             */
+            expiry_only: boolean;
+            /** Overall Sl Inr */
+            overall_sl_inr?: number | null;
+            /** Overall Target Inr */
+            overall_target_inr?: number | null;
+            /**
+             * Include Charges
+             * @default false
+             */
+            include_charges: boolean;
+            /** Legs */
+            legs: components["schemas"]["BacktestLegRule"][];
+        };
+        /** BacktestRunResponse */
+        BacktestRunResponse: {
+            /**
+             * Symbol
+             * @enum {string}
+             */
+            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * To Date
+             * Format: date
+             */
+            to_date: string;
+            /** Total Trades */
+            total_trades: number;
+            /** Winning Trades */
+            winning_trades: number;
+            /** Losing Trades */
+            losing_trades: number;
+            /** Win Rate Pct */
+            win_rate_pct: number;
+            /** Total Pnl */
+            total_pnl: number;
+            /** Avg Profit */
+            avg_profit: number;
+            /** Avg Loss */
+            avg_loss: number;
+            /** Expectancy */
+            expectancy: number;
+            /** Max Drawdown */
+            max_drawdown: number;
+            /** Max Win Streak */
+            max_win_streak: number;
+            /** Max Loss Streak */
+            max_loss_streak: number;
+            /** Roi Pct */
+            roi_pct: number;
+            /** Estimated Capital */
+            estimated_capital: number;
+            /** Equity Curve */
+            equity_curve: components["schemas"]["BacktestEquityPoint"][];
+            /** Trades */
+            trades: components["schemas"]["BacktestTradeRecord"][];
+        };
+        /** BacktestTradeRecord */
+        BacktestTradeRecord: {
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+            /**
+             * Expiry
+             * Format: date
+             */
+            expiry: string;
+            /** Entry Time */
+            entry_time: string;
+            /** Exit Time */
+            exit_time: string;
+            /** Spot Entry */
+            spot_entry: number;
+            /** Spot Exit */
+            spot_exit: number;
+            /** Gross Pnl */
+            gross_pnl: number;
+            /** Charges */
+            charges: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Exit Reason */
+            exit_reason: string;
+            /** Legs Summary */
+            legs_summary: string;
         };
         /** BatchOrderRequest */
         BatchOrderRequest: {
@@ -885,6 +1167,48 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HistoryIngestRequest */
+        HistoryIngestRequest: {
+            /**
+             * Symbol
+             * @enum {string}
+             */
+            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * To Date
+             * Format: date
+             */
+            to_date: string;
+            /**
+             * Expiry Flag
+             * @default WEEK
+             * @enum {string}
+             */
+            expiry_flag: "WEEK" | "MONTH";
+        };
+        /** HistoryIngestResponse */
+        HistoryIngestResponse: {
+            /**
+             * Symbol
+             * @enum {string}
+             */
+            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Bars Written */
+            bars_written: number;
+            /** Files Written */
+            files_written: number;
+            /** Iv Backfilled */
+            iv_backfilled: number;
+            /** Requests Made */
+            requests_made: number;
+            /** Available Dates */
+            available_dates: string[];
+        };
         /** InstrumentSpecSchema */
         InstrumentSpecSchema: {
             /**
@@ -914,6 +1238,58 @@ export interface components {
              * Format: date
              */
             effective_from: string;
+        };
+        /** IntradayMtmPoint */
+        IntradayMtmPoint: {
+            /**
+             * Timestamp Ist
+             * Format: date-time
+             */
+            timestamp_ist: string;
+            /** Spot */
+            spot: number;
+            /** Mtm Pnl */
+            mtm_pnl: number;
+        };
+        /** IntradayMtmRequest */
+        IntradayMtmRequest: {
+            /**
+             * Symbol
+             * @enum {string}
+             */
+            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+            /** Legs */
+            legs?: components["schemas"]["StrategyLegSchema"][];
+            /**
+             * Realized Pnl
+             * @default 0
+             */
+            realized_pnl: number;
+        };
+        /** IntradayMtmResponse */
+        IntradayMtmResponse: {
+            /**
+             * Symbol
+             * @enum {string}
+             */
+            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+            /**
+             * Data Source
+             * @enum {string}
+             */
+            data_source: "parquet" | "none";
+            /** Points */
+            points: components["schemas"]["IntradayMtmPoint"][];
         };
         /** KillSwitchTriggerRequest */
         KillSwitchTriggerRequest: {
@@ -1018,6 +1394,45 @@ export interface components {
             /** Vega */
             vega: number;
         };
+        /** OiProfilePoint */
+        OiProfilePoint: {
+            /** Strike */
+            strike: number;
+            /** Ce Oi */
+            ce_oi: number;
+            /** Pe Oi */
+            pe_oi: number;
+            /** Ce Oi Change */
+            ce_oi_change: number;
+            /** Pe Oi Change */
+            pe_oi_change: number;
+            /** Ce Iv */
+            ce_iv: number;
+            /** Pe Iv */
+            pe_iv: number;
+        };
+        /** OiProfileResponse */
+        OiProfileResponse: {
+            /**
+             * Symbol
+             * @enum {string}
+             */
+            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Expiry */
+            expiry?: string | null;
+            /** Spot */
+            spot: number;
+            /** Pcr */
+            pcr: number;
+            /** Max Pain */
+            max_pain: number;
+            /** Total Call Oi */
+            total_call_oi: number;
+            /** Total Put Oi */
+            total_put_oi: number;
+            /** Points */
+            points: components["schemas"]["OiProfilePoint"][];
+        };
         /** OptionChainRowSchema */
         OptionChainRowSchema: {
             /** Strike */
@@ -1107,10 +1522,75 @@ export interface components {
             futures_contract_id: string;
             /**
              * Feed Status
-             * @default MOCK_FALLBACK
+             * @default DISCONNECTED
              * @enum {string}
              */
             feed_status: "LIVE_DHAN" | "MOCK_FALLBACK" | "TOKEN_EXPIRED" | "DISCONNECTED";
+            /**
+             * Day Open
+             * @default 0
+             */
+            day_open: number;
+            /**
+             * Spot Change
+             * @default 0
+             */
+            spot_change: number;
+            /**
+             * Spot Change Pct
+             * @default 0
+             */
+            spot_change_pct: number;
+            /**
+             * Atm Strike Fut
+             * @default 0
+             */
+            atm_strike_fut: number;
+            /**
+             * Atm Strike Synth
+             * @default 0
+             */
+            atm_strike_synth: number;
+            /**
+             * Atm Iv
+             * @default 0
+             */
+            atm_iv: number;
+            /**
+             * Straddle Premium
+             * @default 0
+             */
+            straddle_premium: number;
+            /**
+             * Pcr
+             * @default 0
+             */
+            pcr: number;
+            /**
+             * Total Call Oi
+             * @default 0
+             */
+            total_call_oi: number;
+            /**
+             * Total Put Oi
+             * @default 0
+             */
+            total_put_oi: number;
+            /**
+             * Total Call Oi Change
+             * @default 0
+             */
+            total_call_oi_change: number;
+            /**
+             * Total Put Oi Change
+             * @default 0
+             */
+            total_put_oi_change: number;
+            /**
+             * Max Pain
+             * @default 0
+             */
+            max_pain: number;
             /** Expiries */
             expiries: components["schemas"]["ExpiryInfoSchema"][];
             /** Rows */
@@ -1427,6 +1907,48 @@ export interface components {
              */
             net_mtm_inr: number;
         };
+        /** RollingStraddlePoint */
+        RollingStraddlePoint: {
+            /**
+             * Timestamp Ist
+             * Format: date-time
+             */
+            timestamp_ist: string;
+            /** Spot */
+            spot: number;
+            /** Atm Strike */
+            atm_strike: number;
+            /** Ce Ltp */
+            ce_ltp: number;
+            /** Pe Ltp */
+            pe_ltp: number;
+            /** Straddle Premium */
+            straddle_premium: number;
+            /** Vwap */
+            vwap: number;
+        };
+        /** RollingStraddleResponse */
+        RollingStraddleResponse: {
+            /**
+             * Symbol
+             * @enum {string}
+             */
+            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+            /** Expiry */
+            expiry?: string | null;
+            /**
+             * Data Source
+             * @enum {string}
+             */
+            data_source: "parquet" | "dhan_intraday" | "none";
+            /** Points */
+            points: components["schemas"]["RollingStraddlePoint"][];
+        };
         /** SettledLegEventSchema */
         SettledLegEventSchema: {
             /** Leg Id */
@@ -1510,7 +2032,7 @@ export interface components {
              * Step
              * @enum {string}
              */
-            step: "-1d" | "-30m" | "-15m" | "-5m" | "-1m" | "+1m" | "+5m" | "+15m" | "+30m" | "+1d";
+            step: "-1d" | "-2h" | "-30m" | "-15m" | "-5m" | "-1m" | "+1m" | "+5m" | "+15m" | "+30m" | "+2h" | "+1d" | "SOD" | "EOD";
             /** Chain Expiry */
             chain_expiry?: string | null;
             /** Active Contracts */
@@ -2022,6 +2544,137 @@ export interface operations {
             };
         };
     };
+    run_backtest_api_v1_backtest_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BacktestRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BacktestRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_rolling_straddle_api_v1_charts_rolling_straddle_get: {
+        parameters: {
+            query?: {
+                symbol?: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+                trade_date?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollingStraddleResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_oi_profile_api_v1_charts_oi_profile_get: {
+        parameters: {
+            query?: {
+                symbol?: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+                expiry?: string | null;
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OiProfileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_intraday_mtm_api_v1_charts_intraday_mtm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayMtmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayMtmResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     execute_orders_api_v1_orders_execute_post: {
         parameters: {
             query?: never;
@@ -2323,6 +2976,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SimulatorStepResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_dhan_history_api_v1_simulator_ingest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HistoryIngestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryIngestResponse"];
                 };
             };
             /** @description Validation Error */

@@ -1,4 +1,4 @@
-"""DhanHQ v2.5 Live Binary WebSocket Provider + Graceful MockFallback Router."""
+"""DhanHQ v2.5 Live REST Option Chain + Binary WebSocket MarketDataProvider."""
 
 from __future__ import annotations
 
@@ -6,11 +6,13 @@ import asyncio
 import json
 import math
 import struct
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import httpx
 import numpy as np
 import websockets
 
@@ -23,13 +25,15 @@ from app.core.calendar import (
     time_to_expiry_years,
     to_ist,
 )
+from app.core.calendar import (
+    get_expiries as calendar_get_expiries,
+)
 from app.core.contracts import (
     build_future_contract_id,
     build_option_contract_id,
     build_spot_contract_id,
     parse_contract_id,
 )
-from app.providers.mock_static import MockStaticProvider
 from app.quant.black76 import (
     compute_synthetic_forward,
     greeks_black76_scalar,
@@ -47,7 +51,21 @@ from app.schemas.domain import (
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import BINARY_SEG_CODE_TO_NAME, DhanScripMaster
 
+if TYPE_CHECKING:
+    from app.providers.mock_static import MockStaticProvider
+    from app.providers.parquet_hist import ParquetHistoricalProvider
+
 DHAN_FEED_WS_BASE = "wss://api-feed.dhan.co"
+DHAN_OPTION_CHAIN_URL = "https://api.dhan.co/v2/optionchain"
+DHAN_EXPIRY_LIST_URL = "https://api.dhan.co/v2/optionchain/expirylist"
+DHAN_INTRADAY_CHART_URL = "https://api.dhan.co/v2/charts/intraday"
+
+_UNDERLYING_SCRIP_ID: dict[str, int] = {
+    "NIFTY": 13,
+    "BANKNIFTY": 25,
+    "FINNIFTY": 27,
+    "SENSEX": 51,
+}
 
 # Dhan binary packet formats (little-endian)
 _HEADER_FMT = "<BHBI"
@@ -55,7 +73,6 @@ _HEADER_SIZE = struct.calcsize(_HEADER_FMT)  # 8 bytes
 _TICKER_BODY_FMT = "<fI"  # ltp, ltt
 _OI_BODY_FMT = "<I"  # oi
 _QUOTE_BODY_FMT = "<fHIfIIIffff"  # 42 bytes => 50 bytes total with 8-byte header
-_FULL_BODY_FMT = "<fHIfIIIffff"  # base 50 bytes (+ optional I OI and 5x20 market depth)
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +162,6 @@ def decode_dhan_binary_packet(packet: bytes) -> DecodedDhanPacket | None:
         if feed_code == 8 and len(rem) >= 4:
             (oi_val,) = struct.unpack("<I", rem[:4])
             depth_rem = rem[4:]
-            # First depth level (20 bytes: int32 buy_qty, int32 sell_qty, int16 buy_orders, int16 sell_orders, float32 bid, float32 ask)
             if len(depth_rem) >= 20:
                 _, _, _, _, bid_f, ask_f = struct.unpack("<IIHHff", depth_rem[:20])
                 if bid_f > 0:
@@ -188,17 +204,21 @@ class LiveQuoteCacheEntry:
 
 
 class DhanLiveMarketProvider:
-    """MarketDataProvider backed by DhanHQ v2.5 WS with graceful MockStaticProvider fallback."""
+    """MarketDataProvider backed by DhanHQ v2 REST Option Chain + Binary WS + Parquet archive."""
 
     def __init__(
         self,
         token_manager: DhanTokenManager,
         scrip_master: DhanScripMaster,
-        mock_fallback: MockStaticProvider,
+        mock_fallback: MockStaticProvider | None = None,
+        parquet_provider: ParquetHistoricalProvider | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.token_manager = token_manager
         self.scrip_master = scrip_master
         self.mock_fallback = mock_fallback
+        self.parquet_provider = parquet_provider
+        self._http_client = http_client
 
         self.ticks: dict[str, LiveQuoteCacheEntry] = {}
         self._subscribed_keys: set[tuple[str, str]] = set()
@@ -208,11 +228,32 @@ class DhanLiveMarketProvider:
         self._stop_event = asyncio.Event()
         self._connected_ws = False
 
+        # Short TTL caches for Dhan REST calls so option chain & expiries stay fast & under rate limits
+        self._expiry_cache: dict[str, tuple[float, list[ExpiryInfo]]] = {}
+        self._rest_chain_cache: dict[tuple[str, date], tuple[float, MockChainData]] = {}
+        self._day_open_cache: dict[tuple[str, date], tuple[float, float]] = {}
+
         self.token_manager.register_reload_listener(self.hot_reload)
 
     @property
     def feed_status(self) -> FeedStatus:
         return self.token_manager.get_status().mode
+
+    def _dhan_headers(self) -> dict[str, str] | None:
+        if not self.token_manager.has_live_credentials():
+            return None
+        return {
+            "access-token": str(self.token_manager.access_token),
+            "client-id": str(self.token_manager.client_id),
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+
+    async def _post_dhan(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> httpx.Response:
+        if self._http_client is not None:
+            return await self._http_client.post(url, headers=headers, json=body)
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            return await client.post(url, headers=headers, json=body)
 
     async def hot_reload(
         self,
@@ -222,6 +263,8 @@ class DhanLiveMarketProvider:
     ) -> None:
         """Stop any existing Dhan WS loop and reconnect cleanly if credentials are active."""
         await self.stop()
+        self._expiry_cache.clear()
+        self._rest_chain_cache.clear()
         if active and client_id and access_token:
             await self.scrip_master.ensure_loaded()
             self._stop_event.clear()
@@ -296,7 +339,6 @@ class DhanLiveMarketProvider:
         if pkt is None:
             return
         if pkt.feed_code == 50:
-            # Auth/session disconnect
             if pkt.disconnect_reason in (805, 806, 807, 808, 809):
                 self.token_manager.mark_token_expired(
                     f"Dhan WS disconnected (code {pkt.disconnect_reason})."
@@ -367,6 +409,196 @@ class DhanLiveMarketProvider:
         if changed and self._ws is not None and self._connected_ws:
             asyncio.create_task(self._send_subscription_diff(self._ws, desired))
 
+    async def _fetch_day_open_rest(self, symbol: str, today: date, spot_fallback: float) -> float:
+        cached = self._day_open_cache.get((symbol, today))
+        now_mono = time.monotonic()
+        if cached and now_mono - cached[0] < 60.0:
+            return cached[1]
+        headers = self._dhan_headers()
+        scrip_id = _UNDERLYING_SCRIP_ID.get(symbol)
+        if not headers or not scrip_id:
+            return spot_fallback
+        try:
+            resp = await self._post_dhan(
+                DHAN_INTRADAY_CHART_URL,
+                headers,
+                {
+                    "securityId": str(scrip_id),
+                    "exchangeSegment": "IDX_I",
+                    "instrument": "INDEX",
+                    "interval": "1",
+                    "oi": False,
+                    "fromDate": f"{today.isoformat()} 09:15:00",
+                    "toDate": f"{today.isoformat()} 15:30:00",
+                },
+            )
+            if resp.status_code < 400:
+                opens = resp.json().get("open") or []
+                if isinstance(opens, list) and opens and float(opens[0]) > 0:
+                    val = round(float(opens[0]), 2)
+                    self._day_open_cache[(symbol, today)] = (now_mono, val)
+                    return val
+        except (httpx.HTTPError, ValueError):
+            pass
+        return spot_fallback
+
+    async def _fetch_rest_option_chain(
+        self, sym: str, chosen_expiry: date, now_ist: datetime
+    ) -> MockChainData | None:
+        cache_key = (sym, chosen_expiry)
+        now_mono = time.monotonic()
+        cached = self._rest_chain_cache.get(cache_key)
+        if cached and now_mono - cached[0] < 2.0:
+            return cached[1]
+
+        headers = self._dhan_headers()
+        scrip_id = _UNDERLYING_SCRIP_ID.get(sym)
+        if not headers or not scrip_id:
+            return None
+
+        try:
+            resp = await self._post_dhan(
+                DHAN_OPTION_CHAIN_URL,
+                headers,
+                {
+                    "UnderlyingScrip": scrip_id,
+                    "UnderlyingSeg": "IDX_I",
+                    "Expiry": chosen_expiry.isoformat(),
+                },
+            )
+        except httpx.HTTPError:
+            return cached[1] if cached else None
+
+        if resp.status_code in (401, 403):
+            self.token_manager.mark_token_expired("Dhan /v2/optionchain rejected token (401/403).")
+            return None
+        if resp.status_code >= 400:
+            return cached[1] if cached else None
+
+        payload = resp.json()
+        data = payload.get("data", payload) if isinstance(payload, dict) else {}
+        spot_val = float(data.get("last_price") or 0.0)
+        oc_map = data.get("oc") or {}
+        if not isinstance(oc_map, dict) or not oc_map or spot_val <= 0:
+            return None
+
+        spec = get_instrument_spec(sym, chosen_expiry)
+        t_years = max(time_to_expiry_years(now_ist, chosen_expiry), 1.0 / (365.0 * 24.0))
+        vix_cid = "IDX_I:INDIAVIX:SPOT"
+        vix_val = (
+            self.ticks[vix_cid].ltp
+            if vix_cid in self.ticks and self.ticks[vix_cid].ltp > 0
+            else DEFAULT_VIX
+        )
+        fut_cid = build_future_contract_id(spec.exchange, sym, chosen_expiry)
+        fut_tick = self.ticks.get(fut_cid)
+        fut_val = (
+            fut_tick.ltp
+            if fut_tick is not None and fut_tick.ltp > 0
+            else round_to_tick(spot_val * math.exp(0.065 * t_years), spec.tick_size)
+        )
+
+        # Sort numeric strikes from Dhan /v2/optionchain and keep ATM ± 30 window
+        parsed_entries: list[tuple[float, dict[str, Any]]] = []
+        for k_str, node in oc_map.items():
+            try:
+                k_f = float(k_str)
+            except ValueError:
+                continue
+            if isinstance(node, dict):
+                parsed_entries.append((k_f, node))
+        parsed_entries.sort(key=lambda item: item[0])
+        if not parsed_entries:
+            return None
+
+        atm_idx = min(range(len(parsed_entries)), key=lambda i: abs(parsed_entries[i][0] - spot_val))
+        window = parsed_entries[max(0, atm_idx - 30) : min(len(parsed_entries), atm_idx + 31)]
+
+        strikes = np.array([item[0] for item in window], dtype=np.float64)
+        ce_ltps = np.array([float((item[1].get("ce") or {}).get("last_price") or 0.0) for item in window])
+        pe_ltps = np.array([float((item[1].get("pe") or {}).get("last_price") or 0.0) for item in window])
+        fwd_price, syn_atm = compute_synthetic_forward(
+            strikes=strikes,
+            call_ltps=ce_ltps,
+            put_ltps=pe_ltps,
+            spot_fallback=fut_val,
+            r=0.0,
+            t_years=t_years,
+        )
+
+        rows: list[MockOptionRow] = []
+        for idx, (k_val, node) in enumerate(window):
+            ce = node.get("ce") or {}
+            pe = node.get("pe") or {}
+            ce_g_raw = ce.get("greeks") or {}
+            pe_g_raw = pe.get("greeks") or {}
+
+            ce_ltp = float(ce_ltps[idx])
+            pe_ltp = float(pe_ltps[idx])
+            ce_iv_raw = float(ce.get("implied_volatility") or 0.0)
+            pe_iv_raw = float(pe.get("implied_volatility") or 0.0)
+            ce_iv_dec = ce_iv_raw / 100.0 if ce_iv_raw > 1.5 else (
+                ce_iv_raw if ce_iv_raw > 0 else implied_volatility_black76(ce_ltp, fwd_price, k_val, t_years, "CE", 0.0)
+            )
+            pe_iv_dec = pe_iv_raw / 100.0 if pe_iv_raw > 1.5 else (
+                pe_iv_raw if pe_iv_raw > 0 else implied_volatility_black76(pe_ltp, fwd_price, k_val, t_years, "PE", 0.0)
+            )
+            ce_calc = greeks_black76_scalar(fwd_price, k_val, t_years, max(ce_iv_dec, 0.05), "CE", r=0.0)
+            pe_calc = greeks_black76_scalar(fwd_price, k_val, t_years, max(pe_iv_dec, 0.05), "PE", r=0.0)
+
+            ce_oi = int(ce.get("oi") or 0)
+            ce_prev_oi = int(ce.get("previous_oi") or ce_oi)
+            pe_oi = int(pe.get("oi") or 0)
+            pe_prev_oi = int(pe.get("previous_oi") or pe_oi)
+
+            rows.append(
+                MockOptionRow(
+                    strike=k_val,
+                    ce_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k_val, "CE"),
+                    pe_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k_val, "PE"),
+                    ce_ltp=round(ce_ltp, 2),
+                    ce_bid=round(float(ce.get("top_bid_price") or ce_ltp), 2),
+                    ce_ask=round(float(ce.get("top_ask_price") or ce_ltp), 2),
+                    ce_iv=round(ce_iv_dec * 100.0, 2),
+                    ce_delta=round(float(ce_g_raw.get("delta") or ce_calc.delta), 4),
+                    ce_gamma=round(float(ce_g_raw.get("gamma") or ce_calc.gamma), 6),
+                    ce_theta=round(float(ce_g_raw.get("theta") or ce_calc.theta), 2),
+                    ce_vega=round(float(ce_g_raw.get("vega") or ce_calc.vega), 2),
+                    ce_oi=ce_oi,
+                    ce_oi_change=ce_oi - ce_prev_oi,
+                    pe_ltp=round(pe_ltp, 2),
+                    pe_bid=round(float(pe.get("top_bid_price") or pe_ltp), 2),
+                    pe_ask=round(float(pe.get("top_ask_price") or pe_ltp), 2),
+                    pe_iv=round(pe_iv_dec * 100.0, 2),
+                    pe_delta=round(float(pe_g_raw.get("delta") or pe_calc.delta), 4),
+                    pe_gamma=round(float(pe_g_raw.get("gamma") or pe_calc.gamma), 6),
+                    pe_theta=round(float(pe_g_raw.get("theta") or pe_calc.theta), 2),
+                    pe_vega=round(float(pe_g_raw.get("vega") or pe_calc.vega), 2),
+                    pe_oi=pe_oi,
+                    pe_oi_change=pe_oi - pe_prev_oi,
+                )
+            )
+
+        day_open = await self._fetch_day_open_rest(sym, now_ist.date(), spot_val)
+        chain_obj = MockChainData(
+            symbol=sym,
+            exchange=spec.exchange,
+            expiry=chosen_expiry,
+            as_of=now_ist,
+            spot=round(spot_val, 2),
+            futures_price=round(fut_val, 2),
+            forward_price=round(fwd_price, 2),
+            india_vix=round(vix_val, 2),
+            atm_strike=syn_atm,
+            lot_size=spec.lot_size,
+            strike_step=spec.strike_step,
+            futures_contract_id=fut_cid,
+            rows=rows,
+            day_open=day_open,
+        )
+        self._rest_chain_cache[cache_key] = (now_mono, chain_obj)
+        return chain_obj
+
     async def get_instrument_spec(
         self, symbol: str, as_of: datetime | date | None = None
     ) -> InstrumentSpec:
@@ -375,36 +607,141 @@ class DhanLiveMarketProvider:
     async def get_expiries(
         self, symbol: str, as_of: datetime | None = None, count: int = 8
     ) -> list[ExpiryInfo]:
-        return await self.mock_fallback.get_expiries(symbol, as_of=as_of, count=count)
+        sym = symbol.upper()
+        now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
+        headers = self._dhan_headers()
+        scrip_id = _UNDERLYING_SCRIP_ID.get(sym)
+
+        if headers and scrip_id:
+            now_mono = time.monotonic()
+            cached = self._expiry_cache.get(sym)
+            if cached and now_mono - cached[0] < 60.0:
+                return cached[1][:count]
+            try:
+                resp = await self._post_dhan(
+                    DHAN_EXPIRY_LIST_URL,
+                    headers,
+                    {"UnderlyingScrip": scrip_id, "UnderlyingSeg": "IDX_I"},
+                )
+                if resp.status_code < 400:
+                    raw_list = resp.json().get("data") or []
+                    cal = {e.expiry_date: e for e in calendar_get_expiries(sym, now_ist, count=16)}
+                    spec = get_instrument_spec(sym, now_ist)
+                    today = now_ist.date()
+                    out: list[ExpiryInfo] = []
+                    for ds in raw_list:
+                        try:
+                            d = date.fromisoformat(str(ds)[:10])
+                        except ValueError:
+                            continue
+                        if d < today:
+                            continue
+                        if d in cal:
+                            out.append(cal[d])
+                        else:
+                            out.append(
+                                ExpiryInfo(
+                                    expiry_date=d,
+                                    label=f"{d.strftime('%d %b %y')} ({'W' if spec.has_weekly else 'M'})",
+                                    is_weekly=spec.has_weekly,
+                                    is_monthly=not spec.has_weekly,
+                                    dte=(d - today).days,
+                                    lot_size=spec.lot_size,
+                                )
+                            )
+                    if out:
+                        self._expiry_cache[sym] = (now_mono, out)
+                        return out[:count]
+            except (httpx.HTTPError, ValueError):
+                pass
+
+        return calendar_get_expiries(sym, now_ist, count=count)
 
     async def get_option_chain(
         self, symbol: str, expiry: date | None = None, as_of: datetime | None = None
     ) -> tuple[MockChainData, list[ExpiryInfo]]:
         sym = symbol.upper()
-        if not self.token_manager.has_live_credentials():
-            return await self.mock_fallback.get_option_chain(sym, expiry=expiry, as_of=as_of)
-
         now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
         expiries = await self.get_expiries(sym, as_of=now_ist)
         chosen_expiry = expiry or expiries[0].expiry_date
         spec = get_instrument_spec(sym, chosen_expiry)
 
+        # 1. Offline mode (no live Dhan token): use real ingested Parquet -> else explicit test mock -> else honest empty DISCONNECTED
+        if not self.token_manager.has_live_credentials():
+            if self.parquet_provider is not None:
+                avail = self.parquet_provider.get_available_dates(sym)
+                if avail:
+                    latest_dt = datetime.combine(avail[-1], datetime.max.time().replace(hour=15, minute=29), tzinfo=IST)
+                    try:
+                        return await self.parquet_provider.get_option_chain(sym, expiry=expiry, as_of=latest_dt)
+                    except (FileNotFoundError, ValueError):
+                        pass
+            if self.mock_fallback is not None:
+                return await self.mock_fallback.get_option_chain(sym, expiry=expiry, as_of=as_of)
+
+            return (
+                MockChainData(
+                    symbol=sym,
+                    exchange=spec.exchange,
+                    expiry=chosen_expiry,
+                    as_of=now_ist,
+                    spot=0.0,
+                    futures_price=0.0,
+                    forward_price=0.0,
+                    india_vix=0.0,
+                    atm_strike=0.0,
+                    lot_size=spec.lot_size,
+                    strike_step=spec.strike_step,
+                    futures_contract_id=build_future_contract_id(spec.exchange, sym, chosen_expiry),
+                    rows=[],
+                    day_open=0.0,
+                ),
+                expiries,
+            )
+
+        # 2. Live DhanHQ credentials active: fetch real REST Option Chain + overlay live WS ticks!
         spot_cid = build_spot_contract_id(sym)
         fut_cid = build_future_contract_id(spec.exchange, sym, chosen_expiry)
         vix_cid = "IDX_I:INDIAVIX:SPOT"
-
         spot_tick = self.ticks.get(spot_cid)
-        if spot_tick is None or spot_tick.ltp <= 0:
-            # Before first live spot packet arrives (or outside market hours), overlay mock baseline
-            # and keep subscription armed
-            base_chain, base_expiries = await self.mock_fallback.get_option_chain(
-                sym, expiry=chosen_expiry, as_of=now_ist
-            )
-            self._update_desired_subscriptions(
-                sym, chosen_expiry, [r.strike for r in base_chain.rows], []
-            )
-            return base_chain, base_expiries
 
+        rest_chain = await self._fetch_rest_option_chain(sym, chosen_expiry, now_ist)
+        if rest_chain is not None and (spot_tick is None or spot_tick.ltp <= 0):
+            self._update_desired_subscriptions(
+                sym, chosen_expiry, [r.strike for r in rest_chain.rows], []
+            )
+            return rest_chain, expiries
+
+        if spot_tick is None or spot_tick.ltp <= 0:
+            if self.mock_fallback is not None:
+                base_chain, base_expiries = await self.mock_fallback.get_option_chain(
+                    sym, expiry=chosen_expiry, as_of=now_ist
+                )
+                self._update_desired_subscriptions(
+                    sym, chosen_expiry, [r.strike for r in base_chain.rows], []
+                )
+                return base_chain, base_expiries
+            return (
+                MockChainData(
+                    symbol=sym,
+                    exchange=spec.exchange,
+                    expiry=chosen_expiry,
+                    as_of=now_ist,
+                    spot=0.0,
+                    futures_price=0.0,
+                    forward_price=0.0,
+                    india_vix=0.0,
+                    atm_strike=0.0,
+                    lot_size=spec.lot_size,
+                    strike_step=spec.strike_step,
+                    futures_contract_id=fut_cid,
+                    rows=[],
+                    day_open=0.0,
+                ),
+                expiries,
+            )
+
+        # Live WS ticks active -> build live chain from WS cache + Black-76 Greeks/IV
         spot_val = spot_tick.ltp
         vix_val = self.ticks[vix_cid].ltp if vix_cid in self.ticks and self.ticks[vix_cid].ltp > 0 else DEFAULT_VIX
         t_years = max(time_to_expiry_years(now_ist, chosen_expiry), 1.0 / (365.0 * 24.0))
@@ -412,14 +749,14 @@ class DhanLiveMarketProvider:
         fut_val = (
             fut_tick.ltp
             if fut_tick is not None and fut_tick.ltp > 0
-            else round_to_tick(spot_val * math.exp(0.065 * t_years), spec.tick_size)
+            else (rest_chain.futures_price if rest_chain else round_to_tick(spot_val * math.exp(0.065 * t_years), spec.tick_size))
         )
 
         atm_strike = float(round(spot_val / spec.strike_step) * spec.strike_step)
         strikes = [atm_strike + i * spec.strike_step for i in range(-20, 21)]
         self._update_desired_subscriptions(sym, chosen_expiry, strikes, [])
 
-        # Overlay live WS option ticks onto Black-76 theoretical baseline
+        rest_by_k = {r.strike: r for r in rest_chain.rows} if rest_chain else {}
         ce_ltps = np.zeros(len(strikes), dtype=np.float64)
         pe_ltps = np.zeros(len(strikes), dtype=np.float64)
         ce_bids = np.zeros(len(strikes), dtype=np.float64)
@@ -428,6 +765,8 @@ class DhanLiveMarketProvider:
         pe_asks = np.zeros(len(strikes), dtype=np.float64)
         ce_ois = np.zeros(len(strikes), dtype=np.int64)
         pe_ois = np.zeros(len(strikes), dtype=np.int64)
+        ce_oi_chgs = np.zeros(len(strikes), dtype=np.int64)
+        pe_oi_chgs = np.zeros(len(strikes), dtype=np.int64)
 
         default_iv = max(vix_val / 100.0, 0.08)
         for i, k in enumerate(strikes):
@@ -435,51 +774,40 @@ class DhanLiveMarketProvider:
             pe_cid = build_option_contract_id(spec.exchange, sym, chosen_expiry, k, "PE")
             ce_t = self.ticks.get(ce_cid)
             pe_t = self.ticks.get(pe_cid)
+            rr = rest_by_k.get(float(k))
 
             if ce_t and ce_t.ltp > 0:
-                ce_ltps[i] = ce_t.ltp
-                ce_bids[i] = ce_t.bid
-                ce_asks[i] = ce_t.ask
-                ce_ois[i] = ce_t.oi
+                ce_ltps[i], ce_bids[i], ce_asks[i], ce_ois[i] = ce_t.ltp, ce_t.bid, ce_t.ask, ce_t.oi or (rr.ce_oi if rr else 0)
+                ce_oi_chgs[i] = rr.ce_oi_change if rr else 0
+            elif rr is not None:
+                ce_ltps[i], ce_bids[i], ce_asks[i], ce_ois[i], ce_oi_chgs[i] = rr.ce_ltp, rr.ce_bid, rr.ce_ask, rr.ce_oi, rr.ce_oi_change
             else:
                 g = greeks_black76_scalar(fut_val, k, t_years, default_iv, "CE", r=0.0)
                 px = round_to_tick(g.price, spec.tick_size)
-                ce_ltps[i] = px
-                ce_bids[i] = px
-                ce_asks[i] = px
+                ce_ltps[i] = ce_bids[i] = ce_asks[i] = px
 
             if pe_t and pe_t.ltp > 0:
-                pe_ltps[i] = pe_t.ltp
-                pe_bids[i] = pe_t.bid
-                pe_asks[i] = pe_t.ask
-                pe_ois[i] = pe_t.oi
+                pe_ltps[i], pe_bids[i], pe_asks[i], pe_ois[i] = pe_t.ltp, pe_t.bid, pe_t.ask, pe_t.oi or (rr.pe_oi if rr else 0)
+                pe_oi_chgs[i] = rr.pe_oi_change if rr else 0
+            elif rr is not None:
+                pe_ltps[i], pe_bids[i], pe_asks[i], pe_ois[i], pe_oi_chgs[i] = rr.pe_ltp, rr.pe_bid, rr.pe_ask, rr.pe_oi, rr.pe_oi_change
             else:
                 g = greeks_black76_scalar(fut_val, k, t_years, default_iv, "PE", r=0.0)
                 px = round_to_tick(g.price, spec.tick_size)
-                pe_ltps[i] = px
-                pe_bids[i] = px
-                pe_asks[i] = px
+                pe_ltps[i] = pe_bids[i] = pe_asks[i] = px
 
         strikes_arr = np.asarray(strikes, dtype=np.float64)
         fwd_price, syn_atm = compute_synthetic_forward(
             strikes_arr, ce_ltps, pe_ltps, fut_val, r=0.0, t_years=t_years
         )
-
         ce_ivs = np.array(
-            [
-                implied_volatility_black76(float(ce_ltps[i]), fwd_price, float(k), t_years, "CE", r=0.0)
-                for i, k in enumerate(strikes)
-            ],
+            [implied_volatility_black76(float(ce_ltps[i]), fwd_price, float(k), t_years, "CE", r=0.0) for i, k in enumerate(strikes)],
             dtype=np.float64,
         )
         pe_ivs = np.array(
-            [
-                implied_volatility_black76(float(pe_ltps[i]), fwd_price, float(k), t_years, "PE", r=0.0)
-                for i, k in enumerate(strikes)
-            ],
+            [implied_volatility_black76(float(pe_ltps[i]), fwd_price, float(k), t_years, "PE", r=0.0) for i, k in enumerate(strikes)],
             dtype=np.float64,
         )
-
         ce_g = greeks_black76_vectorized(fwd_price, strikes_arr, t_years, ce_ivs, True, r=0.0)
         pe_g = greeks_black76_vectorized(fwd_price, strikes_arr, t_years, pe_ivs, False, r=0.0)
 
@@ -499,7 +827,7 @@ class DhanLiveMarketProvider:
                     ce_theta=round(float(ce_g["theta"][i]), 2),
                     ce_vega=round(float(ce_g["vega"][i]), 2),
                     ce_oi=int(ce_ois[i]),
-                    ce_oi_change=0,
+                    ce_oi_change=int(ce_oi_chgs[i]),
                     pe_ltp=float(pe_ltps[i]),
                     pe_bid=float(pe_bids[i]),
                     pe_ask=float(pe_asks[i]),
@@ -509,10 +837,11 @@ class DhanLiveMarketProvider:
                     pe_theta=round(float(pe_g["theta"][i]), 2),
                     pe_vega=round(float(pe_g["vega"][i]), 2),
                     pe_oi=int(pe_ois[i]),
-                    pe_oi_change=0,
+                    pe_oi_change=int(pe_oi_chgs[i]),
                 )
             )
 
+        day_open = await self._fetch_day_open_rest(sym, now_ist.date(), rest_chain.day_open if rest_chain else spot_val)
         return (
             MockChainData(
                 symbol=sym,
@@ -528,6 +857,7 @@ class DhanLiveMarketProvider:
                 strike_step=spec.strike_step,
                 futures_contract_id=fut_cid,
                 rows=rows,
+                day_open=day_open,
             ),
             expiries,
         )
@@ -535,11 +865,70 @@ class DhanLiveMarketProvider:
     async def get_contract_quotes(
         self, contract_ids: list[str], as_of: datetime | None = None
     ) -> dict[str, LegQuoteSchema]:
-        if not self.token_manager.has_live_credentials():
-            return await self.mock_fallback.get_contract_quotes(contract_ids, as_of=as_of)
-
         now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
-        quotes = await self.mock_fallback.get_contract_quotes(contract_ids, as_of=now_ist)
+        if not self.token_manager.has_live_credentials():
+            if self.parquet_provider is not None:
+                try:
+                    return await self.parquet_provider.get_contract_quotes(contract_ids, as_of=now_ist)
+                except (FileNotFoundError, ValueError):
+                    pass
+            if self.mock_fallback is not None:
+                return await self.mock_fallback.get_contract_quotes(contract_ids, as_of=as_of)
+            return {}
+
+        quotes: dict[str, LegQuoteSchema] = {}
+        if self.mock_fallback is not None:
+            quotes = await self.mock_fallback.get_contract_quotes(contract_ids, as_of=now_ist)
+        else:
+            # Populate quotes from REST Option Chain grouped by (symbol, expiry)
+            grouped: dict[tuple[str, date], list[str]] = {}
+            for cid in contract_ids:
+                parsed = parse_contract_id(cid)
+                if parsed.expiry is None or parsed.kind == "SPOT":
+                    continue
+                grouped.setdefault((parsed.symbol, parsed.expiry), []).append(cid)
+            for (sym, exp_date), cids in grouped.items():
+                chain, _ = await self.get_option_chain(sym, expiry=exp_date, as_of=now_ist)
+                by_strike = {r.strike: r for r in chain.rows}
+                for cid in cids:
+                    p = parse_contract_id(cid)
+                    if p.kind == "FUT":
+                        quotes[cid] = LegQuoteSchema(
+                            contract_id=cid,
+                            expiry=exp_date,
+                            strike=None,
+                            option_type="FUT",
+                            ltp=chain.futures_price,
+                            bid=chain.futures_price,
+                            ask=chain.futures_price,
+                            iv=0.0,
+                            delta=1.0,
+                            gamma=0.0,
+                            theta=0.0,
+                            vega=0.0,
+                            forward_price=chain.forward_price,
+                            updated_at=now_ist,
+                        )
+                    elif p.strike is not None and p.strike in by_strike:
+                        r = by_strike[p.strike]
+                        is_ce = p.kind == "CE"
+                        quotes[cid] = LegQuoteSchema(
+                            contract_id=cid,
+                            expiry=exp_date,
+                            strike=r.strike,
+                            option_type="CE" if is_ce else "PE",
+                            ltp=r.ce_ltp if is_ce else r.pe_ltp,
+                            bid=r.ce_bid if is_ce else r.pe_bid,
+                            ask=r.ce_ask if is_ce else r.pe_ask,
+                            iv=r.ce_iv if is_ce else r.pe_iv,
+                            delta=r.ce_delta if is_ce else r.pe_delta,
+                            gamma=r.ce_gamma if is_ce else r.pe_gamma,
+                            theta=r.ce_theta if is_ce else r.pe_theta,
+                            vega=r.ce_vega if is_ce else r.pe_vega,
+                            forward_price=chain.forward_price,
+                            updated_at=now_ist,
+                        )
+
         # Overlay live Dhan WS ticks wherever present
         for cid in contract_ids:
             tick = self.ticks.get(cid)
@@ -557,7 +946,7 @@ class DhanLiveMarketProvider:
                 )
             else:
                 t_years = max(time_to_expiry_years(now_ist, parsed.expiry), 1.0 / (365.0 * 24.0))
-                fwd = base_q.forward_price
+                fwd = base_q.forward_price or tick.ltp
                 iv_dec = implied_volatility_black76(
                     tick.ltp, fwd, float(parsed.strike or fwd), t_years, parsed.kind, r=0.0
                 )
@@ -588,7 +977,7 @@ class DhanLiveMarketProvider:
     ) -> WsTickFrameSchema:
         now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
         chain, _ = await self.get_option_chain(symbol, expiry=chain_expiry, as_of=now_ist)
-        if self.token_manager.has_live_credentials():
+        if self.token_manager.has_live_credentials() and chain.rows:
             self._update_desired_subscriptions(
                 symbol, chain.expiry, [r.strike for r in chain.rows], active_contracts
             )

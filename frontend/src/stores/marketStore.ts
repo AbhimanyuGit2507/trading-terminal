@@ -23,10 +23,23 @@ export interface MarketState {
   expiries: ExpiryInfo[];
   asOfIso: string;
   spot: number;
+  dayOpen: number;
+  spotChange: number;
+  spotChangePct: number;
   futuresPrice: number;
   forwardPrice: number;
   indiaVix: number;
   atmStrike: number;
+  atmStrikeFut: number;
+  atmStrikeSynth: number;
+  atmIv: number;
+  straddlePremium: number;
+  pcr: number;
+  totalCallOi: number;
+  totalPutOi: number;
+  totalCallOiChange: number;
+  totalPutOiChange: number;
+  maxPain: number;
   lotSize: number;
   strikeStep: number;
   futuresContractId: string;
@@ -78,11 +91,24 @@ export const useMarketStore = create<MarketState>()(
     selectedChainExpiry: "",
     expiries: [],
     asOfIso: "",
-    spot: 24350,
-    futuresPrice: 24372,
-    forwardPrice: 24372,
-    indiaVix: 13.85,
-    atmStrike: 24350,
+    spot: 0,
+    dayOpen: 0,
+    spotChange: 0,
+    spotChangePct: 0,
+    futuresPrice: 0,
+    forwardPrice: 0,
+    indiaVix: 0,
+    atmStrike: 0,
+    atmStrikeFut: 0,
+    atmStrikeSynth: 0,
+    atmIv: 0,
+    straddlePremium: 0,
+    pcr: 0,
+    totalCallOi: 0,
+    totalPutOi: 0,
+    totalCallOiChange: 0,
+    totalPutOiChange: 0,
+    maxPain: 0,
     lotSize: 65,
     strikeStep: 50,
     futuresContractId: "",
@@ -150,10 +176,23 @@ export const useMarketStore = create<MarketState>()(
           expiries: snapshot.expiries,
           asOfIso: snapshot.as_of,
           spot: snapshot.spot,
+          dayOpen: snapshot.day_open ?? snapshot.spot,
+          spotChange: snapshot.spot_change ?? 0,
+          spotChangePct: snapshot.spot_change_pct ?? 0,
           futuresPrice: snapshot.futures_price,
           forwardPrice: snapshot.forward_price,
           indiaVix: snapshot.india_vix,
           atmStrike: snapshot.atm_strike,
+          atmStrikeFut: snapshot.atm_strike_fut ?? snapshot.atm_strike,
+          atmStrikeSynth: snapshot.atm_strike_synth ?? snapshot.atm_strike,
+          atmIv: snapshot.atm_iv ?? 0,
+          straddlePremium: snapshot.straddle_premium ?? 0,
+          pcr: snapshot.pcr ?? 0,
+          totalCallOi: snapshot.total_call_oi ?? 0,
+          totalPutOi: snapshot.total_put_oi ?? 0,
+          totalCallOiChange: snapshot.total_call_oi_change ?? 0,
+          totalPutOiChange: snapshot.total_put_oi_change ?? 0,
+          maxPain: snapshot.max_pain ?? snapshot.atm_strike,
           lotSize: snapshot.lot_size,
           strikeStep: snapshot.strike_step,
           futuresContractId: snapshot.futures_contract_id,
@@ -242,10 +281,23 @@ export const useMarketStore = create<MarketState>()(
         expiry: s.selectedChainExpiry,
         as_of: s.asOfIso,
         spot: s.spot,
+        day_open: s.dayOpen,
+        spot_change: s.spotChange,
+        spot_change_pct: s.spotChangePct,
         futures_price: s.futuresPrice,
         forward_price: s.forwardPrice,
         india_vix: s.indiaVix,
         atm_strike: s.atmStrike,
+        atm_strike_fut: s.atmStrikeFut,
+        atm_strike_synth: s.atmStrikeSynth,
+        atm_iv: s.atmIv,
+        straddle_premium: s.straddlePremium,
+        pcr: s.pcr,
+        total_call_oi: s.totalCallOi,
+        total_put_oi: s.totalPutOi,
+        total_call_oi_change: s.totalCallOiChange,
+        total_put_oi_change: s.totalPutOiChange,
+        max_pain: s.maxPain,
         lot_size: s.lotSize,
         strike_step: s.strikeStep,
         futures_contract_id: s.futuresContractId,

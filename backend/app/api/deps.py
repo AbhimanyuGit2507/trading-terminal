@@ -30,19 +30,17 @@ def get_scrip_master() -> DhanScripMaster:
 
 @lru_cache
 def get_mock_provider() -> MockStaticProvider:
-    settings = get_settings()
-    return MockStaticProvider(
-        deterministic=not settings.mock_live_jitter,
-        live_jitter=settings.mock_live_jitter,
-    )
+    return MockStaticProvider(deterministic=True)
 
 
 @lru_cache
 def get_market_provider() -> DhanLiveMarketProvider:
+    settings = get_settings()
     return DhanLiveMarketProvider(
         token_manager=get_token_manager(),
         scrip_master=get_scrip_master(),
-        mock_fallback=get_mock_provider(),
+        mock_fallback=get_mock_provider() if settings.market_data_source == "mock" else None,
+        parquet_provider=get_historical_provider(),
     )
 
 

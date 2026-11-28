@@ -42,11 +42,10 @@ export function formatDhanPill(
   }
 
   return {
-    label: "Mock Mode — Connect Dhan",
+    label: "Connect Dhan API",
     tone: wsStatus === "connecting" ? "amber" : "slate",
     title:
       dhanStatus?.message ??
-      `Simulated feed active (WS ${wsStatus}). Click to connect DhanHQ v2.5 live feed.`,
+      `No active DhanHQ session (WS ${wsStatus}). Click to connect your Dhan Client ID & daily token.`,
   };
 }
-

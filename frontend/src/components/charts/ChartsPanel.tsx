@@ -1,0 +1,405 @@
+"use client";
+
+import * as echarts from "echarts";
+import {
+  Activity,
+  BarChart3,
+  Download,
+  RefreshCw,
+  TrendingUp,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getOiProfile, getRollingStraddle } from "@/lib/api/client";
+import type { OiProfileResponse, RollingStraddleResponse } from "@/lib/api/types";
+import { formatCompactOi } from "@/lib/format";
+import { useMarketStore } from "@/stores/marketStore";
+import { type ChartsSubTab, useUiStore } from "@/stores/uiStore";
+
+export function ChartsPanel() {
+  const symbol = useMarketStore((s) => s.symbol);
+  const selectedChainExpiry = useMarketStore((s) => s.selectedChainExpiry);
+  const asOfIso = useMarketStore((s) => s.asOfIso);
+
+  const chartsSubTab = useUiStore((s) => s.chartsSubTab);
+  const setChartsSubTab = useUiStore((s) => s.setChartsSubTab);
+  const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
+
+  const [tradeDate, setTradeDate] = useState(
+    () => (asOfIso ? asOfIso.slice(0, 10) : new Date().toISOString().slice(0, 10))
+  );
+  const [oiMetricMode, setOiMetricMode] = useState<"oi" | "oi_change">("oi");
+  const [straddle, setStraddle] = useState<RollingStraddleResponse | null>(null);
+  const [oiProfile, setOiProfile] = useState<OiProfileResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const chartElRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<echarts.ECharts | null>(null);
+
+  useEffect(() => {
+    if (asOfIso) setTradeDate(asOfIso.slice(0, 10));
+  }, [asOfIso]);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      if (chartsSubTab === "rolling_straddle") {
+        const res = await getRollingStraddle(symbol, tradeDate);
+        setStraddle(res);
+      } else {
+        const res = await getOiProfile(
+          symbol,
+          selectedChainExpiry || undefined,
+          asOfIso || undefined
+        );
+        setOiProfile(res);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load chart data");
+    } finally {
+      setLoading(false);
+    }
+  }, [chartsSubTab, symbol, tradeDate, selectedChainExpiry, asOfIso]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!chartElRef.current) return;
+    const chart =
+      chartRef.current ??
+      echarts.init(chartElRef.current, undefined, { renderer: "canvas" });
+    chartRef.current = chart;
+    const onResize = () => chart.resize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    if (!chartRef.current) return;
+
+    const tooltip = {
+      trigger: "axis",
+      backgroundColor: "#0f172a",
+      borderColor: "#334155",
+      textStyle: { color: "#f8fafc", fontSize: 11 },
+    };
+
+    if (chartsSubTab === "rolling_straddle") {
+      const pts = straddle?.points ?? [];
+      if (pts.length === 0) {
+        chartRef.current.clear();
+        return;
+      }
+      chartRef.current.setOption(
+        {
+          backgroundColor: "#0b0f17",
+          animation: false,
+          grid: { left: 56, right: 56, top: 36, bottom: 32 },
+          tooltip,
+          legend: { top: 6, textStyle: { color: "#94a3b8", fontSize: 11 } },
+          xAxis: {
+            type: "category",
+            data: pts.map((p) => p.timestamp_ist.slice(11, 16)),
+            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLine: { lineStyle: { color: "#334155" } },
+          },
+          yAxis: [
+            {
+              type: "value",
+              name: "Straddle ₹",
+              scale: true,
+              nameTextStyle: { color: "#60a5fa", fontSize: 10 },
+              axisLabel: { color: "#94a3b8", fontSize: 10 },
+              splitLine: { lineStyle: { color: "#1e293b" } },
+            },
+            {
+              type: "value",
+              name: `${symbol} Spot`,
+              scale: true,
+              nameTextStyle: { color: "#94a3b8", fontSize: 10 },
+              axisLabel: { color: "#64748b", fontSize: 10 },
+              splitLine: { show: false },
+            },
+          ],
+          series: [
+            {
+              name: "Combined Straddle",
+              type: "line",
+              showSymbol: false,
+              lineStyle: { color: "#3b82f6", width: 2 },
+              data: pts.map((p) => p.straddle_premium),
+            },
+            {
+              name: "VWAP",
+              type: "line",
+              showSymbol: false,
+              lineStyle: { color: "#f59e0b", width: 1.6, type: "dotted" },
+              data: pts.map((p) => p.vwap),
+            },
+            {
+              name: `${symbol} Spot`,
+              type: "line",
+              yAxisIndex: 1,
+              showSymbol: false,
+              lineStyle: { color: "#94a3b8", width: 1.5, type: "dashed" },
+              data: pts.map((p) => p.spot),
+            },
+          ],
+        },
+        true
+      );
+    } else if (chartsSubTab === "oi_profile") {
+      const pts = oiProfile?.points ?? [];
+      if (pts.length === 0) {
+        chartRef.current.clear();
+        return;
+      }
+      chartRef.current.setOption(
+        {
+          backgroundColor: "#0b0f17",
+          animation: false,
+          grid: { left: 56, right: 24, top: 36, bottom: 32 },
+          tooltip,
+          legend: { top: 6, textStyle: { color: "#94a3b8", fontSize: 11 } },
+          xAxis: {
+            type: "category",
+            data: pts.map((p) => String(p.strike)),
+            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLine: { lineStyle: { color: "#334155" } },
+          },
+          yAxis: {
+            type: "value",
+            axisLabel: {
+              color: "#94a3b8",
+              fontSize: 10,
+              formatter: (v: number) => formatCompactOi(v),
+            },
+            splitLine: { lineStyle: { color: "#1e293b" } },
+          },
+          series: [
+            {
+              name: oiMetricMode === "oi" ? "Call OI" : "Call OI Change",
+              type: "bar",
+              itemStyle: { color: "#ef4444" },
+              data: pts.map((p) =>
+                oiMetricMode === "oi" ? p.ce_oi : p.ce_oi_change
+              ),
+            },
+            {
+              name: oiMetricMode === "oi" ? "Put OI" : "Put OI Change",
+              type: "bar",
+              itemStyle: { color: "#22c55e" },
+              data: pts.map((p) =>
+                oiMetricMode === "oi" ? p.pe_oi : p.pe_oi_change
+              ),
+            },
+          ],
+        },
+        true
+      );
+    } else {
+      const pts = oiProfile?.points ?? [];
+      if (pts.length === 0) {
+        chartRef.current.clear();
+        return;
+      }
+      chartRef.current.setOption(
+        {
+          backgroundColor: "#0b0f17",
+          animation: false,
+          grid: { left: 52, right: 24, top: 36, bottom: 32 },
+          tooltip,
+          legend: { top: 6, textStyle: { color: "#94a3b8", fontSize: 11 } },
+          xAxis: {
+            type: "category",
+            data: pts.map((p) => String(p.strike)),
+            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLine: { lineStyle: { color: "#334155" } },
+          },
+          yAxis: {
+            type: "value",
+            name: "IV %",
+            scale: true,
+            nameTextStyle: { color: "#94a3b8", fontSize: 10 },
+            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            splitLine: { lineStyle: { color: "#1e293b" } },
+          },
+          series: [
+            {
+              name: "Call IV%",
+              type: "line",
+              showSymbol: false,
+              lineStyle: { color: "#f87171", width: 2 },
+              data: pts.map((p) => p.ce_iv),
+            },
+            {
+              name: "Put IV%",
+              type: "line",
+              showSymbol: false,
+              lineStyle: { color: "#4ade80", width: 2 },
+              data: pts.map((p) => p.pe_iv),
+            },
+          ],
+        },
+        true
+      );
+    }
+  }, [chartsSubTab, straddle, oiProfile, oiMetricMode, symbol]);
+
+  const isEmpty =
+    chartsSubTab === "rolling_straddle"
+      ? (straddle?.points.length ?? 0) === 0
+      : (oiProfile?.points.length ?? 0) === 0;
+
+  return (
+    <section className="overflow-hidden rounded-xl border border-slate-800 bg-[#111827] shadow-lg">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0e1523] px-3 py-2">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs">
+          {(
+            [
+              {
+                id: "rolling_straddle" as ChartsSubTab,
+                label: "Rolling Straddle + VWAP",
+                icon: Activity,
+              },
+              {
+                id: "oi_profile" as ChartsSubTab,
+                label: "Open Interest & OI Chg",
+                icon: BarChart3,
+              },
+              {
+                id: "iv_skew" as ChartsSubTab,
+                label: "IV Smile / Skew",
+                icon: TrendingUp,
+              },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setChartsSubTab(id)}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium ${
+                chartsSubTab === id
+                  ? "bg-blue-600/25 text-blue-200 ring-1 ring-blue-500/40"
+                  : "text-slate-400 hover:bg-slate-800 hover:text-white"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {chartsSubTab === "rolling_straddle" && (
+            <input
+              type="date"
+              value={tradeDate}
+              onChange={(e) => setTradeDate(e.target.value)}
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100"
+            />
+          )}
+
+          {chartsSubTab === "oi_profile" && (
+            <div className="flex items-center rounded border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setOiMetricMode("oi")}
+                className={`rounded px-2 py-0.5 ${
+                  oiMetricMode === "oi"
+                    ? "bg-slate-700 font-semibold text-white"
+                    : "text-slate-400"
+                }`}
+              >
+                Total OI
+              </button>
+              <button
+                type="button"
+                onClick={() => setOiMetricMode("oi_change")}
+                className={`rounded px-2 py-0.5 ${
+                  oiMetricMode === "oi_change"
+                    ? "bg-slate-700 font-semibold text-white"
+                    : "text-slate-400"
+                }`}
+              >
+                OI Change
+              </button>
+            </div>
+          )}
+
+          {oiProfile && chartsSubTab !== "rolling_straddle" && (
+            <span className="text-[11px] text-slate-400">
+              PCR:{" "}
+              <strong className="text-slate-200">
+                {oiProfile.pcr.toFixed(2)}
+              </strong>{" "}
+              · Max Pain:{" "}
+              <strong className="text-slate-200">{oiProfile.max_pain}</strong>
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            disabled={loading}
+            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
+          >
+            <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveDrawer("ingest")}
+            className="inline-flex items-center gap-1 rounded border border-blue-500/40 bg-blue-600/20 px-2.5 py-1 text-xs font-medium text-blue-200 hover:bg-blue-600/30"
+          >
+            <Download className="h-3 w-3" />
+            Download History
+          </button>
+        </div>
+      </div>
+
+      <div className="relative h-[500px] w-full bg-[#0b0f17]">
+        <div ref={chartElRef} className="h-full w-full" />
+        {error && (
+          <div className="absolute inset-0 flex items-center justify-center bg-[#0b0f17]/90 text-xs text-rose-300">
+            {error}
+          </div>
+        )}
+        {!error && isEmpty && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#0b0f17]/90 px-6 text-center text-xs text-slate-400">
+            <p>
+              {loading
+                ? "Loading chart data…"
+                : chartsSubTab === "rolling_straddle"
+                ? `No 1-minute Parquet or intraday bars found for ${symbol} on ${tradeDate}. Download Dhan expired options history first.`
+                : `No OI/IV chain data loaded for ${symbol}. Connect DhanHQ or select a downloaded historical date.`}
+            </p>
+            {!loading && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveDrawer("dhan")}
+                  className="rounded border border-blue-500/40 bg-blue-600/20 px-3 py-1 text-xs font-semibold text-blue-200"
+                >
+                  Connect Dhan API
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveDrawer("ingest")}
+                  className="rounded border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200"
+                >
+                  Download History
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+

@@ -57,9 +57,9 @@ describe("Phase 3: Dhan API status pill & Daily Max-Loss Circuit Breaker", () =>
     expect(expired.label).toBe("Token Expired — Paste Token");
     expect(expired.tone).toBe("rose");
 
-    const mock = formatDhanPill("MOCK_FALLBACK", null, "disconnected");
-    expect(mock.label).toBe("Mock Mode — Connect Dhan");
-    expect(mock.tone).toBe("slate");
+    const disconnected = formatDhanPill("DISCONNECTED", null, "disconnected");
+    expect(disconnected.label).toBe("Connect Dhan API");
+    expect(disconnected.tone).toBe("slate");
   });
 
   it("triggers maxLossTriggered and executes PAPER_LIVE square-off when breached in live feed", async () => {

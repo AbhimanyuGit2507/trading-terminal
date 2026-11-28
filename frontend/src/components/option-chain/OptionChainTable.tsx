@@ -1,35 +1,105 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
-import { Crosshair, Minus, Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BarChart2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  Crosshair,
+  Download,
+  KeyRound,
+  Minus,
+  Plus,
+  SlidersHorizontal,
+} from "lucide-react";
 import type { OptionSide } from "@/lib/api/types";
+import { formatCompactOi, formatShortExpiry, formatSignedCompactOi } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
+import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useStrategyStore } from "@/stores/strategyStore";
-import { type StrikeWindow, useUiStore } from "@/stores/uiStore";
+import { type AtmBasis, type StrikeWindow, useUiStore } from "@/stores/uiStore";
 import { OptionChainRowItem } from "./OptionChainRowItem";
+
+interface ContextMenuState {
+  strike: number;
+  x: number;
+  y: number;
+}
+
+function expiryCodeTag(idx: number, isMonthly: boolean, dte: number): string {
+  const prefix = idx === 0 ? "CW" : idx === 1 ? "NW" : isMonthly ? "CM" : `W${idx + 1}`;
+  return `${prefix}: ${dte} DTE`;
+}
 
 export function OptionChainTable() {
   const strikes = useMarketStore((s) => s.strikes);
+  const rowsByStrike = useMarketStore((s) => s.rowsByStrike);
   const atmStrike = useMarketStore((s) => s.atmStrike);
+  const atmStrikeFut = useMarketStore((s) => s.atmStrikeFut);
+  const atmStrikeSynth = useMarketStore((s) => s.atmStrikeSynth);
+  const atmIv = useMarketStore((s) => s.atmIv);
+  const straddlePremium = useMarketStore((s) => s.straddlePremium);
+  const pcr = useMarketStore((s) => s.pcr);
+  const totalCallOi = useMarketStore((s) => s.totalCallOi);
+  const totalPutOi = useMarketStore((s) => s.totalPutOi);
+  const totalCallOiChange = useMarketStore((s) => s.totalCallOiChange);
+  const totalPutOiChange = useMarketStore((s) => s.totalPutOiChange);
+  const maxPain = useMarketStore((s) => s.maxPain);
   const maxOi = useMarketStore((s) => s.maxOi);
   const symbol = useMarketStore((s) => s.symbol);
   const exchange = useMarketStore((s) => s.exchange);
+  const expiries = useMarketStore((s) => s.expiries);
   const selectedChainExpiry = useMarketStore((s) => s.selectedChainExpiry);
   const lotSize = useMarketStore((s) => s.lotSize);
   const forwardPrice = useMarketStore((s) => s.forwardPrice);
-  const futuresPrice = useMarketStore((s) => s.futuresPrice);
-  const futuresContractId = useMarketStore((s) => s.futuresContractId);
   const isLoadingChain = useMarketStore((s) => s.isLoadingChain);
+  const loadChain = useMarketStore((s) => s.loadChain);
+
+  const simMode = useSimulatorStore((s) => s.mode);
+  const simDatetimeIso = useSimulatorStore((s) => s.simDatetimeIso);
+  const jumpToDateTime = useSimulatorStore((s) => s.jumpToDateTime);
 
   const legs = useStrategyStore((s) => s.legs);
   const addLeg = useStrategyStore((s) => s.addLeg);
+  const setWhatIf = useStrategyStore((s) => s.setWhatIf);
 
   const strikeWindow = useUiStore((s) => s.strikeWindow);
   const setStrikeWindow = useUiStore((s) => s.setStrikeWindow);
   const defaultLots = useUiStore((s) => s.defaultLots);
   const setDefaultLots = useUiStore((s) => s.setDefaultLots);
+  const atmBasis = useUiStore((s) => s.atmBasis);
+  const setAtmBasis = useUiStore((s) => s.setAtmBasis);
+  const addons = useUiStore((s) => s.addons);
+  const toggleAddon = useUiStore((s) => s.toggleAddon);
+  const setOptionChainHidden = useUiStore((s) => s.setOptionChainHidden);
+  const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
+  const setRightTab = useUiStore((s) => s.setRightTab);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const expiryRailRef = useRef<HTMLDivElement>(null);
+  const [addonsOpen, setAddonsOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [contextMenu]);
+
+  const effectiveAtmStrike = useMemo(() => {
+    if (atmBasis === "fut" && atmStrikeFut > 0) return atmStrikeFut;
+    if (atmBasis === "synth" && atmStrikeSynth > 0) return atmStrikeSynth;
+    return atmStrike;
+  }, [atmBasis, atmStrike, atmStrikeFut, atmStrikeSynth]);
 
   const visibleStrikes = useMemo(() => {
     if (strikes.length === 0) return [];
@@ -37,7 +107,7 @@ export function OptionChainTable() {
     let atmIdx = 0;
     let bestDiff = Infinity;
     for (let i = 0; i < strikes.length; i++) {
-      const d = Math.abs(strikes[i] - atmStrike);
+      const d = Math.abs(strikes[i] - effectiveAtmStrike);
       if (d < bestDiff) {
         bestDiff = d;
         atmIdx = i;
@@ -46,17 +116,30 @@ export function OptionChainTable() {
     const start = Math.max(0, atmIdx - strikeWindow);
     const end = Math.min(strikes.length, atmIdx + strikeWindow + 1);
     return strikes.slice(start, end);
-  }, [strikes, atmStrike, strikeWindow]);
+  }, [strikes, effectiveAtmStrike, strikeWindow]);
 
-  const legCountsByStrikeType = useMemo(() => {
-    const map: Record<string, number> = {};
+  const positionsByStrikeType = useMemo(() => {
+    const map: Record<string, { side: OptionSide; lots: number }> = {};
     for (const leg of legs) {
       if (leg.status !== "OPEN" || leg.expiry !== selectedChainExpiry || leg.strike == null) continue;
-      const key = `${leg.strike}:${leg.option_type}`;
-      map[key] = (map[key] ?? 0) + leg.lots;
+      map[`${leg.strike}:${leg.option_type}`] = {
+        side: leg.side as OptionSide,
+        lots: leg.lots,
+      };
     }
     return map;
   }, [legs, selectedChainExpiry]);
+
+  const handleExpirySwitch = async (nextExpiry: string) => {
+    if (nextExpiry === selectedChainExpiry) return;
+    const asOf = simMode === "simulator" && simDatetimeIso ? simDatetimeIso : undefined;
+    if (simMode === "simulator" && asOf) {
+      useMarketStore.setState({ selectedChainExpiry: nextExpiry });
+      await jumpToDateTime(asOf);
+      return;
+    }
+    await loadChain(symbol, nextExpiry, asOf);
+  };
 
   const handleAddLeg = useCallback(
     (strike: number, optionType: "CE" | "PE", side: OptionSide) => {
@@ -84,118 +167,138 @@ export function OptionChainTable() {
     [addLeg, defaultLots, exchange, forwardPrice, lotSize, selectedChainExpiry, symbol]
   );
 
-  const handleAddFuture = (side: OptionSide) => {
-    if (!futuresContractId || !selectedChainExpiry) return;
-    addLeg({
-      leg_id: crypto.randomUUID(),
-      contract_id: futuresContractId,
-      symbol,
-      exchange,
-      expiry: selectedChainExpiry,
-      strike: null,
-      option_type: "FUT",
-      side,
-      lots: defaultLots,
-      lot_size: lotSize,
-      entry_price: futuresPrice,
-      entry_iv: 0,
-      forward_at_base: forwardPrice,
-      enabled: true,
-      status: "OPEN",
-    });
-  };
+  const handleRowContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLTableRowElement>, strike: number) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const x = Math.min(window.innerWidth - 245, Math.max(12, e.clientX));
+      const y = Math.min(window.innerHeight - 290, Math.max(12, e.clientY));
+      setContextMenu({ strike, x, y });
+    },
+    []
+  );
 
   const scrollToAtm = () => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    const atmRow = container.querySelector<HTMLElement>(`[data-strike="${atmStrike}"]`);
+    const atmRow = container.querySelector<HTMLElement>(`[data-strike="${effectiveAtmStrike}"]`);
     if (atmRow) {
       atmRow.scrollIntoView({ block: "center", behavior: "smooth" });
     }
   };
 
+  const totOiSum = Math.max(1, totalCallOi + totalPutOi);
+  const callPct = Math.round((totalCallOi / totOiSum) * 100);
+  const putPct = 100 - callPct;
+
+  const ctxRow = contextMenu ? rowsByStrike[contextMenu.strike] : null;
+
   return (
-    <section className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#111827] dark:shadow-lg">
-      {/* Option Chain Header Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-[#0e1523]">
-        <div className="flex items-center gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-            Option Chain
-          </h2>
-          {isLoadingChain && (
-            <span className="animate-pulse text-[11px] text-blue-600 dark:text-blue-400">
-              Loading…
-            </span>
+    <section className="relative flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#111827] shadow-lg">
+      {/* Row 1: Add-ons Dropdown + Option Chain (Expiry) + Hide Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0e1523] px-3 py-2">
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setAddonsOpen((o) => !o)}
+            className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-teal-400" />
+            <span>Add ons</span>
+          </button>
+          {addonsOpen && (
+            <div className="absolute left-0 top-full z-40 mt-1 w-60 space-y-2 rounded-lg border border-slate-700 bg-[#111827] p-3 text-xs shadow-2xl">
+              <div className="font-semibold text-slate-300">Option Chain Columns</div>
+              {(
+                [
+                  { key: "showDelta", label: "Show Delta (Δ)" },
+                  { key: "showIv", label: "Show Implied Volatility (IV)" },
+                  { key: "showOiBars", label: "Show OI Histogram Bars" },
+                  { key: "showGreeksTooltip", label: "Show Bid/Ask & Greeks Hover" },
+                ] as const
+              ).map((item) => (
+                <label key={item.key} className="flex cursor-pointer items-center gap-2 text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={addons[item.key]}
+                    onChange={() => toggleAddon(item.key)}
+                    className="h-3.5 w-3.5 rounded border-slate-600 accent-teal-500"
+                  />
+                  <span>{item.label}</span>
+                </label>
+              ))}
+              <div className="border-t border-slate-800 pt-2">
+                <div className="mb-1 text-[10px] uppercase text-slate-400">Strike Window</div>
+                <div className="flex gap-1">
+                  {([15, 25, 999] as StrikeWindow[]).map((win) => (
+                    <button
+                      key={win}
+                      type="button"
+                      onClick={() => setStrikeWindow(win)}
+                      className={`flex-1 rounded py-1 text-[11px] font-semibold ${
+                        strikeWindow === win
+                          ? "bg-teal-600 text-white"
+                          : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                      }`}
+                    >
+                      {win >= 999 ? "All" : `±${win}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Quick Futures B/S */}
-          <div className="flex items-center gap-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] dark:border-slate-700/80 dark:bg-slate-900">
-            <span className="text-slate-500 dark:text-slate-400">FUT</span>
-            <button
-              type="button"
-              onClick={() => handleAddFuture("BUY")}
-              className="rounded bg-[#DCFCE7] px-1.5 py-0.5 text-[10px] font-bold text-[#15803D] hover:bg-[#16A34A] hover:text-white dark:bg-emerald-600/25 dark:text-emerald-300 dark:hover:bg-emerald-600"
-            >
-              B
-            </button>
-            <button
-              type="button"
-              onClick={() => handleAddFuture("SELL")}
-              className="rounded bg-[#FEE2E2] px-1.5 py-0.5 text-[10px] font-bold text-[#B91C1C] hover:bg-[#DC2626] hover:text-white dark:bg-rose-600/25 dark:text-rose-300 dark:hover:bg-rose-600"
-            >
-              S
-            </button>
-          </div>
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+          <span>
+            Option Chain{" "}
+            {selectedChainExpiry ? `(${formatShortExpiry(selectedChainExpiry)})` : ""}
+          </span>
+          {isLoadingChain && (
+            <span className="animate-pulse text-[11px] text-teal-400">Loading…</span>
+          )}
+          <button
+            type="button"
+            onClick={() => setOptionChainHidden(true)}
+            title="Hide Option Chain to expand charts"
+            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-400 hover:bg-slate-800 hover:text-teal-300"
+          >
+            <ChevronsLeft className="h-3.5 w-3.5" />
+            <span>Hide</span>
+          </button>
+        </div>
 
+        <div className="flex items-center gap-1.5">
           {/* Default Lots Stepper */}
-          <div className="flex items-center gap-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-900">
-            <span className="text-slate-500 dark:text-slate-400">Lots</span>
+          <div className="flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px]">
+            <span className="text-slate-400">Lots</span>
             <button
               type="button"
               aria-label="Decrease default lots"
               onClick={() => setDefaultLots(defaultLots - 1)}
-              className="rounded p-0.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="rounded p-0.5 text-slate-300 hover:bg-slate-800"
             >
               <Minus className="h-3 w-3" />
             </button>
-            <span className="min-w-[18px] text-center font-mono font-semibold text-slate-900 dark:text-white">
+            <span className="min-w-[18px] text-center font-mono font-semibold text-white">
               {defaultLots}
             </span>
             <button
               type="button"
               aria-label="Increase default lots"
               onClick={() => setDefaultLots(defaultLots + 1)}
-              className="rounded p-0.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="rounded p-0.5 text-slate-300 hover:bg-slate-800"
             >
               <Plus className="h-3 w-3" />
             </button>
-          </div>
-
-          {/* Strike Window Filter */}
-          <div className="flex items-center rounded border border-slate-300 bg-white p-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-900">
-            {([15, 25, 999] as StrikeWindow[]).map((win) => (
-              <button
-                key={win}
-                type="button"
-                onClick={() => setStrikeWindow(win)}
-                className={`rounded px-1.5 py-0.5 font-medium ${
-                  strikeWindow === win
-                    ? "bg-blue-600 text-white"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                }`}
-              >
-                {win >= 999 ? "All" : `±${win}`}
-              </button>
-            ))}
           </div>
 
           <button
             type="button"
             onClick={scrollToAtm}
             title="Center on ATM strike"
-            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-amber-700 hover:bg-amber-50 dark:border-slate-700 dark:bg-slate-900 dark:text-amber-300 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-teal-300 hover:bg-slate-800"
           >
             <Crosshair className="h-3 w-3" />
             <span>ATM</span>
@@ -203,71 +306,300 @@ export function OptionChainTable() {
         </div>
       </div>
 
-      {/* Scrollable Option Chain Table */}
-      <div
-        ref={scrollContainerRef}
-        tabIndex={0}
-        role="region"
-        aria-label="Indian F&O Option Chain Table"
-        className="terminal-scroll max-h-[600px] overflow-auto focus:outline-none"
-      >
-        <table className="w-full border-separate border-spacing-0 text-xs">
-          <thead className="sticky top-0 z-20 bg-slate-100 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:bg-[#0d1422] dark:text-slate-400">
-            <tr>
-              <th scope="col" className="border-b border-slate-200 px-2 py-2 text-right dark:border-slate-800">
-                OI
-              </th>
-              <th scope="col" className="border-b border-slate-200 px-1.5 py-2 text-right dark:border-slate-800">
-                IV
-              </th>
-              <th scope="col" className="border-b border-slate-200 px-1.5 py-2 text-right dark:border-slate-800">
-                Δ
-              </th>
-              <th
-                scope="col"
-                className="border-b border-slate-200 px-2 py-2 text-right text-emerald-700 dark:border-slate-800 dark:text-emerald-400"
-              >
-                Call LTP
-              </th>
-              <th
-                scope="col"
-                className="border-x border-b border-slate-200 bg-slate-200/70 px-2.5 py-2 text-center text-slate-900 dark:border-slate-800 dark:bg-[#0a101b] dark:text-slate-200"
-              >
-                Strike
-              </th>
-              <th
-                scope="col"
-                className="border-b border-slate-200 px-2 py-2 text-left text-rose-700 dark:border-slate-800 dark:text-rose-400"
-              >
-                Put LTP
-              </th>
-              <th scope="col" className="border-b border-slate-200 px-1.5 py-2 text-left dark:border-slate-800">
-                Δ
-              </th>
-              <th scope="col" className="border-b border-slate-200 px-1.5 py-2 text-left dark:border-slate-800">
-                IV
-              </th>
-              <th scope="col" className="border-b border-slate-200 px-2 py-2 text-left dark:border-slate-800">
-                OI
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {visibleStrikes.map((strike) => (
-              <OptionChainRowItem
-                key={strike}
-                strike={strike}
-                isAtm={strike === atmStrike}
-                atmStrike={atmStrike}
-                maxOi={maxOi}
-                cePositionCount={legCountsByStrikeType[`${strike}:CE`] ?? 0}
-                pePositionCount={legCountsByStrikeType[`${strike}:PE`] ?? 0}
-                onAddLeg={handleAddLeg}
-              />
+      {/* Row 2: Horizontal Expiry Pill Carousel (CW: 0 DTE, NW: 8 DTE, CM: 15 DTE) */}
+      {expiries.length > 0 && (
+        <div className="flex items-center gap-1 border-b border-slate-800 bg-[#0b101b] px-2 py-1.5">
+          <button
+            type="button"
+            aria-label="Scroll expiries left"
+            onClick={() => expiryRailRef.current?.scrollBy({ left: -160, behavior: "smooth" })}
+            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <div
+            ref={expiryRailRef}
+            className="terminal-scroll flex flex-1 items-center gap-1.5 overflow-x-auto"
+          >
+            {expiries.map((exp, idx) => {
+              const active = exp.expiry_date === selectedChainExpiry;
+              return (
+                <button
+                  key={exp.expiry_date}
+                  type="button"
+                  onClick={() => void handleExpirySwitch(exp.expiry_date)}
+                  className={`flex shrink-0 flex-col items-center rounded-md border px-2.5 py-1 text-[10px] leading-tight transition-colors ${
+                    active
+                      ? "border-teal-500/60 bg-teal-600/20 text-teal-200"
+                      : "border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                  }`}
+                >
+                  <span className="font-mono font-bold uppercase">
+                    {formatShortExpiry(exp.expiry_date)}
+                  </span>
+                  <span className="text-[9px] opacity-80">
+                    ({expiryCodeTag(idx, exp.is_monthly, exp.dte)})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            aria-label="Scroll expiries right"
+            onClick={() => expiryRailRef.current?.scrollBy({ left: 160, behavior: "smooth" })}
+            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Row 3 & 4: StockMock Summary Sub-Header (ATM IV | ATM Basis | Straddle Prem | PCR | OI Bar | Max Pain) */}
+      <div className="space-y-1.5 border-b border-slate-800 bg-[#0e1523] px-3 py-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-mono text-slate-300">
+            ATM IV: <strong className="text-white">{atmIv > 0 ? atmIv.toFixed(1) : "--"}</strong>
+          </div>
+
+          <div className="flex items-center gap-2 text-slate-300" role="radiogroup" aria-label="ATM Basis">
+            <span className="text-slate-400">ATM:</span>
+            {(
+              [
+                { key: "spot", label: "Spot" },
+                { key: "fut", label: "Fut" },
+                { key: "synth", label: "Synth Fut" },
+              ] as Array<{ key: AtmBasis; label: string }>
+            ).map((opt) => (
+              <label key={opt.key} className="inline-flex cursor-pointer items-center gap-1">
+                <input
+                  type="radio"
+                  name="atm-basis"
+                  checked={atmBasis === opt.key}
+                  onChange={() => setAtmBasis(opt.key)}
+                  className="accent-teal-500"
+                />
+                <span className={atmBasis === opt.key ? "font-semibold text-teal-300" : "text-slate-400"}>
+                  {opt.label}
+                </span>
+              </label>
             ))}
-          </tbody>
-        </table>
+          </div>
+
+          <div className="font-mono text-slate-300">
+            Straddle Prem:{" "}
+            <strong className="text-amber-300">
+              {straddlePremium > 0 ? straddlePremium.toFixed(1) : "--"}
+            </strong>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-mono text-slate-300">
+            PCR: <strong className="text-white">{pcr > 0 ? pcr.toFixed(2) : "--"}</strong>
+          </div>
+
+          {/* Call OI vs Put OI Tug-of-War Meter */}
+          <div className="flex flex-1 items-center gap-2 px-2">
+            <span className="font-mono text-[10px] text-rose-300">
+              {formatCompactOi(totalCallOi)}{" "}
+              <span className="opacity-75">({formatSignedCompactOi(totalCallOiChange)})</span>
+            </span>
+            <div className="flex h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+              <div className="bg-rose-500" style={{ width: `${callPct}%` }} />
+              <div className="bg-emerald-500" style={{ width: `${putPct}%` }} />
+            </div>
+            <span className="font-mono text-[10px] text-emerald-300">
+              {formatCompactOi(totalPutOi)}{" "}
+              <span className="opacity-75">({formatSignedCompactOi(totalPutOiChange)})</span>
+            </span>
+          </div>
+
+          <div className="font-mono text-slate-300">
+            Max Pain: <strong className="text-teal-300">{maxPain > 0 ? maxPain : "--"}</strong>
+          </div>
+        </div>
       </div>
+
+      {/* Main Option Chain Table OR Honest Empty State */}
+      {strikes.length === 0 && !isLoadingChain ? (
+        <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
+          <p className="text-sm font-semibold text-slate-200">
+            No Live or Historical Option Chain Loaded for {symbol}
+          </p>
+          <p className="max-w-md text-xs text-slate-400">
+            Dummy randomized data generation is disabled. Connect your DhanHQ v2 API token for live exchange chains or download historical expired options data from DhanHQ into DuckDB Parquet.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveDrawer("dhan")}
+              className="inline-flex items-center gap-1.5 rounded-md bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-500"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>Connect DhanHQ Token</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveDrawer("ingest")}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Download Historical Data</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          ref={scrollContainerRef}
+          tabIndex={0}
+          role="region"
+          aria-label="Indian F&O Option Chain Table"
+          className="terminal-scroll max-h-[580px] overflow-auto focus:outline-none"
+        >
+          <table className="w-full border-separate border-spacing-0 text-xs">
+            <thead className="sticky top-0 z-20 bg-[#0d1422] text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <tr>
+                <th scope="col" className="border-b border-slate-800 px-2 py-2 text-right text-emerald-400">
+                  Call LTP {addons.showDelta ? "(Δ)" : ""}
+                </th>
+                <th scope="col" className="border-b border-slate-800 px-2 py-2 text-right">
+                  {addons.showIv ? "OI · Call IV" : "Call OI"}
+                </th>
+                <th
+                  scope="col"
+                  className="border-x border-b border-slate-800 bg-[#0a101b] px-2.5 py-2 text-center text-slate-200"
+                >
+                  Strike
+                </th>
+                <th scope="col" className="border-b border-slate-800 px-2 py-2 text-left">
+                  {addons.showIv ? "Put IV · OI" : "Put OI"}
+                </th>
+                <th scope="col" className="border-b border-slate-800 px-2 py-2 text-left text-rose-400">
+                  Put LTP {addons.showDelta ? "(Δ)" : ""}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleStrikes.map((strike) => (
+                <OptionChainRowItem
+                  key={strike}
+                  strike={strike}
+                  isAtm={strike === effectiveAtmStrike}
+                  atmStrike={effectiveAtmStrike}
+                  maxOi={maxOi}
+                  cePosition={positionsByStrikeType[`${strike}:CE`]}
+                  pePosition={positionsByStrikeType[`${strike}:PE`]}
+                  onAddLeg={handleAddLeg}
+                  onRowContextMenu={handleRowContextMenu}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* StockMock Strike Right-Click Context Modal/Menu */}
+      {contextMenu && ctxRow && (
+        <div
+          role="menu"
+          aria-label={`Quick actions for strike ${contextMenu.strike}`}
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-50 w-60 rounded-lg border border-slate-700 bg-[#111827] p-1.5 text-xs text-slate-200 shadow-2xl"
+        >
+          <div className="border-b border-slate-800 px-2.5 py-1.5 font-mono text-[11px] font-bold text-teal-300">
+            {symbol} {contextMenu.strike} · {selectedChainExpiry ? formatShortExpiry(selectedChainExpiry) : ""}
+          </div>
+          <div className="grid grid-cols-2 gap-1 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                handleAddLeg(contextMenu.strike, "CE", "BUY");
+                setContextMenu(null);
+              }}
+              className="rounded border border-emerald-500/40 bg-emerald-600/20 px-2 py-1 text-left font-semibold text-emerald-300 hover:bg-emerald-600 hover:text-white"
+            >
+              Buy CE ₹{ctxRow.ce_ltp.toFixed(1)}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleAddLeg(contextMenu.strike, "CE", "SELL");
+                setContextMenu(null);
+              }}
+              className="rounded border border-rose-500/40 bg-rose-600/20 px-2 py-1 text-left font-semibold text-rose-300 hover:bg-rose-600 hover:text-white"
+            >
+              Sell CE ₹{ctxRow.ce_ltp.toFixed(1)}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleAddLeg(contextMenu.strike, "PE", "BUY");
+                setContextMenu(null);
+              }}
+              className="rounded border border-emerald-500/40 bg-emerald-600/20 px-2 py-1 text-left font-semibold text-emerald-300 hover:bg-emerald-600 hover:text-white"
+            >
+              Buy PE ₹{ctxRow.pe_ltp.toFixed(1)}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleAddLeg(contextMenu.strike, "PE", "SELL");
+                setContextMenu(null);
+              }}
+              className="rounded border border-rose-500/40 bg-rose-600/20 px-2 py-1 text-left font-semibold text-rose-300 hover:bg-rose-600 hover:text-white"
+            >
+              Sell PE ₹{ctxRow.pe_ltp.toFixed(1)}
+            </button>
+          </div>
+          <div className="mt-1 space-y-0.5 border-t border-slate-800 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                handleAddLeg(contextMenu.strike, "CE", "SELL");
+                handleAddLeg(contextMenu.strike, "PE", "SELL");
+                setContextMenu(null);
+              }}
+              className="block w-full rounded px-2.5 py-1.5 text-left hover:bg-slate-800"
+            >
+              Add Short Straddle @ {contextMenu.strike}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleAddLeg(contextMenu.strike, "CE", "BUY");
+                handleAddLeg(contextMenu.strike, "PE", "BUY");
+                setContextMenu(null);
+              }}
+              className="block w-full rounded px-2.5 py-1.5 text-left hover:bg-slate-800"
+            >
+              Add Long Straddle @ {contextMenu.strike}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWhatIf({ targetSpot: contextMenu.strike });
+                setContextMenu(null);
+              }}
+              className="block w-full rounded px-2.5 py-1.5 text-left hover:bg-slate-800"
+            >
+              Pin Target Spot = {contextMenu.strike}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRightTab("oi");
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-1.5 rounded px-2.5 py-1.5 text-left text-teal-300 hover:bg-slate-800"
+            >
+              <BarChart2 className="h-3.5 w-3.5" />
+              <span>View Strike OI Profile</span>
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

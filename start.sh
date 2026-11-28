@@ -25,7 +25,6 @@ PROD_MODE=0
 CHECK_ONLY=0
 RESET_PORTS=0
 AUTO_PORT=1
-JITTER_ENABLED=1
 START_DB=1
 
 # --- ANSI Colors --------------------------------------------------------------
@@ -80,7 +79,6 @@ Options:
   --auto-port           Auto-pick next free port if busy (enabled by default)
   --strict-ports        Fail instead of auto-switching when target port is busy
   --reset-ports         Terminate existing processes on target ports before starting
-  --no-jitter           Disable synthetic live price breathing (deterministic prices)
   --no-db-start         Skip `docker compose up -d postgres` (use already-running DB)
   --check               Boot stack, verify health/migrations/endpoints, print summary, exit
   -h, --help            Show this help message
@@ -100,7 +98,6 @@ while [[ $# -gt 0 ]]; do
     --reset-ports)   RESET_PORTS=1; shift ;;
     --auto-port)     AUTO_PORT=1; shift ;;
     --strict-ports)  AUTO_PORT=0; shift ;;
-    --no-jitter)     JITTER_ENABLED=0; shift ;;
     --no-db-start)   START_DB=0; shift ;;
     --backend-port)  BACKEND_PORT="${2:?Missing port after --backend-port}"; shift 2 ;;
     --frontend-port) FRONTEND_PORT="${2:?Missing port after --frontend-port}"; shift 2 ;;
@@ -186,12 +183,6 @@ if [[ "${DEBUG_MODE}" -eq 1 ]]; then
 else
   export LOG_LEVEL="${LOG_LEVEL:-INFO}"
   export DEV_VERBOSE_LOGS="0"
-fi
-
-if [[ "${JITTER_ENABLED}" -eq 1 ]]; then
-  export MOCK_LIVE_JITTER="${MOCK_LIVE_JITTER:-true}"
-else
-  export MOCK_LIVE_JITTER="false"
 fi
 
 for cmd in uv pnpm python3 curl; do
@@ -312,19 +303,16 @@ log_step "MIGRATE" "${C_MAGENTA}" "Checking PostgreSQL schema migrations..."
   log_step "MIGRATE" "${C_MAGENTA}" "${line}"
 done)
 
-# --- Historical Parquet Seed Check --------------------------------------------
-if ! find "${PARQUET_DATA_DIR}" -name "*.parquet" -print -quit 2>/dev/null | grep -q .; then
-  log_step "DATA" "${C_YELLOW}" "No historical Parquet data found — seeding synthetic NIFTY & BANKNIFTY datasets..."
-  (cd "${BACKEND_DIR}" && uv run python scripts/seed_synthetic_history.py 2>&1 | while IFS= read -r line; do
-    log_step "DATA" "${C_CYAN}" "${line}"
-  done)
+# --- Historical Parquet Check (Dhan Real Archive) -------------------------------
+parquet_count="$(find "${PARQUET_DATA_DIR}" -name "*.parquet" 2>/dev/null | wc -l | tr -d ' ')"
+if [[ "${parquet_count}" -eq 0 ]]; then
+  log_warn "DATA" "No historical Dhan Parquet partitions yet (run 'make ingest-dhan' or download from UI)."
 else
-  parquet_count="$(find "${PARQUET_DATA_DIR}" -name "*.parquet" 2>/dev/null | wc -l | tr -d ' ')"
   log_step "DATA" "${C_GREEN}" "Parquet historical store ready (${parquet_count} dataset partition(s))"
 fi
 
 # --- Start Backend (Process Group + Highlighted Logger) -----------------------
-log_step "BACKEND" "${C_BLUE}" "Launching FastAPI + Uvicorn on port ${BACKEND_PORT} (LOG_LEVEL=${LOG_LEVEL}, JITTER=${MOCK_LIVE_JITTER})..."
+log_step "BACKEND" "${C_BLUE}" "Launching FastAPI + Uvicorn on port ${BACKEND_PORT} (LOG_LEVEL=${LOG_LEVEL})..."
 
 UVICORN_CMD=(uv run uvicorn app.main:app --host 0.0.0.0 --port "${BACKEND_PORT}" --no-access-log)
 if [[ "${PROD_MODE}" -eq 0 ]]; then
@@ -443,7 +431,7 @@ printf "  %bBackend API Docs    :%b http://localhost:%s/docs\n" "${C_BOLD}" "${C
 printf "  %bWebSocket Stream    :%b ws://localhost:%s/api/v1/ws/stream\n" "${C_BOLD}" "${C_RESET}" "${BACKEND_PORT}"
 printf "  %bHealth Probe        :%b %s\n" "${C_BOLD}" "${C_RESET}" "${health_json}"
 printf "  %bLog Files           :%b logs/backend.log | logs/frontend.log | logs/combined.log\n" "${C_BOLD}" "${C_RESET}"
-printf "  %bFlags Active        :%b debug=%s prod=%s jitter=%s\n" "${C_BOLD}" "${C_RESET}" "${DEBUG_MODE}" "${PROD_MODE}" "${MOCK_LIVE_JITTER}"
+printf "  %bFlags Active        :%b debug=%s prod=%s\n" "${C_BOLD}" "${C_RESET}" "${DEBUG_MODE}" "${PROD_MODE}"
 printf "%b  Press Ctrl+C to stop backend & frontend cleanly.%b\n" "${C_DIM}" "${C_RESET}"
 printf "%b%b================================================================================%b\n" "${C_BOLD}" "${C_GREEN}" "${C_RESET}"
 echo ""

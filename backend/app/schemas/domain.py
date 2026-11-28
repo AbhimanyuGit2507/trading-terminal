@@ -28,7 +28,9 @@ OrderLifecycleAction = Literal[
     "SQUARE_OFF_ALL",
     "SETTLED_AT_EXPIRY",
 ]
-SimulatorStepSize = Literal["-1d", "-30m", "-15m", "-5m", "-1m", "+1m", "+5m", "+15m", "+30m", "+1d"]
+SimulatorStepSize = Literal[
+    "-1d", "-2h", "-30m", "-15m", "-5m", "-1m", "+1m", "+5m", "+15m", "+30m", "+2h", "+1d", "SOD", "EOD"
+]
 
 
 class InstrumentSpecSchema(BaseModel):
@@ -120,7 +122,20 @@ class OptionChainSnapshotSchema(BaseModel):
     lot_size: int
     strike_step: int
     futures_contract_id: str
-    feed_status: FeedStatus = "MOCK_FALLBACK"
+    feed_status: FeedStatus = "DISCONNECTED"
+    day_open: float = 0.0
+    spot_change: float = 0.0
+    spot_change_pct: float = 0.0
+    atm_strike_fut: float = 0.0
+    atm_strike_synth: float = 0.0
+    atm_iv: float = 0.0
+    straddle_premium: float = 0.0
+    pcr: float = 0.0
+    total_call_oi: int = 0
+    total_put_oi: int = 0
+    total_call_oi_change: int = 0
+    total_put_oi_change: int = 0
+    max_pain: float = 0.0
     expiries: list[ExpiryInfoSchema]
     rows: list[OptionChainRowSchema]
 
@@ -547,3 +562,147 @@ class ClientLogEventRequest(BaseModel):
 
 class ClientLogEventResponse(BaseModel):
     accepted: bool = True
+
+
+class HistoryIngestRequest(BaseModel):
+    symbol: IndexSymbol
+    from_date: date
+    to_date: date
+    expiry_flag: Literal["WEEK", "MONTH"] = "WEEK"
+
+
+class HistoryIngestResponse(BaseModel):
+    symbol: IndexSymbol
+    bars_written: int
+    files_written: int
+    iv_backfilled: int
+    requests_made: int
+    available_dates: list[date]
+
+
+class BacktestLegRule(BaseModel):
+    option_type: Literal["CE", "PE"]
+    side: OptionSide
+    lots: int = Field(default=1, ge=1, le=500)
+    strike_selection: Literal["ATM_OFFSET", "PREMIUM", "DELTA"] = "ATM_OFFSET"
+    strike_offset: int = 0  # multiples of strike_step (e.g. +2 = ATM + 2*step)
+    target_value: float = 0.0  # premium or abs delta if strike_selection != ATM_OFFSET
+    stop_loss_pct: float | None = Field(default=None, gt=0.0, le=500.0)
+    target_pct: float | None = Field(default=None, gt=0.0, le=500.0)
+    trail_sl_pct: float | None = Field(default=None, gt=0.0, le=500.0)
+
+
+class BacktestRunRequest(BaseModel):
+    symbol: IndexSymbol
+    from_date: date
+    to_date: date
+    entry_time: str = "09:20"
+    exit_time: str = "15:20"
+    strategy_type: Literal["intraday", "btst", "positional"] = "intraday"
+    weekdays: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4])
+    expiry_only: bool = False
+    overall_sl_inr: float | None = Field(default=None, gt=0.0)
+    overall_target_inr: float | None = Field(default=None, gt=0.0)
+    include_charges: bool = False
+    legs: list[BacktestLegRule] = Field(min_length=1)
+
+
+class BacktestTradeRecord(BaseModel):
+    trade_date: date
+    expiry: date
+    entry_time: str
+    exit_time: str
+    spot_entry: float
+    spot_exit: float
+    gross_pnl: float
+    charges: float
+    net_pnl: float
+    exit_reason: str
+    legs_summary: str
+
+
+class BacktestEquityPoint(BaseModel):
+    trade_date: date
+    daily_pnl: float
+    cumulative_pnl: float
+    drawdown: float
+
+
+class BacktestRunResponse(BaseModel):
+    symbol: IndexSymbol
+    from_date: date
+    to_date: date
+    total_trades: int
+    winning_trades: int
+    losing_trades: int
+    win_rate_pct: float
+    total_pnl: float
+    avg_profit: float
+    avg_loss: float
+    expectancy: float
+    max_drawdown: float
+    max_win_streak: int
+    max_loss_streak: int
+    roi_pct: float
+    estimated_capital: float
+    equity_curve: list[BacktestEquityPoint]
+    trades: list[BacktestTradeRecord]
+
+
+class RollingStraddlePoint(BaseModel):
+    timestamp_ist: datetime
+    spot: float
+    atm_strike: float
+    ce_ltp: float
+    pe_ltp: float
+    straddle_premium: float
+    vwap: float
+
+
+class RollingStraddleResponse(BaseModel):
+    symbol: IndexSymbol
+    trade_date: date
+    expiry: date | None = None
+    data_source: Literal["parquet", "dhan_intraday", "none"]
+    points: list[RollingStraddlePoint]
+
+
+class OiProfilePoint(BaseModel):
+    strike: float
+    ce_oi: int
+    pe_oi: int
+    ce_oi_change: int
+    pe_oi_change: int
+    ce_iv: float
+    pe_iv: float
+
+
+class OiProfileResponse(BaseModel):
+    symbol: IndexSymbol
+    expiry: date | None = None
+    spot: float
+    pcr: float
+    max_pain: float
+    total_call_oi: int
+    total_put_oi: int
+    points: list[OiProfilePoint]
+
+
+class IntradayMtmRequest(BaseModel):
+    symbol: IndexSymbol
+    trade_date: date
+    legs: list[StrategyLegSchema] = Field(default_factory=list)
+    realized_pnl: float = 0.0
+
+
+class IntradayMtmPoint(BaseModel):
+    timestamp_ist: datetime
+    spot: float
+    mtm_pnl: float
+
+
+class IntradayMtmResponse(BaseModel):
+    symbol: IndexSymbol
+    trade_date: date
+    data_source: Literal["parquet", "none"]
+    points: list[IntradayMtmPoint]

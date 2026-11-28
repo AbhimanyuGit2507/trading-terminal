@@ -1,6 +1,8 @@
 import { logUiEvent } from "@/lib/devLogger";
 import type {
   AvailableDatesResponse,
+  BacktestRunRequest,
+  BacktestRunResponse,
   BatchOrderRequest,
   BrokerOrderRecord,
   BrokerPositionRecord,
@@ -13,16 +15,22 @@ import type {
   ExecutionResult,
   ExpiryInfo,
   FundLimitResponse,
+  HistoryIngestRequest,
+  HistoryIngestResponse,
   IndexSymbol,
   InstrumentSpec,
+  IntradayMtmRequest,
+  IntradayMtmResponse,
   KillSwitchTriggerResponse,
   LegQuote,
+  OiProfileResponse,
   OptionChainSnapshot,
   OrderAuditLog,
   PayoffEvaluateRequest,
   PayoffEvaluateResponse,
   RiskConfigUpdateRequest,
   RiskStateResponse,
+  RollingStraddleResponse,
   SimulatorJumpRequest,
   SimulatorStepRequest,
   SimulatorStepResponse,
@@ -295,5 +303,50 @@ export function reconcileDhanOrders(
 
 export function getEgressIp(): Promise<EgressIpResponse> {
   return apiFetch<EgressIpResponse>("/api/v1/system/egress-ip");
+}
+
+export function ingestDhanHistory(
+  req: HistoryIngestRequest
+): Promise<HistoryIngestResponse> {
+  return apiFetch<HistoryIngestResponse>("/api/v1/simulator/ingest", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export function runBacktest(req: BacktestRunRequest): Promise<BacktestRunResponse> {
+  return apiFetch<BacktestRunResponse>("/api/v1/backtest/run", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export function getRollingStraddle(
+  symbol: IndexSymbol,
+  tradeDate?: string
+): Promise<RollingStraddleResponse> {
+  const params = new URLSearchParams({ symbol });
+  if (tradeDate) params.set("trade_date", tradeDate);
+  return apiFetch<RollingStraddleResponse>(`/api/v1/charts/rolling-straddle?${params.toString()}`);
+}
+
+export function getOiProfile(
+  symbol: IndexSymbol,
+  expiry?: string,
+  asOf?: string
+): Promise<OiProfileResponse> {
+  const params = new URLSearchParams({ symbol });
+  if (expiry) params.set("expiry", expiry);
+  if (asOf) params.set("as_of", asOf);
+  return apiFetch<OiProfileResponse>(`/api/v1/charts/oi-profile?${params.toString()}`);
+}
+
+export function getIntradayMtm(
+  req: IntradayMtmRequest
+): Promise<IntradayMtmResponse> {
+  return apiFetch<IntradayMtmResponse>("/api/v1/charts/intraday-mtm", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
 }
 

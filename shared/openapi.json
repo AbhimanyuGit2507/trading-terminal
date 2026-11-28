@@ -333,6 +333,240 @@
         }
       }
     },
+    "/api/v1/backtest/run": {
+      "post": {
+        "tags": [
+          "backtest"
+        ],
+        "summary": "Run Backtest",
+        "operationId": "run_backtest_api_v1_backtest_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BacktestRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BacktestRunResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/charts/rolling-straddle": {
+      "get": {
+        "tags": [
+          "charts"
+        ],
+        "summary": "Get Rolling Straddle",
+        "description": "Compute minute-by-minute ATM Combined Straddle Premium + Spot + VWAP from real Parquet.",
+        "operationId": "get_rolling_straddle_api_v1_charts_rolling_straddle_get",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "NIFTY",
+                "BANKNIFTY",
+                "FINNIFTY",
+                "SENSEX"
+              ],
+              "type": "string",
+              "default": "NIFTY",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "trade_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trade Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollingStraddleResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/charts/oi-profile": {
+      "get": {
+        "tags": [
+          "charts"
+        ],
+        "summary": "Get Oi Profile",
+        "description": "Return Call/Put OI, OI Change, IV Smile, PCR, and Max Pain across strikes.",
+        "operationId": "get_oi_profile_api_v1_charts_oi_profile_get",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "NIFTY",
+                "BANKNIFTY",
+                "FINNIFTY",
+                "SENSEX"
+              ],
+              "type": "string",
+              "default": "NIFTY",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "expiry",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expiry"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OiProfileResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/charts/intraday-mtm": {
+      "post": {
+        "tags": [
+          "charts"
+        ],
+        "summary": "Get Intraday Mtm",
+        "description": "Compute minute-by-minute historical intraday MTM curve for StockMock 'Strategy' chart tab.",
+        "operationId": "get_intraday_mtm_api_v1_charts_intraday_mtm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntradayMtmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayMtmResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orders/execute": {
       "post": {
         "tags": [
@@ -784,6 +1018,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SimulatorStepResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/ingest": {
+      "post": {
+        "tags": [
+          "simulator"
+        ],
+        "summary": "Ingest Dhan History",
+        "description": "Download real historical expired option bars from DhanHQ /charts/rollingoption into Parquet.",
+        "operationId": "ingest_dhan_history_api_v1_simulator_ingest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HistoryIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryIngestResponse"
                 }
               }
             }
@@ -1493,6 +1769,405 @@
           "data_source"
         ],
         "title": "AvailableDatesResponse"
+      },
+      "BacktestEquityPoint": {
+        "properties": {
+          "trade_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trade Date"
+          },
+          "daily_pnl": {
+            "type": "number",
+            "title": "Daily Pnl"
+          },
+          "cumulative_pnl": {
+            "type": "number",
+            "title": "Cumulative Pnl"
+          },
+          "drawdown": {
+            "type": "number",
+            "title": "Drawdown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trade_date",
+          "daily_pnl",
+          "cumulative_pnl",
+          "drawdown"
+        ],
+        "title": "BacktestEquityPoint"
+      },
+      "BacktestLegRule": {
+        "properties": {
+          "option_type": {
+            "type": "string",
+            "enum": [
+              "CE",
+              "PE"
+            ],
+            "title": "Option Type"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side"
+          },
+          "lots": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Lots",
+            "default": 1
+          },
+          "strike_selection": {
+            "type": "string",
+            "enum": [
+              "ATM_OFFSET",
+              "PREMIUM",
+              "DELTA"
+            ],
+            "title": "Strike Selection",
+            "default": "ATM_OFFSET"
+          },
+          "strike_offset": {
+            "type": "integer",
+            "title": "Strike Offset",
+            "default": 0
+          },
+          "target_value": {
+            "type": "number",
+            "title": "Target Value",
+            "default": 0.0
+          },
+          "stop_loss_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 500.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Loss Pct"
+          },
+          "target_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 500.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Pct"
+          },
+          "trail_sl_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 500.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trail Sl Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "option_type",
+          "side"
+        ],
+        "title": "BacktestLegRule"
+      },
+      "BacktestRunRequest": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol"
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "entry_time": {
+            "type": "string",
+            "title": "Entry Time",
+            "default": "09:20"
+          },
+          "exit_time": {
+            "type": "string",
+            "title": "Exit Time",
+            "default": "15:20"
+          },
+          "strategy_type": {
+            "type": "string",
+            "enum": [
+              "intraday",
+              "btst",
+              "positional"
+            ],
+            "title": "Strategy Type",
+            "default": "intraday"
+          },
+          "weekdays": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Weekdays"
+          },
+          "expiry_only": {
+            "type": "boolean",
+            "title": "Expiry Only",
+            "default": false
+          },
+          "overall_sl_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall Sl Inr"
+          },
+          "overall_target_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall Target Inr"
+          },
+          "include_charges": {
+            "type": "boolean",
+            "title": "Include Charges",
+            "default": false
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestLegRule"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Legs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "from_date",
+          "to_date",
+          "legs"
+        ],
+        "title": "BacktestRunRequest"
+      },
+      "BacktestRunResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol"
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "total_trades": {
+            "type": "integer",
+            "title": "Total Trades"
+          },
+          "winning_trades": {
+            "type": "integer",
+            "title": "Winning Trades"
+          },
+          "losing_trades": {
+            "type": "integer",
+            "title": "Losing Trades"
+          },
+          "win_rate_pct": {
+            "type": "number",
+            "title": "Win Rate Pct"
+          },
+          "total_pnl": {
+            "type": "number",
+            "title": "Total Pnl"
+          },
+          "avg_profit": {
+            "type": "number",
+            "title": "Avg Profit"
+          },
+          "avg_loss": {
+            "type": "number",
+            "title": "Avg Loss"
+          },
+          "expectancy": {
+            "type": "number",
+            "title": "Expectancy"
+          },
+          "max_drawdown": {
+            "type": "number",
+            "title": "Max Drawdown"
+          },
+          "max_win_streak": {
+            "type": "integer",
+            "title": "Max Win Streak"
+          },
+          "max_loss_streak": {
+            "type": "integer",
+            "title": "Max Loss Streak"
+          },
+          "roi_pct": {
+            "type": "number",
+            "title": "Roi Pct"
+          },
+          "estimated_capital": {
+            "type": "number",
+            "title": "Estimated Capital"
+          },
+          "equity_curve": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestEquityPoint"
+            },
+            "type": "array",
+            "title": "Equity Curve"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestTradeRecord"
+            },
+            "type": "array",
+            "title": "Trades"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "from_date",
+          "to_date",
+          "total_trades",
+          "winning_trades",
+          "losing_trades",
+          "win_rate_pct",
+          "total_pnl",
+          "avg_profit",
+          "avg_loss",
+          "expectancy",
+          "max_drawdown",
+          "max_win_streak",
+          "max_loss_streak",
+          "roi_pct",
+          "estimated_capital",
+          "equity_curve",
+          "trades"
+        ],
+        "title": "BacktestRunResponse"
+      },
+      "BacktestTradeRecord": {
+        "properties": {
+          "trade_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trade Date"
+          },
+          "expiry": {
+            "type": "string",
+            "format": "date",
+            "title": "Expiry"
+          },
+          "entry_time": {
+            "type": "string",
+            "title": "Entry Time"
+          },
+          "exit_time": {
+            "type": "string",
+            "title": "Exit Time"
+          },
+          "spot_entry": {
+            "type": "number",
+            "title": "Spot Entry"
+          },
+          "spot_exit": {
+            "type": "number",
+            "title": "Spot Exit"
+          },
+          "gross_pnl": {
+            "type": "number",
+            "title": "Gross Pnl"
+          },
+          "charges": {
+            "type": "number",
+            "title": "Charges"
+          },
+          "net_pnl": {
+            "type": "number",
+            "title": "Net Pnl"
+          },
+          "exit_reason": {
+            "type": "string",
+            "title": "Exit Reason"
+          },
+          "legs_summary": {
+            "type": "string",
+            "title": "Legs Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trade_date",
+          "expiry",
+          "entry_time",
+          "exit_time",
+          "spot_entry",
+          "spot_exit",
+          "gross_pnl",
+          "charges",
+          "net_pnl",
+          "exit_reason",
+          "legs_summary"
+        ],
+        "title": "BacktestTradeRecord"
       },
       "BatchOrderRequest": {
         "properties": {
@@ -2354,6 +3029,94 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HistoryIngestRequest": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol"
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "expiry_flag": {
+            "type": "string",
+            "enum": [
+              "WEEK",
+              "MONTH"
+            ],
+            "title": "Expiry Flag",
+            "default": "WEEK"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "from_date",
+          "to_date"
+        ],
+        "title": "HistoryIngestRequest"
+      },
+      "HistoryIngestResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol"
+          },
+          "bars_written": {
+            "type": "integer",
+            "title": "Bars Written"
+          },
+          "files_written": {
+            "type": "integer",
+            "title": "Files Written"
+          },
+          "iv_backfilled": {
+            "type": "integer",
+            "title": "Iv Backfilled"
+          },
+          "requests_made": {
+            "type": "integer",
+            "title": "Requests Made"
+          },
+          "available_dates": {
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "type": "array",
+            "title": "Available Dates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "bars_written",
+          "files_written",
+          "iv_backfilled",
+          "requests_made",
+          "available_dates"
+        ],
+        "title": "HistoryIngestResponse"
+      },
       "InstrumentSpecSchema": {
         "properties": {
           "symbol": {
@@ -2417,6 +3180,109 @@
           "effective_from"
         ],
         "title": "InstrumentSpecSchema"
+      },
+      "IntradayMtmPoint": {
+        "properties": {
+          "timestamp_ist": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp Ist"
+          },
+          "spot": {
+            "type": "number",
+            "title": "Spot"
+          },
+          "mtm_pnl": {
+            "type": "number",
+            "title": "Mtm Pnl"
+          }
+        },
+        "type": "object",
+        "required": [
+          "timestamp_ist",
+          "spot",
+          "mtm_pnl"
+        ],
+        "title": "IntradayMtmPoint"
+      },
+      "IntradayMtmRequest": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol"
+          },
+          "trade_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trade Date"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyLegSchema"
+            },
+            "type": "array",
+            "title": "Legs"
+          },
+          "realized_pnl": {
+            "type": "number",
+            "title": "Realized Pnl",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "trade_date"
+        ],
+        "title": "IntradayMtmRequest"
+      },
+      "IntradayMtmResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol"
+          },
+          "trade_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trade Date"
+          },
+          "data_source": {
+            "type": "string",
+            "enum": [
+              "parquet",
+              "none"
+            ],
+            "title": "Data Source"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/IntradayMtmPoint"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "trade_date",
+          "data_source",
+          "points"
+        ],
+        "title": "IntradayMtmResponse"
       },
       "KillSwitchTriggerRequest": {
         "properties": {
@@ -2644,6 +3510,113 @@
         ],
         "title": "NetGreeksSchema"
       },
+      "OiProfilePoint": {
+        "properties": {
+          "strike": {
+            "type": "number",
+            "title": "Strike"
+          },
+          "ce_oi": {
+            "type": "integer",
+            "title": "Ce Oi"
+          },
+          "pe_oi": {
+            "type": "integer",
+            "title": "Pe Oi"
+          },
+          "ce_oi_change": {
+            "type": "integer",
+            "title": "Ce Oi Change"
+          },
+          "pe_oi_change": {
+            "type": "integer",
+            "title": "Pe Oi Change"
+          },
+          "ce_iv": {
+            "type": "number",
+            "title": "Ce Iv"
+          },
+          "pe_iv": {
+            "type": "number",
+            "title": "Pe Iv"
+          }
+        },
+        "type": "object",
+        "required": [
+          "strike",
+          "ce_oi",
+          "pe_oi",
+          "ce_oi_change",
+          "pe_oi_change",
+          "ce_iv",
+          "pe_iv"
+        ],
+        "title": "OiProfilePoint"
+      },
+      "OiProfileResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "spot": {
+            "type": "number",
+            "title": "Spot"
+          },
+          "pcr": {
+            "type": "number",
+            "title": "Pcr"
+          },
+          "max_pain": {
+            "type": "number",
+            "title": "Max Pain"
+          },
+          "total_call_oi": {
+            "type": "integer",
+            "title": "Total Call Oi"
+          },
+          "total_put_oi": {
+            "type": "integer",
+            "title": "Total Put Oi"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/OiProfilePoint"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "spot",
+          "pcr",
+          "max_pain",
+          "total_call_oi",
+          "total_put_oi",
+          "points"
+        ],
+        "title": "OiProfileResponse"
+      },
       "OptionChainRowSchema": {
         "properties": {
           "strike": {
@@ -2838,7 +3811,72 @@
               "DISCONNECTED"
             ],
             "title": "Feed Status",
-            "default": "MOCK_FALLBACK"
+            "default": "DISCONNECTED"
+          },
+          "day_open": {
+            "type": "number",
+            "title": "Day Open",
+            "default": 0.0
+          },
+          "spot_change": {
+            "type": "number",
+            "title": "Spot Change",
+            "default": 0.0
+          },
+          "spot_change_pct": {
+            "type": "number",
+            "title": "Spot Change Pct",
+            "default": 0.0
+          },
+          "atm_strike_fut": {
+            "type": "number",
+            "title": "Atm Strike Fut",
+            "default": 0.0
+          },
+          "atm_strike_synth": {
+            "type": "number",
+            "title": "Atm Strike Synth",
+            "default": 0.0
+          },
+          "atm_iv": {
+            "type": "number",
+            "title": "Atm Iv",
+            "default": 0.0
+          },
+          "straddle_premium": {
+            "type": "number",
+            "title": "Straddle Premium",
+            "default": 0.0
+          },
+          "pcr": {
+            "type": "number",
+            "title": "Pcr",
+            "default": 0.0
+          },
+          "total_call_oi": {
+            "type": "integer",
+            "title": "Total Call Oi",
+            "default": 0
+          },
+          "total_put_oi": {
+            "type": "integer",
+            "title": "Total Put Oi",
+            "default": 0
+          },
+          "total_call_oi_change": {
+            "type": "integer",
+            "title": "Total Call Oi Change",
+            "default": 0
+          },
+          "total_put_oi_change": {
+            "type": "integer",
+            "title": "Total Put Oi Change",
+            "default": 0
+          },
+          "max_pain": {
+            "type": "number",
+            "title": "Max Pain",
+            "default": 0.0
           },
           "expiries": {
             "items": {
@@ -3732,6 +4770,105 @@
         "type": "object",
         "title": "RiskStateResponse"
       },
+      "RollingStraddlePoint": {
+        "properties": {
+          "timestamp_ist": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp Ist"
+          },
+          "spot": {
+            "type": "number",
+            "title": "Spot"
+          },
+          "atm_strike": {
+            "type": "number",
+            "title": "Atm Strike"
+          },
+          "ce_ltp": {
+            "type": "number",
+            "title": "Ce Ltp"
+          },
+          "pe_ltp": {
+            "type": "number",
+            "title": "Pe Ltp"
+          },
+          "straddle_premium": {
+            "type": "number",
+            "title": "Straddle Premium"
+          },
+          "vwap": {
+            "type": "number",
+            "title": "Vwap"
+          }
+        },
+        "type": "object",
+        "required": [
+          "timestamp_ist",
+          "spot",
+          "atm_strike",
+          "ce_ltp",
+          "pe_ltp",
+          "straddle_premium",
+          "vwap"
+        ],
+        "title": "RollingStraddlePoint"
+      },
+      "RollingStraddleResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol"
+          },
+          "trade_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trade Date"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "data_source": {
+            "type": "string",
+            "enum": [
+              "parquet",
+              "dhan_intraday",
+              "none"
+            ],
+            "title": "Data Source"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/RollingStraddlePoint"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "trade_date",
+          "data_source",
+          "points"
+        ],
+        "title": "RollingStraddleResponse"
+      },
       "SettledLegEventSchema": {
         "properties": {
           "leg_id": {
@@ -3913,6 +5050,7 @@
             "type": "string",
             "enum": [
               "-1d",
+              "-2h",
               "-30m",
               "-15m",
               "-5m",
@@ -3921,7 +5059,10 @@
               "+5m",
               "+15m",
               "+30m",
-              "+1d"
+              "+2h",
+              "+1d",
+              "SOD",
+              "EOD"
             ],
             "title": "Step"
           },

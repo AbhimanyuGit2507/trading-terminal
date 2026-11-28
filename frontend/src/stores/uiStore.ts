@@ -1,11 +1,20 @@
 import { create } from "zustand";
 
-export type ThemeMode = "light" | "dark";
+export type ThemeMode = "dark";
 export type PnlUnit = "INR" | "POINTS";
 export type DisplayQtyMode = "lots" | "qty";
 export type StrikeWindow = 15 | 25 | 999;
-export type ActiveDrawer = null | "strategies" | "orders" | "dhan";
-export type PayoffRightTab = "graph" | "table" | "greeks";
+export type ActiveDrawer = null | "strategies" | "orders" | "dhan" | "ingest";
+export type NavMode = "backtest" | "simulator" | "builder" | "option_chain" | "charts";
+export type AtmBasis = "spot" | "fut" | "synth";
+export type PayoffRightTab =
+  | "graph"
+  | "strategy"
+  | "oi"
+  | "rolling_straddle"
+  | "table"
+  | "greeks";
+export type ChartsSubTab = "rolling_straddle" | "oi_profile" | "iv_skew";
 
 export interface ChartOverlaysState {
   expiryPayoff: boolean;
@@ -16,27 +25,36 @@ export interface ChartOverlaysState {
 
 export type ChartOverlayKey = keyof ChartOverlaysState;
 
-export function applyThemeToDocument(theme: ThemeMode): void {
+export interface OptionChainAddonsState {
+  showDelta: boolean;
+  showIv: boolean;
+  showOiBars: boolean;
+  showGreeksTooltip: boolean;
+}
+
+export type OptionChainAddonKey = keyof OptionChainAddonsState;
+
+export function applyThemeToDocument(): void {
   if (typeof document === "undefined") return;
-  document.documentElement.classList.toggle("dark", theme === "dark");
-  document.documentElement.dataset.theme = theme;
+  document.documentElement.classList.add("dark");
+  document.documentElement.dataset.theme = "dark";
   const meta = document.querySelector('meta[name="color-scheme"]');
   if (meta) {
-    meta.setAttribute("content", theme);
-  }
-  try {
-    localStorage.setItem("stockmock-theme", theme);
-  } catch {
-    // ignore storage errors
+    meta.setAttribute("content", "dark");
   }
 }
 
 export interface UiState {
   theme: ThemeMode;
+  navMode: NavMode;
+  chartsSubTab: ChartsSubTab;
+  atmBasis: AtmBasis;
+  optionChainHidden: boolean;
+  addons: OptionChainAddonsState;
   pnlUnit: PnlUnit;
   rightTab: PayoffRightTab;
   chartOverlays: ChartOverlaysState;
-  includeCharges: boolean; // OFF by default per Tech Lead decision #2
+  includeCharges: boolean;
   displayQtyMode: DisplayQtyMode;
   strikeWindow: StrikeWindow;
   defaultLots: number;
@@ -46,9 +64,12 @@ export interface UiState {
   liveModeConfirmOpen: boolean;
   killUnlockModalOpen: boolean;
 
-  setTheme: (theme: ThemeMode) => void;
-  toggleTheme: () => void;
   hydrateThemeFromStorage: () => void;
+  setNavMode: (mode: NavMode) => void;
+  setChartsSubTab: (tab: ChartsSubTab) => void;
+  setAtmBasis: (basis: AtmBasis) => void;
+  setOptionChainHidden: (hidden: boolean) => void;
+  toggleAddon: (key: OptionChainAddonKey) => void;
   setPnlUnit: (unit: PnlUnit) => void;
   togglePnlUnit: () => void;
   setRightTab: (tab: PayoffRightTab) => void;
@@ -64,8 +85,18 @@ export interface UiState {
   setKillUnlockModalOpen: (open: boolean) => void;
 }
 
-export const useUiStore = create<UiState>((set, get) => ({
-  theme: "light",
+export const useUiStore = create<UiState>((set) => ({
+  theme: "dark",
+  navMode: "builder",
+  chartsSubTab: "rolling_straddle",
+  atmBasis: "spot",
+  optionChainHidden: false,
+  addons: {
+    showDelta: true,
+    showIv: true,
+    showOiBars: true,
+    showGreeksTooltip: true,
+  },
   pnlUnit: "INR",
   rightTab: "graph",
   chartOverlays: {
@@ -84,29 +115,19 @@ export const useUiStore = create<UiState>((set, get) => ({
   liveModeConfirmOpen: false,
   killUnlockModalOpen: false,
 
-  setTheme: (theme) => {
-    applyThemeToDocument(theme);
-    set({ theme });
-  },
-
-  toggleTheme: () => {
-    const next: ThemeMode = get().theme === "light" ? "dark" : "light";
-    applyThemeToDocument(next);
-    set({ theme: next });
-  },
-
   hydrateThemeFromStorage: () => {
-    if (typeof window === "undefined") return;
-    try {
-      const stored = localStorage.getItem("stockmock-theme");
-      const resolved: ThemeMode =
-        stored === "dark" || stored === "light" ? stored : "light";
-      applyThemeToDocument(resolved);
-      set({ theme: resolved });
-    } catch {
-      applyThemeToDocument("light");
-    }
+    applyThemeToDocument();
+    set({ theme: "dark" });
   },
+
+  setNavMode: (navMode) => set({ navMode }),
+  setChartsSubTab: (chartsSubTab) => set({ chartsSubTab }),
+  setAtmBasis: (atmBasis) => set({ atmBasis }),
+  setOptionChainHidden: (optionChainHidden) => set({ optionChainHidden }),
+  toggleAddon: (key) =>
+    set((s) => ({
+      addons: { ...s.addons, [key]: !s.addons[key] },
+    })),
 
   setPnlUnit: (pnlUnit) => set({ pnlUnit }),
   togglePnlUnit: () =>

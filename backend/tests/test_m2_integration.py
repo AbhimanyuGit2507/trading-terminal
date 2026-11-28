@@ -39,7 +39,7 @@ def isolated_client(tmp_path) -> TestClient:
         async with session_factory() as session:
             yield session
 
-    det_provider = MockStaticProvider(deterministic=True, live_jitter=False)
+    det_provider = MockStaticProvider(deterministic=True)
 
     app.dependency_overrides[get_db_session] = _override_db
     app.dependency_overrides[get_market_provider] = lambda: det_provider
@@ -286,8 +286,8 @@ def test_partial_exit_realized_pnl_and_multi_expiry_quotes(isolated_client: Test
 
 
 def test_websocket_multi_expiry_tick_stream() -> None:
-    jitter_provider = MockStaticProvider(deterministic=False, live_jitter=True, seed=99)
-    app.dependency_overrides[get_market_provider] = lambda: jitter_provider
+    stream_provider = MockStaticProvider(deterministic=True)
+    app.dependency_overrides[get_market_provider] = lambda: stream_provider
 
     expiries = get_expiries("NIFTY", datetime(2026, 11, 25, 10, 0, tzinfo=IST), count=3)
     near_exp = expiries[0].expiry_date
@@ -320,7 +320,9 @@ def test_websocket_multi_expiry_tick_stream() -> None:
             assert len(frame1["chain_deltas"]) == 61
             assert far_contract in frame1["leg_quotes"]
             assert frame1["leg_quotes"][far_contract]["expiry"] == far_exp.isoformat()
-            # Live jitter produces non-identical frames across ticks
-            assert frame1["spot"] != frame2["spot"] or frame1["india_vix"] != frame2["india_vix"]
+            # Deterministic multi-expiry tick stream delivers consistent consecutive frames
+            assert frame2["type"] == "tick"
+            assert frame2["spot"] == frame1["spot"]
+            assert far_contract in frame2["leg_quotes"]
     finally:
         app.dependency_overrides.clear()

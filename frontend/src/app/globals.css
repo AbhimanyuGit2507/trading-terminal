@@ -3,35 +3,8 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light dark;
-
-  --bg-canvas: #f4f6f9;
-  --bg-surface: #ffffff;
-  --bg-elevated: #f8fafc;
-  --border-subtle: #e2e8f0;
-  --text-primary: #0f172a;
-  --text-muted: #64748b;
-  --accent-primary: #2563eb;
-  --scrollbar-track: #e2e8f0;
-  --scrollbar-thumb: #94a3b8;
-  --slider-track-color: #cbd5e1;
-  --slider-fill-color: #2563eb;
-  --slider-thumb-color: #2563eb;
-
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  accent-color: var(--accent-primary);
-}
-
-:root:has(> head > meta[name="color-scheme"][content="light"]) {
-  color-scheme: light;
-}
-
-:root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
-}
 
-:root.dark,
-[data-theme="dark"] {
   --bg-canvas: #0b0f17;
   --bg-surface: #111827;
   --bg-elevated: #0e1523;
@@ -44,6 +17,9 @@
   --slider-track-color: #243247;
   --slider-fill-color: #3b82f6;
   --slider-thumb-color: #60a5fa;
+
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  accent-color: var(--accent-primary);
 }
 
 html,
@@ -63,15 +39,10 @@ dialog:modal {
 }
 
 dialog::backdrop {
-  background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(2px);
+  background: rgba(2, 6, 23, 0.76);
+  backdrop-filter: blur(3px);
   overflow: hidden;
   overscroll-behavior: contain;
-}
-
-:root.dark dialog::backdrop,
-[data-theme="dark"] dialog::backdrop {
-  background: rgba(2, 6, 23, 0.72);
 }
 
 /* Cross-browser styled range slider (What-If controls) */

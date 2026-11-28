@@ -8,9 +8,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.api.deps import get_market_provider
 from app.db.base import Base
 from app.db.models import StrategyModel, VirtualOrderModel
 from app.main import app
+from app.providers.mock_static import MockStaticProvider
 
 
 @pytest.mark.asyncio
@@ -69,6 +71,7 @@ async def test_sqlalchemy_strategy_and_idempotent_order_constraints() -> None:
 
 
 def test_fastapi_milestone1_endpoints() -> None:
+    app.dependency_overrides[get_market_provider] = lambda: MockStaticProvider(deterministic=True)
     client = TestClient(app)
 
     r_health = client.get("/health")
@@ -86,3 +89,4 @@ def test_fastapi_milestone1_endpoints() -> None:
     data = r_chain.json()
     assert len(data["rows"]) == 61
     assert data["lot_size"] == 65
+    app.dependency_overrides.clear()

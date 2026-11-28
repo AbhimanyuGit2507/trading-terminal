@@ -37,10 +37,17 @@ export function formatPnl(
 }
 
 export function formatCompactOi(oi: number): string {
-  if (oi >= 10_000_000) return `${(oi / 10_000_000).toFixed(2)}Cr`;
-  if (oi >= 100_000) return `${(oi / 100_000).toFixed(2)}L`;
-  if (oi >= 1_000) return `${(oi / 1_000).toFixed(1)}K`;
+  const abs = Math.abs(oi);
+  const sign = oi < 0 ? "-" : "";
+  if (abs >= 10_000_000) return `${sign}${(abs / 10_000_000).toFixed(2)}Cr`;
+  if (abs >= 100_000) return `${sign}${(abs / 100_000).toFixed(2)}L`;
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1)}K`;
   return String(oi);
+}
+
+export function formatSignedCompactOi(oi: number): string {
+  const prefix = oi > 0 ? "+" : "";
+  return `${prefix}${formatCompactOi(oi)}`;
 }
 
 export function formatIstDateTime(iso: string): string {
