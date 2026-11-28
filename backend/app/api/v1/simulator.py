@@ -52,6 +52,7 @@ SETTLEMENT_CLOCK_IST = time(15, 30)
 
 _MINUTE_STEPS: dict[SimulatorStepSize, int] = {
     "-2h": -120,
+    "-1h": -60,
     "-30m": -30,
     "-15m": -15,
     "-5m": -5,
@@ -60,6 +61,7 @@ _MINUTE_STEPS: dict[SimulatorStepSize, int] = {
     "+5m": 5,
     "+15m": 15,
     "+30m": 30,
+    "+1h": 60,
     "+2h": 120,
 }
 

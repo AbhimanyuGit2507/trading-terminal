@@ -29,7 +29,22 @@ OrderLifecycleAction = Literal[
     "SETTLED_AT_EXPIRY",
 ]
 SimulatorStepSize = Literal[
-    "-1d", "-2h", "-30m", "-15m", "-5m", "-1m", "+1m", "+5m", "+15m", "+30m", "+2h", "+1d", "SOD", "EOD"
+    "-1d",
+    "-2h",
+    "-1h",
+    "-30m",
+    "-15m",
+    "-5m",
+    "-1m",
+    "+1m",
+    "+5m",
+    "+15m",
+    "+30m",
+    "+1h",
+    "+2h",
+    "+1d",
+    "SOD",
+    "EOD",
 ]
 
 

@@ -6,12 +6,12 @@ import { useMarketStore } from "@/stores/marketStore";
 import { type PlaybackSpeed, useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
 
-const LEFT_STEPS: SimulatorStepSize[] = ["-1d", "-2h", "-30m", "-15m", "-5m", "-1m"];
-const RIGHT_STEPS: SimulatorStepSize[] = ["+1m", "+5m", "+15m", "+30m", "+2h", "+1d"];
+const LEFT_STEPS: SimulatorStepSize[] = ["-1d", "-2h", "-1h", "-15m", "-5m", "-1m"];
+const RIGHT_STEPS: SimulatorStepSize[] = ["+1m", "+5m", "+15m", "+1h", "+2h", "+1d"];
 const HOURS = ["09", "10", "11", "12", "13", "14", "15"];
 const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0"));
 const SPEEDS: PlaybackSpeed[] = [1, 2, 5, 10];
-const AUTO_STEPS: SimulatorStepSize[] = ["+1m", "+5m", "+15m", "+30m"];
+const AUTO_STEPS: SimulatorStepSize[] = ["+1m", "+5m", "+15m", "+1h"];
 
 function stepLabel(s: SimulatorStepSize): string {
   if (s === "-1d") return "<< Day";
@@ -56,18 +56,18 @@ export function SimulatorBar() {
   return (
     <section
       aria-label="Simulator Time-Travel Controls"
-      className="border-b border-slate-800 bg-[#101826] px-4 py-2 text-slate-200"
+      className="border-b border-slate-800 bg-[#101826] px-3 py-1.5 text-slate-200"
     >
-      <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-2">
-        {/* Left & Center: StockMock Exact Time-Travel Strip */}
-        <div className="flex flex-wrap items-center gap-1">
+      <div className="terminal-scroll mx-auto flex max-w-[1720px] flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap">
+        {/* Left & Center: Compact Single-Row Time-Travel Strip */}
+        <div className="flex flex-nowrap items-center gap-1">
           {LEFT_STEPS.map((step) => (
             <button
               key={step}
               type="button"
               disabled={isStepping}
               onClick={() => void stepTime(step)}
-              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-40"
             >
               {stepLabel(step)}
             </button>
@@ -76,14 +76,14 @@ export function SimulatorBar() {
             type="button"
             disabled={isStepping}
             onClick={() => void stepTime("SOD")}
-            className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] font-semibold text-teal-300 hover:bg-slate-800 disabled:opacity-40"
+            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300 hover:bg-slate-800 disabled:opacity-40"
           >
             SOD
           </button>
 
           {/* Date Selector (StockMock central box) */}
-          <div className="inline-flex items-center gap-1.5 rounded border border-teal-500/40 bg-[#0b101b] px-2.5 py-1 text-xs">
-            <Calendar className="h-3.5 w-3.5 text-teal-400" />
+          <div className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-[#0b101b] px-2 py-0.5 text-[11px]">
+            <Calendar className="h-3 w-3 shrink-0 text-teal-400" />
             {availableDates.length > 0 ? (
               <select
                 aria-label="Replay Date"
@@ -96,7 +96,7 @@ export function SimulatorBar() {
                   jumpParts(e.target.value, currentHourPart, currentMinPart);
                 }}
                 disabled={isStepping}
-                className="bg-transparent font-mono text-xs font-semibold text-white focus:outline-none"
+                className="bg-transparent font-mono text-[11px] font-semibold text-white focus:outline-none"
               >
                 {availableDates.map((d) => (
                   <option key={d} value={d} className="bg-[#0b101b]">
@@ -113,20 +113,20 @@ export function SimulatorBar() {
                 aria-label="Replay Date"
                 value={currentDatePart}
                 onChange={(e) => jumpParts(e.target.value, currentHourPart, currentMinPart)}
-                className="bg-transparent font-mono text-xs font-semibold text-white focus:outline-none"
+                className="bg-transparent font-mono text-[11px] font-semibold text-white focus:outline-none"
               />
             )}
           </div>
 
           {/* Hour : Minute Dropdowns (Exact StockMock Time Select) */}
-          <div className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#0b101b] px-2 py-1 text-xs">
-            <Clock className="h-3.5 w-3.5 text-slate-400" />
+          <div className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-[#0b101b] px-1.5 py-0.5 text-[11px]">
+            <Clock className="mr-0.5 h-3 w-3 shrink-0 text-slate-400" />
             <select
               aria-label="Hour IST"
               value={HOURS.includes(currentHourPart) ? currentHourPart : "09"}
               onChange={(e) => jumpParts(currentDatePart, e.target.value, currentMinPart)}
               disabled={isStepping}
-              className="bg-transparent font-mono text-xs font-semibold text-white focus:outline-none"
+              className="bg-transparent font-mono text-[11px] font-semibold text-white focus:outline-none"
             >
               {HOURS.map((h) => (
                 <option key={h} value={h} className="bg-[#0b101b]">
@@ -140,7 +140,7 @@ export function SimulatorBar() {
               value={MINUTES.includes(currentMinPart) ? currentMinPart : "20"}
               onChange={(e) => jumpParts(currentDatePart, currentHourPart, e.target.value)}
               disabled={isStepping}
-              className="bg-transparent font-mono text-xs font-semibold text-white focus:outline-none"
+              className="bg-transparent font-mono text-[11px] font-semibold text-white focus:outline-none"
             >
               {MINUTES.map((m) => (
                 <option key={m} value={m} className="bg-[#0b101b]">
@@ -154,7 +154,7 @@ export function SimulatorBar() {
             type="button"
             disabled={isStepping}
             onClick={() => void stepTime("EOD")}
-            className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] font-semibold text-teal-300 hover:bg-slate-800 disabled:opacity-40"
+            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300 hover:bg-slate-800 disabled:opacity-40"
           >
             EOD
           </button>
@@ -164,25 +164,25 @@ export function SimulatorBar() {
               type="button"
               disabled={isStepping}
               onClick={() => void stepTime(step)}
-              className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+              className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
             >
               {stepLabel(step)}
             </button>
           ))}
         </div>
 
-        {/* Right: AutoPlay + Data Source + Download Dhan Historical */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Right: AutoPlay + Speed + Source Pill (Single Row) */}
+        <div className="flex flex-nowrap items-center gap-1.5">
           <button
             type="button"
             onClick={togglePlay}
-            className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-semibold ${
+            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold ${
               isPlaying
                 ? "bg-amber-500 text-slate-950 hover:bg-amber-400"
                 : "bg-teal-600 text-white hover:bg-teal-500"
             }`}
           >
-            {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            {isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
             <span>{isPlaying ? "Pause" : "AutoPlay"}</span>
           </button>
 
@@ -190,11 +190,11 @@ export function SimulatorBar() {
             aria-label="AutoPlay step size"
             value={autoStepSize}
             onChange={(e) => setAutoStepSize(e.target.value as SimulatorStepSize)}
-            className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-200"
           >
             {AUTO_STEPS.map((st) => (
               <option key={st} value={st}>
-                Step {st}
+                {st}
               </option>
             ))}
           </select>
@@ -205,7 +205,7 @@ export function SimulatorBar() {
                 key={sp}
                 type="button"
                 onClick={() => setPlaybackSpeed(sp)}
-                className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                className={`rounded px-1 py-0.5 font-mono text-[10px] ${
                   playbackSpeed === sp ? "bg-teal-600 text-white" : "text-slate-400 hover:text-white"
                 }`}
               >
@@ -215,14 +215,15 @@ export function SimulatorBar() {
           </div>
 
           <span
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold ${
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
               dataSource === "parquet"
                 ? "bg-emerald-500/15 text-emerald-300"
                 : "bg-amber-500/15 text-amber-300"
             }`}
+            title={dataSource === "parquet" ? "Replaying 1-minute local Parquet cache" : "No cached range"}
           >
             <Database className="h-3 w-3" />
-            <span>{dataSource === "parquet" ? "Dhan Parquet 1m" : "No Cached Range"}</span>
+            <span>{dataSource === "parquet" ? "1m Cache" : "Uncached"}</span>
           </span>
         </div>
       </div>
