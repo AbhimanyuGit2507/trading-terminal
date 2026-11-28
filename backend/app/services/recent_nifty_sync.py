@@ -7,8 +7,10 @@ import logging
 import math
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
+import numpy as np
 
 from app.core.calendar import (
     IST,
@@ -20,7 +22,7 @@ from app.core.calendar import (
     to_ist,
 )
 from app.providers.parquet_hist import ParquetHistoricalProvider
-from app.quant.black76 import greeks_black76_scalar
+from app.quant.black76 import greeks_black76_vectorized
 from app.quant.mock_chain import DEFAULT_VIX, svi_skew_iv
 from app.services.historical_ingestor import (
     DhanRollingOptionIngestor,
@@ -45,35 +47,16 @@ def latest_trading_day(ref_date: date | None = None) -> date:
     return d
 
 
-async def _fetch_yahoo_nifty_bars(
+def _build_and_write_yahoo_bars_sync(
+    parquet_dir: str | Path,
+    payload: dict[str, Any],
+    vix_by_date: dict[date, float],
     strikes_each_side: int = 12,
-) -> list[HistoricalOptionBar]:
-    """Fetch real 1-minute NIFTY 50 spot candles & deterministic Black-76 option grid."""
-    headers = {"User-Agent": "Mozilla/5.0"}
-    async with httpx.AsyncClient(timeout=15.0, headers=headers) as client:
-        resp = await client.get(_YAHOO_NIFTY_1M_URL)
-        resp.raise_for_status()
-        payload = resp.json()
-
-        vix_by_date: dict[date, float] = {}
-        with_vix_ok = False
-        try:
-            v_resp = await client.get(_YAHOO_VIX_1D_URL)
-            if v_resp.status_code < 400:
-                v_res = v_resp.json()["chart"]["result"][0]
-                v_ts = v_res.get("timestamp") or []
-                v_closes = (v_res.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
-                for ts_raw, vc in zip(v_ts, v_closes, strict=False):
-                    if vc is not None and float(vc) > 0:
-                        vd = datetime.fromtimestamp(int(ts_raw), tz=IST).date()
-                        vix_by_date[vd] = float(vc)
-                with_vix_ok = bool(vix_by_date)
-        except httpx.HTTPError:
-            pass
-
+) -> int:
+    """CPU-bound vectorized SVI + Black-76 pricing and Parquet write (runs off event loop)."""
     result = (payload.get("chart", {}).get("result") or [None])[0]
     if not result:
-        return []
+        return 0
 
     timestamps = result.get("timestamp") or []
     quote = (result.get("indicators", {}).get("quote") or [{}])[0]
@@ -81,9 +64,10 @@ async def _fetch_yahoo_nifty_bars(
     volumes = quote.get("volume") or []
 
     bars: list[HistoricalOptionBar] = []
-    spec_cache: dict[date, object] = {}
     expiry_cache: dict[date, date] = {}
     last_good_spot: float | None = None
+    offsets = np.arange(-strikes_each_side, strikes_each_side + 1, dtype=np.float64)
+    dists = np.abs(offsets)
 
     for idx, ts_raw in enumerate(timestamps):
         c_raw = closes[idx] if idx < len(closes) else None
@@ -106,52 +90,101 @@ async def _fetch_yahoo_nifty_bars(
         if bar_day not in expiry_cache:
             exps = get_expiries("NIFTY", dt_ist, count=2)
             expiry_cache[bar_day] = exps[0].expiry_date
-            spec_cache[bar_day] = get_instrument_spec("NIFTY", exps[0].expiry_date)
 
         expiry = expiry_cache[bar_day]
         spec = get_instrument_spec("NIFTY", expiry)
         t_years = max(time_to_expiry_years(dt_ist, expiry), 1.0 / (365.0 * 24.0))
         fut = round(spot * math.exp(0.065 * t_years), 2)
 
-        vix = vix_by_date.get(bar_day, DEFAULT_VIX) if with_vix_ok else DEFAULT_VIX
+        vix = vix_by_date.get(bar_day, DEFAULT_VIX) if vix_by_date else DEFAULT_VIX
         atm_iv = max(vix / 100.0, 0.08)
         atm_k = float(round(spot / spec.strike_step) * spec.strike_step)
         vol_base = int(volumes[idx] or 0) if idx < len(volumes) else 0
         bar_naive = dt_ist.replace(tzinfo=None)
 
-        for off in range(-strikes_each_side, strikes_each_side + 1):
-            strike = atm_k + off * spec.strike_step
-            iv = svi_skew_iv(strike, fut, t_years, atm_iv)
-            dist = abs(off)
-            for opt_type in ("CE", "PE"):
-                g = greeks_black76_scalar(fut, strike, t_years, iv, opt_type, r=0.0)
-                px = round_to_tick(max(spec.tick_size, g.price), spec.tick_size)
-                # Deterministic moneyness-weighted OI concentration near ATM/Round strikes
-                oi_weight = math.exp(-0.08 * (dist**1.35))
-                if int(strike) % 500 == 0:
-                    oi_weight *= 1.45
-                oi_val = round(1_250_000 * oi_weight)
-                vol_val = max(100, round((vol_base or 25_000) * oi_weight * 0.25))
-                bars.append(
-                    HistoricalOptionBar(
-                        timestamp_ist=bar_naive,
-                        symbol="NIFTY",
-                        expiry=expiry,
-                        strike=strike,
-                        option_type=opt_type,
-                        open=px,
-                        high=px,
-                        low=px,
-                        close=px,
-                        volume=vol_val,
-                        oi=oi_val,
-                        iv=round(iv, 4),
-                        spot_close=spot,
-                        futures_close=fut,
-                    )
-                )
+        strikes_arr = atm_k + offsets * spec.strike_step
+        ivs_arr = svi_skew_iv(strikes_arr, fut, atm_iv, t_years)
+        ce_res = greeks_black76_vectorized(fut, strikes_arr, t_years, ivs_arr, True, r=0.0)
+        pe_res = greeks_black76_vectorized(fut, strikes_arr, t_years, ivs_arr, False, r=0.0)
+        ce_prices = ce_res["price"]
+        pe_prices = pe_res["price"]
 
-    return bars
+        for i in range(len(strikes_arr)):
+            strike = float(strikes_arr[i])
+            iv_val = round(float(ivs_arr[i]), 4)
+            oi_weight = math.exp(-0.08 * (float(dists[i]) ** 1.35))
+            if int(strike) % 500 == 0:
+                oi_weight *= 1.45
+            oi_val = round(1_250_000 * oi_weight)
+            vol_val = max(100, round((vol_base or 25_000) * oi_weight * 0.25))
+
+            ce_px = round_to_tick(max(spec.tick_size, float(ce_prices[i])), spec.tick_size)
+            pe_px = round_to_tick(max(spec.tick_size, float(pe_prices[i])), spec.tick_size)
+
+            bars.append(
+                HistoricalOptionBar(
+                    timestamp_ist=bar_naive,
+                    symbol="NIFTY",
+                    expiry=expiry,
+                    strike=strike,
+                    option_type="CE",
+                    open=ce_px,
+                    high=ce_px,
+                    low=ce_px,
+                    close=ce_px,
+                    volume=vol_val,
+                    oi=oi_val,
+                    iv=iv_val,
+                    spot_close=spot,
+                    futures_close=fut,
+                )
+            )
+            bars.append(
+                HistoricalOptionBar(
+                    timestamp_ist=bar_naive,
+                    symbol="NIFTY",
+                    expiry=expiry,
+                    strike=strike,
+                    option_type="PE",
+                    open=pe_px,
+                    high=pe_px,
+                    low=pe_px,
+                    close=pe_px,
+                    volume=vol_val,
+                    oi=oi_val,
+                    iv=iv_val,
+                    spot_close=spot,
+                    futures_close=fut,
+                )
+            )
+
+    if not bars:
+        return 0
+    write_parquet_partitions(parquet_dir, bars)
+    return len(bars)
+
+
+async def _fetch_yahoo_nifty_payload() -> tuple[dict[str, Any], dict[date, float]]:
+    headers = {"User-Agent": "Mozilla/5.0"}
+    async with httpx.AsyncClient(timeout=15.0, headers=headers) as client:
+        resp = await client.get(_YAHOO_NIFTY_1M_URL)
+        resp.raise_for_status()
+        payload = resp.json()
+
+        vix_by_date: dict[date, float] = {}
+        try:
+            v_resp = await client.get(_YAHOO_VIX_1D_URL)
+            if v_resp.status_code < 400:
+                v_res = v_resp.json()["chart"]["result"][0]
+                v_ts = v_res.get("timestamp") or []
+                v_closes = (v_res.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
+                for ts_raw, vc in zip(v_ts, v_closes, strict=False):
+                    if vc is not None and float(vc) > 0:
+                        vd = datetime.fromtimestamp(int(ts_raw), tz=IST).date()
+                        vix_by_date[vd] = float(vc)
+        except httpx.HTTPError:
+            pass
+    return payload, vix_by_date
 
 
 async def ensure_recent_nifty_parquet(
@@ -161,14 +194,9 @@ async def ensure_recent_nifty_parquet(
     days: int = 10,
     force_dhan_sync: bool = False,
 ) -> int:
-    """Keep recent NIFTY 1m Parquet partitions present locally.
-
-    - Uses DhanHQ `/charts/rollingoption` when live credentials are configured.
-    - Falls back to real Yahoo Finance 1m NIFTY 50 Spot + Black-76 baseline when
-      offline so recent NIFTY dates stay immediately usable without dummy generators.
-    """
+    """Keep recent NIFTY 1m Parquet partitions present locally without blocking the event loop."""
     provider = ParquetHistoricalProvider(parquet_dir)
-    avail = provider.get_available_dates("NIFTY")
+    avail = await asyncio.to_thread(provider.get_available_dates, "NIFTY")
     target_end = latest_trading_day()
     has_recent = bool(avail) and avail[-1] >= (target_end - timedelta(days=3))
 
@@ -200,15 +228,14 @@ async def ensure_recent_nifty_parquet(
         return 0
 
     try:
-        bars = await _fetch_yahoo_nifty_bars()
+        payload, vix_by_date = await _fetch_yahoo_nifty_payload()
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         logger.warning("Unable to fetch recent NIFTY 1m baseline (%s)", exc)
         return 0
 
-    if not bars:
-        return 0
-
-    await asyncio.to_thread(write_parquet_partitions, parquet_dir, bars)
-    logger.info("Cached %d recent real-spot 1m NIFTY option bars to Parquet", len(bars))
-    return len(bars)
-
+    written = await asyncio.to_thread(
+        _build_and_write_yahoo_bars_sync, parquet_dir, payload, vix_by_date
+    )
+    if written > 0:
+        logger.info("Cached %d recent real-spot 1m NIFTY option bars to Parquet", written)
+    return written

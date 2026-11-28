@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import math
 import os
+import tempfile
 import time
 from collections import defaultdict
 from dataclasses import dataclass
@@ -89,82 +91,86 @@ def write_parquet_partitions(
         out_path = part_dir / "data.parquet"
         tmp_path = part_dir / f".tmp_{os.getpid()}.parquet"
 
-        rows_tuples = [
-            (
-                b.timestamp_ist.replace(tzinfo=None),
-                b.symbol.upper(),
-                b.expiry,
-                float(b.strike),
-                b.option_type,
-                float(b.open),
-                float(b.high),
-                float(b.low),
-                float(b.close),
-                int(b.volume),
-                int(b.oi),
-                float(b.iv),
-                float(b.spot_close),
-                float(b.futures_close),
-            )
-            for b in partition_bars
-        ]
-
-        with duckdb.connect(":memory:") as con:
-            con.execute(
-                """
-                CREATE TABLE incoming (
-                    timestamp_ist TIMESTAMP,
-                    symbol VARCHAR,
-                    expiry DATE,
-                    strike DOUBLE,
-                    option_type VARCHAR,
-                    open DOUBLE,
-                    high DOUBLE,
-                    low DOUBLE,
-                    close DOUBLE,
-                    volume BIGINT,
-                    oi BIGINT,
-                    iv DOUBLE,
-                    spot_close DOUBLE,
-                    futures_close DOUBLE
-                )
-                """
-            )
-            con.executemany(
-                "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                rows_tuples,
-            )
-
-            if out_path.exists():
-                existing_sql = str(out_path).replace("'", "''")
-                con.execute(
-                    f"""
-                    CREATE TABLE merged AS
-                    SELECT * FROM (
-                        SELECT *, 1 AS _prio FROM incoming
-                        UNION ALL
-                        SELECT *, 2 AS _prio FROM read_parquet('{existing_sql}', hive_partitioning=false)
+        tmp_csv = Path(tempfile.gettempdir()) / f".stockmock_bars_{os.getpid()}.csv"
+        try:
+            with tmp_csv.open("w", newline="", encoding="utf-8") as fh:
+                writer = csv.writer(fh)
+                writer.writerows(
+                    (
+                        b.timestamp_ist.replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S"),
+                        b.symbol.upper(),
+                        b.expiry.isoformat(),
+                        float(b.strike),
+                        b.option_type,
+                        float(b.open),
+                        float(b.high),
+                        float(b.low),
+                        float(b.close),
+                        int(b.volume),
+                        int(b.oi),
+                        float(b.iv),
+                        float(b.spot_close),
+                        float(b.futures_close),
                     )
-                    QUALIFY ROW_NUMBER() OVER (
-                        PARTITION BY timestamp_ist, expiry, strike, option_type
-                        ORDER BY _prio ASC
-                    ) = 1
+                    for b in partition_bars
+                )
+
+            csv_sql = str(tmp_csv).replace("'", "''")
+            with duckdb.connect(":memory:") as con:
+                con.execute(
+                    """
+                    CREATE TABLE incoming (
+                        timestamp_ist TIMESTAMP,
+                        symbol VARCHAR,
+                        expiry DATE,
+                        strike DOUBLE,
+                        option_type VARCHAR,
+                        open DOUBLE,
+                        high DOUBLE,
+                        low DOUBLE,
+                        close DOUBLE,
+                        volume BIGINT,
+                        oi BIGINT,
+                        iv DOUBLE,
+                        spot_close DOUBLE,
+                        futures_close DOUBLE
+                    )
                     """
                 )
-                con.execute("ALTER TABLE merged DROP COLUMN _prio")
-                target_table = "merged"
-            else:
-                target_table = "incoming"
+                con.execute(f"COPY incoming FROM '{csv_sql}' (FORMAT CSV, HEADER FALSE)")
 
-            tmp_sql = str(tmp_path).replace("'", "''")
-            con.execute(
-                f"""
-                COPY (
-                    SELECT * FROM {target_table}
-                    ORDER BY timestamp_ist, expiry, strike, option_type
-                ) TO '{tmp_sql}' (FORMAT PARQUET, COMPRESSION ZSTD)
-                """
-            )
+                if out_path.exists():
+                    existing_sql = str(out_path).replace("'", "''")
+                    con.execute(
+                        f"""
+                        CREATE TABLE merged AS
+                        SELECT * FROM (
+                            SELECT *, 1 AS _prio FROM incoming
+                            UNION ALL
+                            SELECT *, 2 AS _prio FROM read_parquet('{existing_sql}', hive_partitioning=false)
+                        )
+                        QUALIFY ROW_NUMBER() OVER (
+                            PARTITION BY timestamp_ist, expiry, strike, option_type
+                            ORDER BY _prio ASC
+                        ) = 1
+                        """
+                    )
+                    con.execute("ALTER TABLE merged DROP COLUMN _prio")
+                    target_table = "merged"
+                else:
+                    target_table = "incoming"
+
+                tmp_sql = str(tmp_path).replace("'", "''")
+                con.execute(
+                    f"""
+                    COPY (
+                        SELECT * FROM {target_table}
+                        ORDER BY timestamp_ist, expiry, strike, option_type
+                    ) TO '{tmp_sql}' (FORMAT PARQUET, COMPRESSION ZSTD)
+                    """
+                )
+        finally:
+            tmp_csv.unlink(missing_ok=True)
 
         os.replace(tmp_path, out_path)
         files_written += 1

@@ -51,11 +51,15 @@ async def websocket_stream(
         await websocket.send_json(frame.model_dump(mode="json"))
 
     async def _sender_loop() -> None:
-        while True:
-            await sub_event.wait()
-            while state["subscribed"]:
-                await _push_once()
-                await asyncio.sleep(cadence_sec)
+        try:
+            while True:
+                await sub_event.wait()
+                while state["subscribed"]:
+                    await _push_once()
+                    await asyncio.sleep(cadence_sec)
+        except (WebSocketDisconnect, RuntimeError):
+            # Socket closed cleanly during send
+            return
 
     sender_task = asyncio.create_task(_sender_loop())
     try:

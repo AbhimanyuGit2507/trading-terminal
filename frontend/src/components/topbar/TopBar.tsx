@@ -103,6 +103,15 @@ export function TopBar() {
   };
 
   const handleExecModeClick = async (next: ExecutionMode) => {
+    if (next !== "PAPER_LIVE" && !dhanStatus?.connected && feedStatus !== "LIVE_DHAN") {
+      setLastExecutionNotice(
+        `Connect your DhanHQ Client ID & daily token first to switch to ${
+          next === "DHAN_LIVE" ? "Live" : "Sandbox"
+        } mode.`
+      );
+      setActiveDrawer("dhan");
+      return;
+    }
     if (next === "DHAN_LIVE") {
       setLiveModeConfirmOpen(true);
       return;
