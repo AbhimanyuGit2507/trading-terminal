@@ -28,12 +28,14 @@ from app.core.calendar import (
 from app.core.calendar import (
     get_expiries as calendar_get_expiries,
 )
+from app.core.config import get_settings
 from app.core.contracts import (
     build_future_contract_id,
     build_option_contract_id,
     build_spot_contract_id,
     parse_contract_id,
 )
+from app.core.network import create_dhan_httpx_client, get_egress_proxy_url
 from app.quant.black76 import (
     compute_synthetic_forward,
     greeks_black76_scalar,
@@ -254,7 +256,7 @@ class DhanLiveMarketProvider:
     async def _post_dhan(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> httpx.Response:
         if self._http_client is not None:
             return await self._http_client.post(url, headers=headers, json=body)
-        async with httpx.AsyncClient(timeout=8.0) as client:
+        async with create_dhan_httpx_client(timeout=8.0) as client:
             return await client.post(url, headers=headers, json=body)
 
     async def hot_reload(
@@ -371,7 +373,12 @@ class DhanLiveMarketProvider:
         ws_url = f"{DHAN_FEED_WS_BASE}?version=2&token={access_token}&clientId={client_id}&authType=2"
         while not self._stop_event.is_set() and self.token_manager.has_live_credentials():
             try:
-                async with websockets.connect(ws_url, ping_interval=20, ping_timeout=10) as ws:
+                ws_proxy = (
+                    get_egress_proxy_url() if get_settings().static_egress_proxy_for_ws else None
+                )
+                async with websockets.connect(
+                    ws_url, ping_interval=20, ping_timeout=10, proxy=ws_proxy
+                ) as ws:
                     self._ws = ws
                     self._connected_ws = True
                     backoff = 1.0

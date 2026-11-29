@@ -9,6 +9,7 @@ import httpx
 from fastapi import APIRouter
 
 from app.core.config import get_settings
+from app.core.network import create_dhan_httpx_client
 from app.schemas.domain import ClientLogEventRequest, ClientLogEventResponse, EgressIpResponse
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -19,22 +20,35 @@ ui_logger = logging.getLogger("app.ui")
 async def get_egress_ip() -> EgressIpResponse:
     settings = get_settings()
     now_utc = datetime.now(UTC)
+    proxy_url, proxy_err = settings.egress_proxy_status()
+    provider_label = "api64.ipify.org (via static proxy)" if proxy_url else "api64.ipify.org"
+    if proxy_err:
+        return EgressIpResponse(
+            public_ip=None,
+            provider="static-egress-proxy",
+            checked_at=now_utc,
+            error=proxy_err,
+        )
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
+        async with create_dhan_httpx_client(timeout=8.0) as client:
             resp = await client.get(settings.egress_ip_check_url)
             resp.raise_for_status()
             data = resp.json()
             ip = str(data.get("ip") or "").strip() or None
+            mismatch_err: str | None = None
+            expected = settings.static_egress_expected_ip.strip()
+            if ip and expected and ip != expected:
+                mismatch_err = f"Expected {expected}, got {ip}"
             return EgressIpResponse(
                 public_ip=ip,
-                provider="api.ipify.org",
+                provider=provider_label,
                 checked_at=now_utc,
-                error=None if ip else "Empty IP returned",
+                error=mismatch_err if mismatch_err else (None if ip else "Empty IP returned"),
             )
     except (httpx.HTTPError, ValueError) as exc:
         return EgressIpResponse(
             public_ip=None,
-            provider="api.ipify.org",
+            provider=provider_label,
             checked_at=now_utc,
             error=str(exc),
         )

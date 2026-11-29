@@ -18,6 +18,7 @@ import duckdb
 import httpx
 
 from app.core.calendar import IST, get_expiries, get_instrument_spec, time_to_expiry_years, to_ist
+from app.core.network import create_dhan_httpx_client
 from app.quant.black76 import implied_volatility_black76
 
 DHAN_ROLLING_OPTION_URL = "https://api.dhan.co/v2/charts/rollingoption"
@@ -416,7 +417,7 @@ class DhanRollingOptionIngestor:
         if self._external_client is not None:
             await _run(self._external_client)
         else:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with create_dhan_httpx_client(timeout=30.0) as client:
                 await _run(client)
 
         files_written = write_parquet_partitions(self.parquet_dir, all_bars)

@@ -15,6 +15,7 @@ from app.core.contracts import (
     build_option_contract_id,
     build_spot_contract_id,
 )
+from app.core.network import create_dhan_httpx_client
 
 DHAN_SCRIP_MASTER_URL = "https://images.dhan.co/api-data/api-scrip-master.csv"
 
@@ -188,7 +189,7 @@ class DhanScripMaster:
                 resp.raise_for_status()
                 csv_text = resp.text
             else:
-                async with httpx.AsyncClient(timeout=45.0, follow_redirects=True) as client:
+                async with create_dhan_httpx_client(timeout=45.0, follow_redirects=True) as client:
                     resp = await client.get(DHAN_SCRIP_MASTER_URL)
                     resp.raise_for_status()
                     csv_text = resp.text

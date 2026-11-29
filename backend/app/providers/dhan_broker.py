@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.calendar import IST, get_instrument_spec, round_to_tick, to_ist
 from app.core.contracts import parse_contract_id
+from app.core.network import create_dhan_httpx_client
 from app.db.models import LiveOrderModel
 from app.providers.base import MarketDataProvider
 from app.providers.virtual_broker import KillSwitchEngagedError
@@ -116,7 +117,7 @@ class DhanExecutionProvider:
     ) -> httpx.Response:
         if self._http_client is not None:
             return await self._http_client.request(method, url, headers=headers, json=json_body)
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with create_dhan_httpx_client(timeout=15.0) as client:
             return await client.request(method, url, headers=headers, json=json_body)
 
     async def fetch_fund_limits(self, env: Literal["SANDBOX", "LIVE"]) -> FundLimitResponse:

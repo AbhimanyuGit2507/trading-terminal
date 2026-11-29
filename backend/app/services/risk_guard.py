@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.calendar import IST
 from app.core.config import get_settings
 from app.core.contracts import parse_contract_id
+from app.core.network import create_dhan_httpx_client
 from app.db.models import LiveOrderModel, RiskConfigModel
 from app.providers.base import MarginProvider, MarketDataProvider
 from app.providers.dhan_broker import base_url_for_env
@@ -268,7 +269,7 @@ class RiskGuardService:
     ) -> httpx.Response:
         if self._http_client is not None:
             return await self._http_client.request(method, url, headers=headers, json=json_body)
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with create_dhan_httpx_client(timeout=15.0) as client:
             return await client.request(method, url, headers=headers, json=json_body)
 
     async def trigger_kill_switch(

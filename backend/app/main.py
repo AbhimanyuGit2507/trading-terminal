@@ -104,6 +104,16 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                 access_token=str(token_mgr.access_token or ""),
             )
         )
+        masked_proxy = settings.masked_egress_proxy_url()
+        _, proxy_err = settings.egress_proxy_status()
+        if proxy_err:
+            logger.warning("Static egress proxy configuration incomplete: %s", proxy_err)
+        elif masked_proxy:
+            logger.info(
+                "Static egress proxy enabled -> %s (expected_ip=%s)",
+                masked_proxy,
+                settings.static_egress_expected_ip or "unset",
+            )
         logger.info(
             "Startup complete | execution_mode=%s feed_mode=%s kill_switch=%s market_source=%s",
             risk_guard.active_execution_mode,

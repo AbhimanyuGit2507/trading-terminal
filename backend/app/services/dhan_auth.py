@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.calendar import IST
 from app.core.config import get_settings
+from app.core.network import create_dhan_httpx_client
 from app.db.models import BrokerCredentialModel
 from app.schemas.domain import DhanStatusResponse, FeedStatus
 
@@ -161,7 +162,7 @@ class DhanTokenManager:
             if http_client is not None:
                 resp = await http_client.get(DHAN_PROFILE_URL, headers=headers)
             else:
-                async with httpx.AsyncClient(timeout=15.0) as client:
+                async with create_dhan_httpx_client(timeout=15.0) as client:
                     resp = await client.get(DHAN_PROFILE_URL, headers=headers)
         except httpx.HTTPError as exc:
             raise DhanAuthError(f"Network error contacting Dhan /v2/profile: {exc}") from exc
@@ -206,7 +207,7 @@ class DhanTokenManager:
             if http_client is not None:
                 resp = await http_client.get(DHAN_RENEW_URL, headers=headers)
             else:
-                async with httpx.AsyncClient(timeout=15.0) as client:
+                async with create_dhan_httpx_client(timeout=15.0) as client:
                     resp = await client.get(DHAN_RENEW_URL, headers=headers)
         except httpx.HTTPError as exc:
             raise DhanAuthError(f"Network error renewing Dhan token: {exc}") from exc
@@ -252,7 +253,7 @@ class DhanTokenManager:
             if http_client is not None:
                 resp = await http_client.post(DHAN_GENERATE_TOTP_URL, params=params)
             else:
-                async with httpx.AsyncClient(timeout=15.0) as client:
+                async with create_dhan_httpx_client(timeout=15.0) as client:
                     resp = await client.post(DHAN_GENERATE_TOTP_URL, params=params)
         except httpx.HTTPError as exc:
             raise DhanAuthError(f"Network error generating TOTP token: {exc}") from exc

@@ -10,6 +10,7 @@ from datetime import datetime
 import httpx
 
 from app.core.contracts import build_future_contract_id, build_option_contract_id
+from app.core.network import create_dhan_httpx_client
 from app.providers.margin_provider import StressMarginProvider
 from app.quant.margin import MarginBreakdown
 from app.quant.payoff import PayoffLeg
@@ -129,7 +130,7 @@ class DhanMarginProvider:
             if self._external_client is not None:
                 await _query_legs(self._external_client)
             else:
-                async with httpx.AsyncClient(timeout=10.0) as client:
+                async with create_dhan_httpx_client(timeout=10.0) as client:
                     await _query_legs(client)
 
             # Apply portfolio hedge awareness against standalone sum using stress model ceiling if multi-leg

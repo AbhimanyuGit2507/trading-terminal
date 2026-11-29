@@ -295,19 +295,26 @@ export function DhanConnectModal() {
         </div>
 
         {/* SEBI Static-IP Verification Strip */}
-        <div className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-900/70">
-          <div>
-            <span className="font-semibold text-slate-600 dark:text-slate-400">
-              Backend Egress Static IP:{" "}
-            </span>
-            <span className="font-mono font-bold text-slate-900 dark:text-white">
-              {egressIp?.public_ip ?? "Checking…"}
-            </span>
+        <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-900/70">
+          <div className="min-w-0">
+            <div>
+              <span className="font-semibold text-slate-600 dark:text-slate-400">
+                Backend Egress Static IP:{" "}
+              </span>
+              <span className="font-mono font-bold text-slate-900 dark:text-white">
+                {egressIp?.public_ip ?? (egressIp?.error ? "Not Active" : "Checking…")}
+              </span>
+            </div>
+            {egressIp?.error && (
+              <div className="mt-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+                {egressIp.error}
+              </div>
+            )}
           </div>
           <button
             type="button"
             onClick={() => void loadEgressIp()}
-            className="text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+            className="shrink-0 text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
           >
             Verify IP
           </button>

@@ -126,10 +126,17 @@ export function SafetyGuardModals() {
                 {formatInr(riskState?.daily_max_loss_inr ?? 25000)}
               </span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-2">
               <span className="text-slate-500">Backend Egress IP:</span>
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                {egressIp?.public_ip ?? "Unavailable"}
+              <span
+                className={`truncate font-semibold ${
+                  egressIp?.error
+                    ? "text-amber-600 dark:text-amber-400"
+                    : "text-emerald-700 dark:text-emerald-400"
+                }`}
+                title={egressIp?.error ?? egressIp?.public_ip ?? undefined}
+              >
+                {egressIp?.public_ip ?? egressIp?.error ?? "Unavailable"}
               </span>
             </div>
           </div>
