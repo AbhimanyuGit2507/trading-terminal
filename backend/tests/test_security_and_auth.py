@@ -19,6 +19,19 @@ def test_normalized_database_url_handles_render_postgres_and_ssl() -> None:
     assert ssl_req is True
 
 
+def test_comma_separated_cors_origins_env_parses_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    get_settings.cache_clear()
+    monkeypatch.setenv("CORS_ORIGINS", "https://tradefastly.vercel.app,http://localhost:3000")
+    get_settings.cache_clear()
+    try:
+        s = get_settings()
+        assert s.cors_origins == ["https://tradefastly.vercel.app", "http://localhost:3000"]
+    finally:
+        get_settings.cache_clear()
+
+
 def test_secret_encryption_roundtrip_and_tamper_detection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -85,3 +98,4 @@ async def test_terminal_access_key_enforces_401_and_allows_verified_requests(
             assert authed.status_code == 200
     finally:
         get_settings.cache_clear()
+
