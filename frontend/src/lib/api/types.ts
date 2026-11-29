@@ -27,8 +27,30 @@ export type BrokerPositionRecord = ApiSchemas["BrokerPositionRecordSchema"];
 export type BrokerReconcileResponse = ApiSchemas["BrokerReconcileResponse"];
 export type EgressIpResponse = ApiSchemas["EgressIpResponse"];
 
-export type HistoryIngestRequest = ApiSchemas["HistoryIngestRequest"];
-export type HistoryIngestResponse = ApiSchemas["HistoryIngestResponse"];
+export type HistoryIngestFlag = "WEEK" | "MONTH" | "ALL";
+export type HistoryIngestRequest = Omit<ApiSchemas["HistoryIngestRequest"], "expiry_flag"> & {
+  expiry_flag?: HistoryIngestFlag;
+};
+export type HistoryIngestResponse = ApiSchemas["HistoryIngestResponse"] & {
+  skipped_windows?: number;
+};
+
+export interface IngestJobStatus {
+  job_id: string | null;
+  status: "idle" | "running" | "completed" | "failed" | "cancelled";
+  symbol: IndexSymbol;
+  expiry_flag: HistoryIngestFlag;
+  from_date: string | null;
+  to_date: string | null;
+  windows_done: number;
+  windows_total: number;
+  current_window: string | null;
+  bars_written: number;
+  files_written: number;
+  skipped_windows: number;
+  error: string | null;
+  available_dates: string[];
+}
 export type BacktestLegRule = ApiSchemas["BacktestLegRule"];
 export type BacktestRunRequest = ApiSchemas["BacktestRunRequest"];
 export type BacktestRunResponse = ApiSchemas["BacktestRunResponse"];

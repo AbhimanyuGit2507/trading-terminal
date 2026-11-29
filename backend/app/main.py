@@ -42,6 +42,7 @@ from app.core.security import is_auth_required, verify_terminal_key
 from app.db.session import AsyncSessionLocal, engine, get_db_session
 from app.providers.dhan_broker import DhanBrokerError, resolve_dhan_env
 from app.services.dhan_auth import DhanAuthError
+from app.services.parquet_persistence import restore_parquet_from_db
 from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
 from app.services.risk_guard import is_market_hours_ist
 
@@ -99,6 +100,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             async with AsyncSessionLocal() as session:
                 await token_mgr.load_on_startup(session)
                 await risk_guard.load_or_init(session)
+                await restore_parquet_from_db(session, settings.parquet_data_dir)
         except (OSError, SQLAlchemyError) as exc:
             logger.warning("Skipping startup DB state load: %s", exc)
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())

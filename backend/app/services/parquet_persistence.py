@@ -1,0 +1,109 @@
+"""PostgreSQL persistence for Hive-partitioned Parquet files across ephemeral cloud restarts."""
+
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import ParquetPartitionModel
+
+logger = logging.getLogger(__name__)
+
+_PARTITION_RE = re.compile(r"symbol=([A-Z0-9_]+)/year=(\d{4})/month=(\d{2})/data\.parquet$")
+DEFAULT_MAX_DB_BYTES = 650 * 1024 * 1024  # 650 MB safety cap for 1 GB free Postgres
+
+
+async def save_parquet_dir_to_db(
+    session: AsyncSession,
+    parquet_dir: str | Path,
+    symbol_filter: str | None = None,
+    max_total_bytes: int = DEFAULT_MAX_DB_BYTES,
+) -> int:
+    """Persist local Hive-partitioned data.parquet files into Postgres up to max_total_bytes."""
+    base = Path(parquet_dir)
+    if not base.exists():
+        return 0
+
+    current_total = int(
+        (await session.execute(select(func.coalesce(func.sum(ParquetPartitionModel.size_bytes), 0)))).scalar_one()
+        or 0
+    )
+
+    saved = 0
+    for file_path in sorted(base.rglob("data.parquet")):
+        rel = file_path.relative_to(base).as_posix()
+        m = _PARTITION_RE.match(rel)
+        if not m:
+            continue
+        sym, year_s, month_s = m.group(1), m.group(2), m.group(3)
+        if symbol_filter and sym != symbol_filter.upper():
+            continue
+
+        raw = file_path.read_bytes()
+        size = len(raw)
+        if size == 0:
+            continue
+        key = f"{sym}/{year_s}/{month_s}"
+        existing = await session.get(ParquetPartitionModel, key)
+        delta = size - (existing.size_bytes if existing else 0)
+        if current_total + delta > max_total_bytes:
+            logger.warning(
+                "Skipping Postgres Parquet backup for %s (%d bytes): exceeds %d MB budget.",
+                key,
+                size,
+                max_total_bytes // (1024 * 1024),
+            )
+            continue
+
+        if existing is None:
+            session.add(
+                ParquetPartitionModel(
+                    partition_key=key,
+                    symbol=sym,
+                    year=int(year_s),
+                    month=int(month_s),
+                    size_bytes=size,
+                    parquet_bytes=raw,
+                )
+            )
+        else:
+            existing.size_bytes = size
+            existing.parquet_bytes = raw
+
+        current_total += delta
+        saved += 1
+
+    if saved > 0:
+        await session.commit()
+    return saved
+
+
+async def restore_parquet_from_db(
+    session: AsyncSession,
+    parquet_dir: str | Path,
+) -> int:
+    """Restore persisted Parquet partitions from Postgres to local disk if missing."""
+    base = Path(parquet_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    rows = (await session.execute(select(ParquetPartitionModel))).scalars().all()
+    restored = 0
+    for row in rows:
+        target = (
+            base
+            / f"symbol={row.symbol.upper()}"
+            / f"year={row.year:04d}"
+            / f"month={row.month:02d}"
+            / "data.parquet"
+        )
+        if target.exists() and target.stat().st_size == row.size_bytes:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(row.parquet_bytes)
+        restored += 1
+    if restored > 0:
+        logger.info("Restored %d Parquet partition(s) from PostgreSQL.", restored)
+    return restored

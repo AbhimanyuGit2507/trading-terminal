@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import uuid
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_historical_provider, get_market_provider, get_token_manager
@@ -20,7 +23,7 @@ from app.core.calendar import (
     to_ist,
 )
 from app.core.config import get_settings
-from app.db.session import get_db_session
+from app.db.session import AsyncSessionLocal, get_db_session
 from app.providers.base import MarketDataProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.providers.virtual_broker import VirtualSimulatorBroker
@@ -32,6 +35,7 @@ from app.schemas.domain import (
     HistoryIngestRequest,
     HistoryIngestResponse,
     IndexSymbol,
+    IngestJobStatusResponse,
     OptionChainRowSchema,
     OptionChainSnapshotSchema,
     OptionSide,
@@ -45,6 +49,7 @@ from app.schemas.domain import (
 )
 from app.services.dhan_auth import DhanTokenManager
 from app.services.historical_ingestor import DhanRollingOptionIngestor
+from app.services.parquet_persistence import save_parquet_dir_to_db
 
 router = APIRouter(prefix="/simulator", tags=["simulator"])
 
@@ -490,6 +495,32 @@ async def step_simulator(
     )
 
 
+_ingest_job: dict[str, object] = {
+    "job_id": None,
+    "status": "idle",
+    "symbol": "NIFTY",
+    "expiry_flag": "WEEK",
+    "from_date": None,
+    "to_date": None,
+    "windows_done": 0,
+    "windows_total": 0,
+    "current_window": None,
+    "bars_written": 0,
+    "files_written": 0,
+    "skipped_windows": 0,
+    "error": None,
+    "task": None,
+}
+
+
+async def _persist_symbol_partitions(symbol: str, parquet_dir: str) -> None:
+    try:
+        async with AsyncSessionLocal() as db:
+            await save_parquet_dir_to_db(db, parquet_dir, symbol_filter=symbol)
+    except (OSError, SQLAlchemyError):
+        pass
+
+
 @router.post("/ingest", response_model=HistoryIngestResponse)
 async def ingest_dhan_history(
     req: HistoryIngestRequest,
@@ -522,11 +553,151 @@ async def ingest_dhan_history(
             status_code=400,
             detail=f"DhanHQ historical ingestion failed: {exc}",
         ) from exc
+
+    if stats.bars_written > 0:
+        await _persist_symbol_partitions(req.symbol, settings.parquet_data_dir)
+
     return HistoryIngestResponse(
         symbol=req.symbol,
         bars_written=stats.bars_written,
         files_written=stats.files_written,
         iv_backfilled=stats.iv_backfilled,
         requests_made=stats.requests_made,
+        skipped_windows=stats.skipped_windows,
         available_dates=hist_provider.get_available_dates(req.symbol),
     )
+
+
+def _snapshot_ingest_status(hist_provider: ParquetHistoricalProvider) -> IngestJobStatusResponse:
+    sym: IndexSymbol = _ingest_job["symbol"]  # type: ignore[assignment]
+    return IngestJobStatusResponse(
+        job_id=_ingest_job["job_id"],  # type: ignore[arg-type]
+        status=_ingest_job["status"],  # type: ignore[arg-type]
+        symbol=sym,
+        expiry_flag=_ingest_job["expiry_flag"],  # type: ignore[arg-type]
+        from_date=_ingest_job["from_date"],  # type: ignore[arg-type]
+        to_date=_ingest_job["to_date"],  # type: ignore[arg-type]
+        windows_done=int(_ingest_job["windows_done"]),  # type: ignore[arg-type]
+        windows_total=int(_ingest_job["windows_total"]),  # type: ignore[arg-type]
+        current_window=_ingest_job["current_window"],  # type: ignore[arg-type]
+        bars_written=int(_ingest_job["bars_written"]),  # type: ignore[arg-type]
+        files_written=int(_ingest_job["files_written"]),  # type: ignore[arg-type]
+        skipped_windows=int(_ingest_job["skipped_windows"]),  # type: ignore[arg-type]
+        error=_ingest_job["error"],  # type: ignore[arg-type]
+        available_dates=hist_provider.get_available_dates(sym),
+    )
+
+
+@router.post("/ingest/start", response_model=IngestJobStatusResponse)
+async def start_ingest_job(
+    req: HistoryIngestRequest,
+    token_manager: DhanTokenManager = Depends(get_token_manager),
+    hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
+) -> IngestJobStatusResponse:
+    """Start a background multi-month/multi-year historical ingestion job (non-blocking)."""
+    if not token_manager.has_live_credentials():
+        raise HTTPException(
+            status_code=400,
+            detail="Connect a valid DhanHQ API token first to ingest historical expired option data.",
+        )
+
+    existing_task = _ingest_job.get("task")
+    if isinstance(existing_task, asyncio.Task) and not existing_task.done():
+        raise HTTPException(
+            status_code=409,
+            detail="An ingestion job is already running. Wait or cancel it first.",
+        )
+
+    settings = get_settings()
+    job_id = uuid.uuid4().hex[:12]
+    _ingest_job.update(
+        {
+            "job_id": job_id,
+            "status": "running",
+            "symbol": req.symbol,
+            "expiry_flag": req.expiry_flag,
+            "from_date": req.from_date,
+            "to_date": req.to_date,
+            "windows_done": 0,
+            "windows_total": 0,
+            "current_window": "Initializing…",
+            "bars_written": 0,
+            "files_written": 0,
+            "skipped_windows": 0,
+            "error": None,
+        }
+    )
+
+    ingestor = DhanRollingOptionIngestor(
+        client_id=str(token_manager.client_id),
+        access_token=str(token_manager.access_token),
+        parquet_dir=settings.parquet_data_dir,
+    )
+
+    async def _on_progress(
+        done: int,
+        total: int,
+        label: str,
+        bars: int,
+        files: int,
+        skipped: int,
+    ) -> None:
+        _ingest_job["windows_done"] = done
+        _ingest_job["windows_total"] = total
+        _ingest_job["current_window"] = label
+        _ingest_job["bars_written"] = bars
+        _ingest_job["files_written"] = files
+        _ingest_job["skipped_windows"] = skipped
+        if done % 6 == 0 and bars > 0:
+            await _persist_symbol_partitions(req.symbol, settings.parquet_data_dir)
+
+    async def _runner() -> None:
+        try:
+            stats = await ingestor.ingest_symbol(
+                symbol=req.symbol,
+                from_date=req.from_date,
+                to_date=req.to_date,
+                strikes_each_side=10,
+                expiry_flag=req.expiry_flag,
+                on_progress=_on_progress,
+            )
+            if stats.bars_written > 0:
+                await _persist_symbol_partitions(req.symbol, settings.parquet_data_dir)
+            _ingest_job["bars_written"] = stats.bars_written
+            _ingest_job["files_written"] = stats.files_written
+            _ingest_job["skipped_windows"] = stats.skipped_windows
+            _ingest_job["status"] = "completed"
+            _ingest_job["current_window"] = "Completed"
+        except asyncio.CancelledError:
+            if int(_ingest_job["bars_written"]) > 0:  # type: ignore[arg-type]
+                await _persist_symbol_partitions(req.symbol, settings.parquet_data_dir)
+            _ingest_job["status"] = "cancelled"
+            _ingest_job["current_window"] = "Cancelled"
+            raise
+        except (httpx.HTTPError, RuntimeError, ValueError, OSError) as exc:
+            _ingest_job["status"] = "failed"
+            _ingest_job["error"] = str(exc)
+
+    _ingest_job["task"] = asyncio.create_task(_runner())
+    return _snapshot_ingest_status(hist_provider)
+
+
+@router.get("/ingest/status", response_model=IngestJobStatusResponse)
+async def get_ingest_job_status(
+    hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
+) -> IngestJobStatusResponse:
+    """Return live progress of the active or most recent background historical ingestion job."""
+    return _snapshot_ingest_status(hist_provider)
+
+
+@router.post("/ingest/cancel", response_model=IngestJobStatusResponse)
+async def cancel_ingest_job(
+    hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
+) -> IngestJobStatusResponse:
+    """Cancel an in-progress historical ingestion job, preserving already-written Parquet partitions."""
+    task = _ingest_job.get("task")
+    if isinstance(task, asyncio.Task) and not task.done():
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    return _snapshot_ingest_status(hist_provider)

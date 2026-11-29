@@ -600,7 +600,7 @@ class HistoryIngestRequest(BaseModel):
     symbol: IndexSymbol
     from_date: date
     to_date: date
-    expiry_flag: Literal["WEEK", "MONTH"] = "WEEK"
+    expiry_flag: Literal["WEEK", "MONTH", "ALL"] = "WEEK"
 
 
 class HistoryIngestResponse(BaseModel):
@@ -609,7 +609,25 @@ class HistoryIngestResponse(BaseModel):
     files_written: int
     iv_backfilled: int
     requests_made: int
+    skipped_windows: int = 0
     available_dates: list[date]
+
+
+class IngestJobStatusResponse(BaseModel):
+    job_id: str | None = None
+    status: Literal["idle", "running", "completed", "failed", "cancelled"] = "idle"
+    symbol: IndexSymbol = "NIFTY"
+    expiry_flag: Literal["WEEK", "MONTH", "ALL"] = "WEEK"
+    from_date: date | None = None
+    to_date: date | None = None
+    windows_done: int = 0
+    windows_total: int = 0
+    current_window: str | None = None
+    bars_written: int = 0
+    files_written: int = 0
+    skipped_windows: int = 0
+    error: str | None = None
+    available_dates: list[date] = Field(default_factory=list)
 
 
 class BacktestLegRule(BaseModel):

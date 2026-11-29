@@ -212,7 +212,7 @@ async def ensure_recent_nifty_parquet(
                 symbol="NIFTY",
                 from_date=start_d,
                 to_date=target_end,
-                strikes_each_side=12,
+                strikes_each_side=10,
                 expiry_flag="WEEK",
             )
             logger.info(

@@ -19,6 +19,7 @@ import type {
   HistoryIngestRequest,
   HistoryIngestResponse,
   IndexSymbol,
+  IngestJobStatus,
   InstrumentSpec,
   IntradayMtmRequest,
   IntradayMtmResponse,
@@ -320,6 +321,25 @@ export function ingestDhanHistory(
   return apiFetch<HistoryIngestResponse>("/api/v1/simulator/ingest", {
     method: "POST",
     body: JSON.stringify(req),
+  });
+}
+
+export function startDhanHistoryIngest(
+  req: HistoryIngestRequest
+): Promise<IngestJobStatus> {
+  return apiFetch<IngestJobStatus>("/api/v1/simulator/ingest/start", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export function getDhanIngestStatus(): Promise<IngestJobStatus> {
+  return apiFetch<IngestJobStatus>("/api/v1/simulator/ingest/status");
+}
+
+export function cancelDhanHistoryIngest(): Promise<IngestJobStatus> {
+  return apiFetch<IngestJobStatus>("/api/v1/simulator/ingest/cancel", {
+    method: "POST",
   });
 }
 

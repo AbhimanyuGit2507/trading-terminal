@@ -1,14 +1,34 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Download, X } from "lucide-react";
-import { ingestDhanHistory } from "@/lib/api/client";
-import type { IndexSymbol } from "@/lib/api/types";
+import { Download, Square, X } from "lucide-react";
+import {
+  cancelDhanHistoryIngest,
+  getDhanIngestStatus,
+  startDhanHistoryIngest,
+} from "@/lib/api/client";
+import type { HistoryIngestFlag, IndexSymbol, IngestJobStatus } from "@/lib/api/types";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const SYMBOLS: IndexSymbol[] = ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"];
+
+function isoYearsAgo(years: number): string {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - years);
+  return d.toISOString().slice(0, 10);
+}
+
+function isoMonthsAgo(months: number): string {
+  const d = new Date();
+  d.setMonth(d.getMonth() - months);
+  return d.toISOString().slice(0, 10);
+}
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 export function IngestHistoryModal() {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -20,10 +40,11 @@ export function IngestHistoryModal() {
 
   const isOpen = activeDrawer === "ingest";
   const [symbol, setSymbol] = useState<IndexSymbol>(currentSymbol);
-  const [fromDate, setFromDate] = useState("2026-10-18");
-  const [toDate, setToDate] = useState("2026-11-17");
-  const [expiryFlag, setExpiryFlag] = useState<"WEEK" | "MONTH">("WEEK");
-  const [loading, setLoading] = useState(false);
+  const [fromDate, setFromDate] = useState(() => isoMonthsAgo(1));
+  const [toDate, setToDate] = useState(() => todayIso());
+  const [expiryFlag, setExpiryFlag] = useState<HistoryIngestFlag>("ALL");
+  const [job, setJob] = useState<IngestJobStatus | null>(null);
+  const [starting, setStarting] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
 
   useEffect(() => {
@@ -42,10 +63,47 @@ export function IngestHistoryModal() {
     if (isOpen) {
       setNotice(null);
       if (!dialog.open) dialog.showModal();
+      void getDhanIngestStatus()
+        .then((st) => setJob(st))
+        .catch(() => undefined);
     } else if (dialog.open) {
       dialog.close();
     }
   }, [isOpen]);
+
+  const isRunning = job?.status === "running";
+
+  useEffect(() => {
+    if (!isOpen || !isRunning) return;
+    const timer = setInterval(() => {
+      void getDhanIngestStatus()
+        .then(async (st) => {
+          setJob(st);
+          if (st.status === "completed") {
+            await loadAvailableDates(st.symbol);
+            setNotice({
+              kind: "ok",
+              msg: `Saved ${st.bars_written.toLocaleString("en-IN")} 1m bars (${st.files_written} partitions, ${st.available_dates.length} trading days)${
+                st.skipped_windows > 0 ? ` · skipped ${st.skipped_windows} empty/unsupported day(s)` : ""
+              }.`,
+            });
+          } else if (st.status === "failed") {
+            setNotice({
+              kind: "err",
+              msg: st.error || "DhanHQ historical ingestion failed.",
+            });
+          } else if (st.status === "cancelled") {
+            await loadAvailableDates(st.symbol);
+            setNotice({
+              kind: "ok",
+              msg: `Stopped early — kept ${st.bars_written.toLocaleString("en-IN")} downloaded 1m bars.`,
+            });
+          }
+        })
+        .catch(() => undefined);
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [isOpen, isRunning, loadAvailableDates]);
 
   const handleClose = () => {
     if (dialogRef.current) {
@@ -57,29 +115,39 @@ export function IngestHistoryModal() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
+    setStarting(true);
     setNotice(null);
     try {
-      const res = await ingestDhanHistory({
+      const st = await startDhanHistoryIngest({
         symbol,
         from_date: fromDate,
         to_date: toDate,
         expiry_flag: expiryFlag,
       });
-      await loadAvailableDates(symbol);
-      setNotice({
-        kind: "ok",
-        msg: `Downloaded ${res.bars_written.toLocaleString("en-IN")} 1m bars (${res.files_written} Parquet files) across ${res.available_dates.length} trading days.`,
-      });
+      setJob(st);
     } catch (err) {
       setNotice({
         kind: "err",
-        msg: err instanceof Error ? err.message : "Failed to ingest historical Dhan data.",
+        msg: err instanceof Error ? err.message : "Failed to start historical ingestion.",
       });
     } finally {
-      setLoading(false);
+      setStarting(false);
     }
   };
+
+  const handleCancel = async () => {
+    try {
+      const st = await cancelDhanHistoryIngest();
+      setJob(st);
+    } catch {
+      // ignore
+    }
+  };
+
+  const pct =
+    job && job.windows_total > 0
+      ? Math.min(100, Math.round((job.windows_done / job.windows_total) * 100))
+      : 0;
 
   return (
     <dialog
@@ -116,9 +184,35 @@ export function IngestHistoryModal() {
           </div>
         ) : (
           <p className="text-slate-400">
-            Pulls real 1-minute expired option candles from DhanHQ <code className="text-slate-200">/v2/charts/rollingoption</code> into local DuckDB Parquet for dates beyond the local recent cache.
+            Downloads real 1m expired options via <code className="text-slate-200">/v2/charts/rollingoption</code> into Parquet &amp; persists partitions in Postgres.
           </p>
         )}
+
+        {/* Quick Multi-Year Presets */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Range:
+          </span>
+          {[
+            { label: "1 Month", fn: () => isoMonthsAgo(1) },
+            { label: "1 Year", fn: () => isoYearsAgo(1) },
+            { label: "5 Years", fn: () => isoYearsAgo(5) },
+            { label: "10 Years", fn: () => isoYearsAgo(10) },
+          ].map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              disabled={isRunning}
+              onClick={() => {
+                setFromDate(p.fn());
+                setToDate(todayIso());
+              }}
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:border-teal-500/60 hover:text-white disabled:opacity-40"
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -128,9 +222,10 @@ export function IngestHistoryModal() {
             <select
               id="ingest-symbol"
               autoFocus
+              disabled={isRunning}
               value={symbol}
               onChange={(e) => setSymbol(e.target.value as IndexSymbol)}
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white disabled:opacity-50"
             >
               {SYMBOLS.map((s) => (
                 <option key={s} value={s}>
@@ -145,10 +240,12 @@ export function IngestHistoryModal() {
             </label>
             <select
               id="ingest-flag"
+              disabled={isRunning}
               value={expiryFlag}
-              onChange={(e) => setExpiryFlag(e.target.value as "WEEK" | "MONTH")}
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+              onChange={(e) => setExpiryFlag(e.target.value as HistoryIngestFlag)}
+              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white disabled:opacity-50"
             >
+              <option value="ALL">All (Weekly + Monthly)</option>
               <option value="WEEK">Weekly + Near</option>
               <option value="MONTH">Monthly</option>
             </select>
@@ -163,9 +260,10 @@ export function IngestHistoryModal() {
             <input
               id="ingest-from"
               type="date"
+              disabled={isRunning}
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white disabled:opacity-50"
             />
           </div>
           <div>
@@ -175,12 +273,32 @@ export function IngestHistoryModal() {
             <input
               id="ingest-to"
               type="date"
+              disabled={isRunning}
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white disabled:opacity-50"
             />
           </div>
         </div>
+
+        {isRunning && job && (
+          <div className="space-y-1.5 rounded border border-teal-500/30 bg-teal-950/20 px-3 py-2">
+            <div className="flex items-center justify-between text-[11px] font-medium text-teal-200">
+              <span>{job.current_window || "Downloading…"}</span>
+              <span className="font-mono">{pct}% ({job.windows_done}/{job.windows_total})</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full bg-teal-500 transition-all duration-300"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <div className="text-[10px] text-slate-400">
+              Bars written: <strong className="text-slate-200">{job.bars_written.toLocaleString("en-IN")}</strong>
+              {job.skipped_windows > 0 && ` · Skipped days: ${job.skipped_windows}`}
+            </div>
+          </div>
+        )}
 
         {notice && (
           <div
@@ -202,17 +320,27 @@ export function IngestHistoryModal() {
           >
             Close
           </button>
-          <button
-            type="submit"
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded bg-teal-600 px-3.5 py-1.5 font-semibold text-white hover:bg-teal-500 disabled:opacity-50"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>{loading ? "Downloading…" : "Download to Parquet"}</span>
-          </button>
+          {isRunning ? (
+            <button
+              type="button"
+              onClick={() => void handleCancel()}
+              className="inline-flex items-center gap-1.5 rounded bg-rose-600 px-3.5 py-1.5 font-semibold text-white hover:bg-rose-500"
+            >
+              <Square className="h-3 w-3" />
+              <span>Stop &amp; Save</span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={starting}
+              className="inline-flex items-center gap-1.5 rounded bg-teal-600 px-3.5 py-1.5 font-semibold text-white hover:bg-teal-500 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{starting ? "Starting…" : "Download to Server"}</span>
+            </button>
+          )}
         </div>
       </form>
     </dialog>
   );
 }
-

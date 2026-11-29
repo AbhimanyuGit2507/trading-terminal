@@ -9,6 +9,7 @@ import os
 import tempfile
 import time
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -56,6 +57,11 @@ class IngestionStats:
     files_written: int
     iv_backfilled: int
     requests_made: int
+    skipped_windows: int = 0
+
+
+class DhanRollingInputError(RuntimeError):
+    """Raised on HTTP 400 / DH-905 parameter or date-range rejection from DhanHQ."""
 
 
 def chunk_date_windows(
@@ -328,6 +334,7 @@ class DhanRollingOptionIngestor:
     ) -> dict[str, Any]:
         headers = {
             "Content-Type": "application/json",
+            "Accept": "application/json",
             "access-token": self.access_token,
             "client-id": self.client_id,
         }
@@ -335,12 +342,20 @@ class DhanRollingOptionIngestor:
             await self._throttle()
             try:
                 resp = await client.post(DHAN_ROLLING_OPTION_URL, json=body, headers=headers)
+                if resp.status_code in (401, 403):
+                    raise RuntimeError(
+                        f"DhanHQ auth/Data API rejected ({resp.status_code}): verify your daily token and Data API subscription."
+                    )
                 if resp.status_code == 429 or resp.status_code >= 500:
                     if attempt == self._max_retries - 1:
                         resp.raise_for_status()
                     await asyncio.sleep(0.5 * (2**attempt))
                     continue
-                if resp.status_code >= 400:
+                if resp.status_code == 400:
+                    raise DhanRollingInputError(
+                        f"Dhan /v2/charts/rollingoption HTTP 400: {resp.text[:250]}"
+                    )
+                if resp.status_code > 400:
                     raise RuntimeError(
                         f"Dhan /v2/charts/rollingoption HTTP {resp.status_code}: {resp.text[:250]}"
                     )
@@ -351,13 +366,62 @@ class DhanRollingOptionIngestor:
                 await asyncio.sleep(0.5 * (2**attempt))
         return {}
 
+    async def _fetch_window_bars(
+        self,
+        client: httpx.AsyncClient,
+        sym: str,
+        exchange: str,
+        security_id: str,
+        eff_flag: Literal["WEEK", "MONTH"],
+        strike_offsets: list[str],
+        w_start: date,
+        w_end: date,
+    ) -> tuple[list[HistoricalOptionBar], int, int]:
+        bars: list[HistoricalOptionBar] = []
+        iv_filled = 0
+        reqs = 0
+        for strike_label in strike_offsets:
+            for opt_side, drv_type in (("CE", "CALL"), ("PE", "PUT")):
+                body = {
+                    "exchangeSegment": exchange,
+                    "interval": "1",
+                    "securityId": security_id,
+                    "instrument": "OPTIDX",
+                    "expiryFlag": eff_flag,
+                    "expiryCode": 1,
+                    "strike": strike_label,
+                    "drvOptionType": drv_type,
+                    "requiredData": [
+                        "open",
+                        "high",
+                        "low",
+                        "close",
+                        "volume",
+                        "oi",
+                        "iv",
+                        "spot",
+                        "strike",
+                    ],
+                    "fromDate": w_start.isoformat(),
+                    "toDate": w_end.isoformat(),
+                }
+                payload = await self._post_with_retry(client, body)
+                reqs += 1
+                parsed, filled = parse_dhan_rolling_payload(
+                    sym, payload, opt_side, expiry_flag=eff_flag  # type: ignore[arg-type]
+                )
+                bars.extend(parsed)
+                iv_filled += filled
+        return bars, iv_filled, reqs
+
     async def ingest_symbol(
         self,
         symbol: str,
         from_date: date,
         to_date: date,
-        strikes_each_side: int = 15,
-        expiry_flag: Literal["WEEK", "MONTH"] = "WEEK",
+        strikes_each_side: int = 10,
+        expiry_flag: Literal["WEEK", "MONTH", "ALL"] = "WEEK",
+        on_progress: Callable[[int, int, str, int, int, int], Awaitable[None]] | None = None,
     ) -> IngestionStats:
         sym = symbol.upper()
         if sym not in DHAN_INDEX_SECURITY_IDS:
@@ -367,52 +431,78 @@ class DhanRollingOptionIngestor:
                 "DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN must be configured in .env before live ingestion."
             )
 
-        spec = get_instrument_spec(sym, to_date)
-        eff_flag: Literal["WEEK", "MONTH"] = expiry_flag if spec.has_weekly else "MONTH"
-        windows = chunk_date_windows(from_date, to_date, max_days=30)
-        strike_offsets = [
-            "ATM" if off == 0 else (f"ATM+{off}" if off > 0 else f"ATM{off}")
-            for off in range(-strikes_each_side, strikes_each_side + 1)
-        ]
+        today = date.today()
+        eff_to = min(to_date, today)
+        eff_from = min(from_date, eff_to)
 
-        all_bars: list[HistoricalOptionBar] = []
+        spec = get_instrument_spec(sym, eff_to)
+        if expiry_flag == "ALL":
+            flags_to_run: list[Literal["WEEK", "MONTH"]] = (
+                ["WEEK", "MONTH"] if spec.has_weekly else ["MONTH"]
+            )
+        else:
+            flags_to_run = [expiry_flag if spec.has_weekly else "MONTH"]
+
+        windows = chunk_date_windows(eff_from, eff_to, max_days=30)
+        total_steps = len(windows) * len(flags_to_run)
+        bars_written = 0
+        files_written = 0
         iv_backfilled = 0
         requests_made = 0
+        skipped_windows = 0
+        steps_done = 0
 
         async def _run(client: httpx.AsyncClient) -> None:
-            nonlocal iv_backfilled, requests_made
-            for w_start, w_end in windows:
-                for strike_label in strike_offsets:
-                    for opt_side, drv_type in (("CE", "CALL"), ("PE", "PUT")):
-                        body = {
-                            "exchangeSegment": spec.exchange,
-                            "interval": "1",
-                            "securityId": DHAN_INDEX_SECURITY_IDS[sym],
-                            "instrument": "OPTIDX",
-                            "expiryFlag": eff_flag,
-                            "expiryCode": 1,
-                            "strike": strike_label,
-                            "drvOptionType": drv_type,
-                            "requiredData": [
-                                "open",
-                                "high",
-                                "low",
-                                "close",
-                                "volume",
-                                "oi",
-                                "iv",
-                                "spot",
-                            ],
-                            "fromDate": w_start.isoformat(),
-                            "toDate": w_end.isoformat(),
-                        }
-                        payload = await self._post_with_retry(client, body)
-                        requests_made += 1
-                        parsed, filled = parse_dhan_rolling_payload(
-                            sym, payload, opt_side, expiry_flag=eff_flag  # type: ignore[arg-type]
+            nonlocal bars_written, files_written, iv_backfilled, requests_made, skipped_windows, steps_done
+            sec_id = DHAN_INDEX_SECURITY_IDS[sym]
+            for eff_flag in flags_to_run:
+                flag_strikes = min(strikes_each_side, 10) if eff_flag == "WEEK" else min(strikes_each_side, 3)
+                strike_offsets = [
+                    "ATM" if off == 0 else (f"ATM+{off}" if off > 0 else f"ATM{off}")
+                    for off in range(-flag_strikes, flag_strikes + 1)
+                ]
+                for w_start, w_end in windows:
+                    window_bars: list[HistoricalOptionBar] = []
+                    try:
+                        b, filled, reqs = await self._fetch_window_bars(
+                            client, sym, spec.exchange, sec_id, eff_flag, strike_offsets, w_start, w_end
                         )
-                        all_bars.extend(parsed)
+                        window_bars.extend(b)
                         iv_backfilled += filled
+                        requests_made += reqs
+                    except DhanRollingInputError:
+                        # Dhan /v2/charts/rollingoption enforces 1-day range on many contracts:
+                        # split 30-day window into single trading days and skip empty/unsupported days.
+                        cur_d = w_start
+                        while cur_d <= w_end:
+                            if cur_d.weekday() < 5:
+                                try:
+                                    b, filled, reqs = await self._fetch_window_bars(
+                                        client, sym, spec.exchange, sec_id, eff_flag, strike_offsets, cur_d, cur_d
+                                    )
+                                    window_bars.extend(b)
+                                    iv_backfilled += filled
+                                    requests_made += reqs
+                                except DhanRollingInputError:
+                                    skipped_windows += 1
+                            cur_d += timedelta(days=1)
+
+                    if window_bars:
+                        fw = await asyncio.to_thread(write_parquet_partitions, self.parquet_dir, window_bars)
+                        bars_written += len(window_bars)
+                        files_written += fw
+                        window_bars.clear()
+
+                    steps_done += 1
+                    if on_progress is not None:
+                        await on_progress(
+                            steps_done,
+                            total_steps,
+                            f"{eff_flag} {w_start.isoformat()}..{w_end.isoformat()}",
+                            bars_written,
+                            files_written,
+                            skipped_windows,
+                        )
 
         if self._external_client is not None:
             await _run(self._external_client)
@@ -420,11 +510,11 @@ class DhanRollingOptionIngestor:
             async with create_dhan_httpx_client(timeout=30.0) as client:
                 await _run(client)
 
-        files_written = write_parquet_partitions(self.parquet_dir, all_bars)
         return IngestionStats(
             symbol=sym,
-            bars_written=len(all_bars),
+            bars_written=bars_written,
             files_written=files_written,
             iv_backfilled=iv_backfilled,
             requests_made=requests_made,
+            skipped_windows=skipped_windows,
         )

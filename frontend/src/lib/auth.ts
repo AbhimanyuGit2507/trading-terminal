@@ -46,3 +46,4 @@ export function clearTerminalKey(): void {
     // ignore storage errors
   }
 }
+

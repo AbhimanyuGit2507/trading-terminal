@@ -79,3 +79,4 @@ describe("TradeFastly Backend Wake-Up, Auth Gate & Keep-Alive", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+

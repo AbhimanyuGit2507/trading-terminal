@@ -2,3 +2,4 @@
   "$schema": "https://openapi.vercel.com/vercel.json",
   "framework": "nextjs"
 }
+
