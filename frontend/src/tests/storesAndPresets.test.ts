@@ -184,4 +184,53 @@ describe("Presets and Multi-Expiry Zustand Store", () => {
     store.toggleLegEnabled(id0);
     expect(useStrategyStore.getState().legs[0].enabled).toBe(false);
   });
+
+  it("nets BUY -> SELL -> BUY clicks cleanly on CE and PE without creating duplicate opposing legs", () => {
+    const store = useStrategyStore.getState();
+    store.clearStrategy();
+
+    const baseCe = {
+      contract_id: "NSE_FNO:NIFTY:2026-12-01:25600:CE",
+      symbol: "NIFTY" as const,
+      exchange: "NSE_FNO" as const,
+      expiry: "2026-12-01",
+      strike: 25600,
+      option_type: "CE" as const,
+      lots: 1,
+      lot_size: 65,
+      entry_price: 140,
+      entry_iv: 0.14,
+      enabled: true,
+      status: "OPEN" as const,
+    };
+
+    // 1. Click B -> BUY 1 CE
+    store.addLeg({ ...baseCe, leg_id: "l1", side: "BUY" });
+    expect(useStrategyStore.getState().legs).toHaveLength(1);
+    expect(useStrategyStore.getState().legs[0]).toMatchObject({ side: "BUY", lots: 1 });
+
+    // 2. Click S -> offsets BUY 1 to 0 (no duplicate SELL leg left alongside BUY)
+    store.addLeg({ ...baseCe, leg_id: "l2", side: "SELL" });
+    expect(useStrategyStore.getState().legs).toHaveLength(0);
+
+    // 3. Click B again -> clean BUY 1 CE
+    store.addLeg({ ...baseCe, leg_id: "l3", side: "BUY" });
+    expect(useStrategyStore.getState().legs).toHaveLength(1);
+    expect(useStrategyStore.getState().legs[0]).toMatchObject({ side: "BUY", lots: 1 });
+
+    // Ratio partial reduction & crossover on PE: BUY 2 -> SELL 1 => BUY 1 -> SELL 2 => SELL 1
+    const basePe = {
+      ...baseCe,
+      contract_id: "NSE_FNO:NIFTY:2026-12-01:25600:PE",
+      option_type: "PE" as const,
+    };
+    store.addLeg({ ...basePe, leg_id: "p1", side: "BUY", lots: 2 });
+    store.addLeg({ ...basePe, leg_id: "p2", side: "SELL", lots: 1 });
+    let peLeg = useStrategyStore.getState().legs.find((l) => l.option_type === "PE");
+    expect(peLeg).toMatchObject({ side: "BUY", lots: 1 });
+
+    store.addLeg({ ...basePe, leg_id: "p3", side: "SELL", lots: 2 });
+    peLeg = useStrategyStore.getState().legs.find((l) => l.option_type === "PE");
+    expect(peLeg).toMatchObject({ side: "SELL", lots: 1 });
+  });
 });

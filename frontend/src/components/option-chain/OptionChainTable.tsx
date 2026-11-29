@@ -119,13 +119,19 @@ export function OptionChainTable() {
   }, [strikes, effectiveAtmStrike, strikeWindow]);
 
   const positionsByStrikeType = useMemo(() => {
-    const map: Record<string, { side: OptionSide; lots: number }> = {};
+    const netMap: Record<string, number> = {};
     for (const leg of legs) {
       if (leg.status !== "OPEN" || leg.expiry !== selectedChainExpiry || leg.strike == null) continue;
-      map[`${leg.strike}:${leg.option_type}`] = {
-        side: leg.side as OptionSide,
-        lots: leg.lots,
-      };
+      const key = `${leg.strike}:${leg.option_type}`;
+      netMap[key] = (netMap[key] ?? 0) + (leg.side === "BUY" ? leg.lots : -leg.lots);
+    }
+    const map: Record<string, { side: OptionSide; lots: number }> = {};
+    for (const [key, netLots] of Object.entries(netMap)) {
+      if (netLots > 0) {
+        map[key] = { side: "BUY", lots: netLots };
+      } else if (netLots < 0) {
+        map[key] = { side: "SELL", lots: -netLots };
+      }
     }
     return map;
   }, [legs, selectedChainExpiry]);

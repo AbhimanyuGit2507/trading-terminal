@@ -213,20 +213,21 @@ export const useStrategyStore = create<StrategyState>()(
     },
 
     addLeg: (leg) => {
+      let shouldRefreshQuote = true;
       set((state) => {
-        const existingIdx = state.legs.findIndex(
+        const sameIdx = state.legs.findIndex(
           (l) =>
             l.status === "OPEN" &&
             l.contract_id === leg.contract_id &&
             l.side === leg.side
         );
-        if (existingIdx >= 0) {
+        if (sameIdx >= 0) {
           const next = [...state.legs];
-          const cur = next[existingIdx];
+          const cur = next[sameIdx];
           const totalLots = cur.lots + leg.lots;
           const weightedEntry =
             (cur.entry_price * cur.lots + leg.entry_price * leg.lots) / totalLots;
-          next[existingIdx] = {
+          next[sameIdx] = {
             ...cur,
             lots: totalLots,
             entry_price: round2(weightedEntry),
@@ -234,9 +235,60 @@ export const useStrategyStore = create<StrategyState>()(
           };
           return { legs: next };
         }
+
+        const oppIdx = state.legs.findIndex(
+          (l) =>
+            l.status === "OPEN" &&
+            l.contract_id === leg.contract_id &&
+            l.side !== leg.side
+        );
+        if (oppIdx >= 0) {
+          const cur = state.legs[oppIdx];
+          const remaining = cur.lots - leg.lots;
+          const label = `${leg.strike ?? leg.symbol} ${leg.option_type}`;
+
+          if (remaining > 0) {
+            const next = [...state.legs];
+            next[oppIdx] = {
+              ...cur,
+              lots: remaining,
+              enabled: true,
+            };
+            return {
+              legs: next,
+              lastExecutionNotice: `Netted ${label} ${cur.side} to ${remaining} lot(s)`,
+            };
+          }
+
+          if (remaining === 0) {
+            shouldRefreshQuote = false;
+            return {
+              legs: state.legs.filter((_, idx) => idx !== oppIdx),
+              lastExecutionNotice: `Closed ${label} (net 0 lots)`,
+            };
+          }
+
+          const flippedLots = Math.abs(remaining);
+          const next = [...state.legs];
+          next[oppIdx] = {
+            ...cur,
+            side: leg.side,
+            lots: flippedLots,
+            entry_price: leg.entry_price,
+            entry_iv: leg.entry_iv,
+            enabled: true,
+          };
+          return {
+            legs: next,
+            lastExecutionNotice: `Flipped ${label} to ${leg.side} ${flippedLots} lot(s)`,
+          };
+        }
+
         return { legs: [...state.legs, leg] };
       });
-      void useMarketStore.getState().refreshActiveLegQuotes([leg.contract_id]);
+      if (shouldRefreshQuote) {
+        void useMarketStore.getState().refreshActiveLegQuotes([leg.contract_id]);
+      }
     },
 
     replaceWithLegs: (legs, strategyName) => {
@@ -262,13 +314,38 @@ export const useStrategyStore = create<StrategyState>()(
       })),
 
     flipLegSide: (legId) =>
-      set((state) => ({
-        legs: state.legs.map((l) =>
-          l.leg_id === legId
-            ? { ...l, side: (l.side === "BUY" ? "SELL" : "BUY") as OptionSide }
-            : l
-        ),
-      })),
+      set((state) => {
+        const target = state.legs.find((l) => l.leg_id === legId);
+        if (!target) return state;
+        const nextSide: OptionSide = target.side === "BUY" ? "SELL" : "BUY";
+        const mergeTarget = state.legs.find(
+          (l) =>
+            l.leg_id !== legId &&
+            l.status === "OPEN" &&
+            l.contract_id === target.contract_id &&
+            l.side === nextSide
+        );
+        if (mergeTarget) {
+          const totalLots = mergeTarget.lots + target.lots;
+          const weightedEntry =
+            (mergeTarget.entry_price * mergeTarget.lots + target.entry_price * target.lots) /
+            totalLots;
+          return {
+            legs: state.legs
+              .filter((l) => l.leg_id !== legId)
+              .map((l) =>
+                l.leg_id === mergeTarget.leg_id
+                  ? { ...l, lots: totalLots, entry_price: round2(weightedEntry), enabled: true }
+                  : l
+              ),
+          };
+        }
+        return {
+          legs: state.legs.map((l) =>
+            l.leg_id === legId ? { ...l, side: nextSide } : l
+          ),
+        };
+      }),
 
     updateLegLots: (legId, lots) => {
       const safeLots = Math.max(1, Math.floor(lots));
