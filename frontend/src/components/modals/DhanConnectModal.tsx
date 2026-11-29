@@ -362,7 +362,7 @@ export function DhanConnectModal() {
                 id="dhan-client-id"
                 type="text"
                 autoFocus
-                placeholder="e.g. 1100123456"
+                placeholder="1107953419"
                 value={clientId}
                 onChange={(e) => setClientId(e.target.value)}
                 className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -445,7 +445,7 @@ export function DhanConnectModal() {
                     id="totp-client-id"
                     type="text"
                     autoFocus
-                    placeholder="1100123456"
+                    placeholder="1107953419"
                     value={clientId}
                     onChange={(e) => setClientId(e.target.value)}
                     className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
