@@ -468,6 +468,49 @@ export function PayoffPanel() {
     const xMax =
       evaluation.points[evaluation.points.length - 1]?.spot ?? effectiveSpot * 1.08;
 
+    const maxStrikeDist = activeOpenLegs.reduce((acc, leg) => {
+      if (leg.strike == null || leg.strike <= 0) return acc;
+      return Math.max(acc, Math.abs(leg.strike - effectiveSpot));
+    }, 0);
+    const maxBeDist = evaluation.breakevens.reduce(
+      (acc, be) => Math.max(acc, Math.abs(be - effectiveSpot)),
+      0
+    );
+    const targetDist =
+      whatIf.targetSpot > 0 ? Math.abs(whatIf.targetSpot - effectiveSpot) : 0;
+
+    const desiredHalfSpan = Math.max(
+      oneSdWidth * 2.6,
+      maxStrikeDist + oneSdWidth * 1.2,
+      maxBeDist + oneSdWidth * 0.9,
+      targetDist + oneSdWidth * 0.5,
+      effectiveSpot * 0.015
+    );
+    const fullHalfSpan = Math.max(1, (xMax - xMin) / 2);
+    const clampedHalfSpan = Math.min(desiredHalfSpan, fullHalfSpan);
+    const viewXMin = Math.max(xMin, effectiveSpot - clampedHalfSpan);
+    const viewXMax = Math.min(xMax, effectiveSpot + clampedHalfSpan);
+
+    let visYMin = Infinity;
+    let visYMax = -Infinity;
+    for (const pt of evaluation.points) {
+      if (pt.spot < viewXMin || pt.spot > viewXMax) continue;
+      const expY = pt.expiry_pnl * unitScale;
+      const tgtY = pt.target_pnl * unitScale;
+      if (expY < visYMin) visYMin = expY;
+      if (expY > visYMax) visYMax = expY;
+      if (tgtY < visYMin) visYMin = tgtY;
+      if (tgtY > visYMax) visYMax = tgtY;
+    }
+    if (!Number.isFinite(visYMin) || !Number.isFinite(visYMax)) {
+      visYMin = -1000;
+      visYMax = 1000;
+    }
+    const ySpan = Math.max(100, visYMax - visYMin);
+    const yPad = ySpan * 0.14;
+    const viewYMin = Math.floor(Math.min(visYMin - yPad, -yPad * 0.5));
+    const viewYMax = Math.ceil(Math.max(visYMax + yPad, yPad * 0.5));
+
     const oiData: Array<[number, number]> = [];
     if (chartOverlays.oiOverlay && strikes.length > 0) {
       for (const st of strikes) {
@@ -596,7 +639,65 @@ export function PayoffPanel() {
       {
         backgroundColor: "#0b0f17",
         animation: false,
-        grid: { left: 64, right: chartOverlays.oiOverlay ? 58 : 24, top: 34, bottom: 30 },
+        grid: { left: 64, right: chartOverlays.oiOverlay ? 58 : 24, top: 34, bottom: 44 },
+        toolbox: {
+          right: chartOverlays.oiOverlay ? 62 : 12,
+          top: 4,
+          itemSize: 13,
+          iconStyle: { borderColor: "#94a3b8" },
+          emphasis: { iconStyle: { borderColor: "#2dd4bf" } },
+          feature: {
+            dataZoom: {
+              yAxisIndex: "all",
+              title: { zoom: "2D Box Zoom", back: "Undo Zoom" },
+            },
+            restore: { title: "Reset View" },
+          },
+        },
+        dataZoom: [
+          {
+            type: "inside",
+            id: "payoff-x-inside",
+            xAxisIndex: 0,
+            filterMode: "none",
+            startValue: viewXMin,
+            endValue: viewXMax,
+            zoomOnMouseWheel: true,
+            moveOnMouseMove: true,
+            moveOnMouseWheel: false,
+          },
+          {
+            type: "slider",
+            id: "payoff-x-slider",
+            xAxisIndex: 0,
+            filterMode: "none",
+            startValue: viewXMin,
+            endValue: viewXMax,
+            height: 14,
+            bottom: 4,
+            borderColor: "#1e293b",
+            backgroundColor: "#0f172a",
+            fillerColor: "rgba(56, 189, 248, 0.16)",
+            handleStyle: { color: "#38bdf8", borderColor: "#38bdf8" },
+            moveHandleStyle: { color: "#38bdf8" },
+            dataBackground: {
+              lineStyle: { color: "#334155" },
+              areaStyle: { color: "rgba(51, 65, 85, 0.25)" },
+            },
+            showDetail: false,
+          },
+          {
+            type: "inside",
+            id: "payoff-y-inside",
+            yAxisIndex: 0,
+            filterMode: "none",
+            startValue: viewYMin,
+            endValue: viewYMax,
+            zoomOnMouseWheel: "shift",
+            moveOnMouseMove: true,
+            moveOnMouseWheel: false,
+          },
+        ],
         tooltip: {
           ...DARK_TOOLTIP_STYLE,
           trigger: "axis",
