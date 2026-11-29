@@ -988,54 +988,54 @@ export function PayoffPanel() {
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#111827]">
       {/* StockMock Right Panel Header Tabs + Overlays */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 bg-[#0e1523] px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/80 p-0.5 text-xs">
+      <div className="terminal-scroll flex shrink-0 flex-nowrap items-center justify-between gap-1.5 overflow-x-auto whitespace-nowrap border-b border-slate-800 bg-[#0e1523] px-2 py-1">
+        <div className="flex shrink-0 flex-nowrap items-center gap-0.5 rounded border border-slate-800 bg-slate-950/80 p-0.5 text-[11px]">
           {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
               onClick={() => setRightTab(id)}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
                 rightTab === id
                   ? "bg-blue-600/25 text-blue-200 shadow-sm ring-1 ring-blue-500/40"
                   : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-200"
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className="h-3 w-3" />
               {label}
             </button>
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1 text-[10px]">
           {rightTab === "graph" && (
             <>
               <button
                 type="button"
                 onClick={() => toggleChartOverlay("targetMtm")}
-                className={`rounded border px-2 py-0.5 font-medium ${
+                className={`shrink-0 rounded border px-1.5 py-0.5 font-medium ${
                   chartOverlays.targetMtm
                     ? "border-blue-500/50 bg-blue-500/15 text-blue-300"
                     : "border-slate-700 bg-slate-900 text-slate-400"
                 }`}
               >
-                T+0 Line
+                T+0
               </button>
               <button
                 type="button"
                 onClick={() => toggleChartOverlay("sdBands")}
-                className={`rounded border px-2 py-0.5 font-medium ${
+                className={`shrink-0 rounded border px-1.5 py-0.5 font-medium ${
                   chartOverlays.sdBands
                     ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-300"
                     : "border-slate-700 bg-slate-900 text-slate-400"
                 }`}
               >
-                ±1σ / ±2σ
+                ±1σ/2σ
               </button>
               <button
                 type="button"
                 onClick={() => toggleChartOverlay("oiOverlay")}
-                className={`rounded border px-2 py-0.5 font-medium ${
+                className={`shrink-0 rounded border px-1.5 py-0.5 font-medium ${
                   chartOverlays.oiOverlay
                     ? "border-slate-500 bg-slate-700/60 text-slate-100"
                     : "border-slate-700 bg-slate-900 text-slate-400"
@@ -1047,11 +1047,11 @@ export function PayoffPanel() {
           )}
 
           {rightTab === "oi" && (
-            <div className="flex items-center rounded border border-slate-700 bg-slate-900 p-0.5 text-[10px]">
+            <div className="flex shrink-0 items-center rounded border border-slate-700 bg-slate-900 p-0.5 text-[10px]">
               <button
                 type="button"
                 onClick={() => setOiMetricMode("oi")}
-                className={`rounded px-2 py-0.5 font-semibold ${
+                className={`rounded px-1.5 py-0.5 font-semibold ${
                   oiMetricMode === "oi"
                     ? "bg-slate-700 text-white"
                     : "text-slate-400"
@@ -1062,13 +1062,13 @@ export function PayoffPanel() {
               <button
                 type="button"
                 onClick={() => setOiMetricMode("oi_change")}
-                className={`rounded px-2 py-0.5 font-semibold ${
+                className={`rounded px-1.5 py-0.5 font-semibold ${
                   oiMetricMode === "oi_change"
                     ? "bg-slate-700 text-white"
                     : "text-slate-400"
                 }`}
               >
-                OI Change
+                OI Chg
               </button>
             </div>
           )}
@@ -1076,7 +1076,7 @@ export function PayoffPanel() {
           <button
             type="button"
             onClick={togglePnlUnit}
-            className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-200 hover:border-slate-600 hover:text-white"
+            className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-200 hover:border-slate-600 hover:text-white"
             title="Switch payoff units between ₹ INR and Index Points"
           >
             {pnlUnit === "INR" ? "₹ INR" : "Pts"}
@@ -1101,7 +1101,7 @@ export function PayoffPanel() {
       {rightTab === "graph" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div
-            className="relative min-h-[160px] w-full flex-1 bg-[#0b0f17]"
+            className="relative min-h-[120px] w-full flex-1 bg-[#0b0f17]"
             onContextMenu={handleChartContextMenu}
           >
             <div ref={chartElRef} className="h-full w-full" />
