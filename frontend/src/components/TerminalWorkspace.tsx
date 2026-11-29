@@ -1,7 +1,7 @@
 "use client";
 
 import { PanelLeftOpen } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef } from "react";
 import { BacktestPanel } from "@/components/backtest/BacktestPanel";
 import { StrategyBuilderPanel } from "@/components/builder/StrategyBuilderPanel";
 import { ChartsPanel } from "@/components/charts/ChartsPanel";
@@ -42,8 +42,70 @@ export function TerminalWorkspace() {
   const navMode = useUiStore((s) => s.navMode);
   const optionChainHidden = useUiStore((s) => s.optionChainHidden);
   const setOptionChainHidden = useUiStore((s) => s.setOptionChainHidden);
+  const leftWidthPct = useUiStore((s) => s.leftWidthPct);
+  const builderHeightPct = useUiStore((s) => s.builderHeightPct);
+  const setLeftWidthPct = useUiStore((s) => s.setLeftWidthPct);
+  const setBuilderHeightPct = useUiStore((s) => s.setBuilderHeightPct);
 
   const wsRef = useRef<MarketStreamClient | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const rightColumnRef = useRef<HTMLDivElement | null>(null);
+
+  const handleHorizontalSplitStart = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const container = splitContainerRef.current;
+      if (!container) return;
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "col-resize";
+
+      const onMove = (ev: PointerEvent) => {
+        const rect = container.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+        setLeftWidthPct(pct);
+      };
+
+      const onUp = () => {
+        document.body.style.userSelect = "";
+        document.body.style.cursor = "";
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [setLeftWidthPct]
+  );
+
+  const handleVerticalSplitStart = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const col = rightColumnRef.current;
+      if (!col) return;
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "row-resize";
+
+      const onMove = (ev: PointerEvent) => {
+        const rect = col.getBoundingClientRect();
+        if (rect.height <= 0) return;
+        const pct = ((ev.clientY - rect.top) / rect.height) * 100;
+        setBuilderHeightPct(pct);
+      };
+
+      const onUp = () => {
+        document.body.style.userSelect = "";
+        document.body.style.cursor = "";
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [setBuilderHeightPct]
+  );
 
   const activeLegContractsKey = useMemo(
     () =>
@@ -165,52 +227,96 @@ export function TerminalWorkspace() {
   }, [simMode]);
 
   return (
-    <div className="min-h-screen bg-[#0b0f17] text-slate-100">
-      <TopBar />
-      <SimulatorBar />
-      <MarketContextStrip />
+    <div className="flex h-screen flex-col overflow-hidden bg-[#0b0f17] text-slate-100">
+      <div className="shrink-0">
+        <TopBar />
+        <SimulatorBar />
+        <MarketContextStrip />
+      </div>
 
-      <main className="mx-auto max-w-[1680px] space-y-3 p-3">
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {error && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
+          <div className="shrink-0 border-b border-rose-500/40 bg-rose-950/40 px-3 py-1 text-[11px] text-rose-200">
             Backend connection error: {error}
           </div>
         )}
 
-        {navMode === "backtest" && <BacktestPanel />}
+        {navMode === "backtest" && (
+          <div className="terminal-scroll min-h-0 flex-1 overflow-auto p-2">
+            <BacktestPanel />
+          </div>
+        )}
 
-        {navMode === "option_chain" && <OptionChainFullPanel />}
+        {navMode === "option_chain" && (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <OptionChainFullPanel />
+          </div>
+        )}
 
-        {navMode === "charts" && <ChartsPanel />}
+        {navMode === "charts" && (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <ChartsPanel />
+          </div>
+        )}
 
         {(navMode === "builder" || navMode === "simulator") && (
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+          <div
+            ref={splitContainerRef}
+            style={{ "--pane-left-w": `${leftWidthPct}%` } as CSSProperties}
+            className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row"
+          >
             {!optionChainHidden && (
-              <div className="lg:col-span-5">
-                <OptionChainTable />
-              </div>
+              <>
+                <div className="split-left-pane shrink-0 overflow-hidden border-b border-slate-800 lg:border-b-0">
+                  <OptionChainTable />
+                </div>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize option chain width"
+                  title="Drag to resize Option Chain width (double-click to reset)"
+                  onPointerDown={handleHorizontalSplitStart}
+                  onDoubleClick={() => setLeftWidthPct(43)}
+                  className="hidden h-full w-1 shrink-0 cursor-col-resize touch-none bg-slate-800 transition-colors hover:bg-teal-500/80 active:bg-teal-400 lg:block"
+                />
+              </>
             )}
 
             <div
-              className={`space-y-3 ${
-                optionChainHidden ? "lg:col-span-12" : "lg:col-span-7"
-              }`}
+              ref={rightColumnRef}
+              style={{ "--pane-builder-h": `${builderHeightPct}%` } as CSSProperties}
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             >
               {optionChainHidden && (
-                <div className="flex justify-start">
+                <div className="flex shrink-0 items-center border-b border-slate-800 bg-[#0e1523] px-2 py-1">
                   <button
                     type="button"
                     onClick={() => setOptionChainHidden(false)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-blue-500/50 hover:text-white"
+                    className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:border-blue-500/50 hover:text-white"
                   >
-                    <PanelLeftOpen className="h-3.5 w-3.5 text-blue-400" />
+                    <PanelLeftOpen className="h-3 w-3 text-blue-400" />
                     Show Option Chain
                   </button>
                 </div>
               )}
 
-              <StrategyBuilderPanel />
-              <PayoffPanel />
+              <div className="split-builder-pane shrink-0 overflow-hidden">
+                <StrategyBuilderPanel />
+              </div>
+
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize strategy builder height"
+                title="Drag to resize Strategy Builder vs Payoff height (double-click to reset)"
+                onPointerDown={handleVerticalSplitStart}
+                onDoubleClick={() => setBuilderHeightPct(34)}
+                className="h-1 w-full shrink-0 cursor-row-resize touch-none bg-slate-800 transition-colors hover:bg-teal-500/80 active:bg-teal-400"
+              />
+
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <PayoffPanel />
+              </div>
             </div>
           </div>
         )}

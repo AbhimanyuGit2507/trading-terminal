@@ -150,4 +150,34 @@ describe("Phase 5: Dark-Mode Lock, StockMock 5-Mode Navigation & Clean Offline S
     expect(useUiStore.getState().activeDrawer).toBeNull();
     expect(useUiStore.getState().ingestPrompt).toBeNull();
   });
+
+  it("manages collapsible presets and bounded resizable split pane sizes", () => {
+    const ui = useUiStore.getState();
+    expect(ui.presetsOpen).toBe(false);
+    expect(ui.leftWidthPct).toBe(43);
+    expect(ui.builderHeightPct).toBe(34);
+
+    ui.togglePresetsOpen();
+    expect(useUiStore.getState().presetsOpen).toBe(true);
+    ui.togglePresetsOpen();
+    expect(useUiStore.getState().presetsOpen).toBe(false);
+
+    ui.setLeftWidthPct(10);
+    expect(useUiStore.getState().leftWidthPct).toBe(24);
+    ui.setLeftWidthPct(90);
+    expect(useUiStore.getState().leftWidthPct).toBe(68);
+    ui.setLeftWidthPct(52.5);
+    expect(useUiStore.getState().leftWidthPct).toBe(52.5);
+
+    ui.setBuilderHeightPct(5);
+    expect(useUiStore.getState().builderHeightPct).toBe(18);
+    ui.setBuilderHeightPct(95);
+    expect(useUiStore.getState().builderHeightPct).toBe(70);
+    ui.setBuilderHeightPct(40);
+    expect(useUiStore.getState().builderHeightPct).toBe(40);
+
+    // Restore defaults
+    ui.setLeftWidthPct(43);
+    ui.setBuilderHeightPct(34);
+  });
 });

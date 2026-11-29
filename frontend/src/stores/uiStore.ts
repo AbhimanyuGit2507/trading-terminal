@@ -72,6 +72,9 @@ export interface UiState {
   liveOrderTicketOpen: boolean;
   liveModeConfirmOpen: boolean;
   killUnlockModalOpen: boolean;
+  presetsOpen: boolean;
+  leftWidthPct: number;
+  builderHeightPct: number;
 
   hydrateThemeFromStorage: () => void;
   setNavMode: (mode: NavMode) => void;
@@ -93,6 +96,9 @@ export interface UiState {
   setLiveOrderTicketOpen: (open: boolean) => void;
   setLiveModeConfirmOpen: (open: boolean) => void;
   setKillUnlockModalOpen: (open: boolean) => void;
+  togglePresetsOpen: () => void;
+  setLeftWidthPct: (pct: number) => void;
+  setBuilderHeightPct: (pct: number) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -125,6 +131,9 @@ export const useUiStore = create<UiState>((set) => ({
   liveOrderTicketOpen: false,
   liveModeConfirmOpen: false,
   killUnlockModalOpen: false,
+  presetsOpen: false,
+  leftWidthPct: 43,
+  builderHeightPct: 34,
 
   hydrateThemeFromStorage: () => {
     applyThemeToDocument();
@@ -167,4 +176,9 @@ export const useUiStore = create<UiState>((set) => ({
   setLiveOrderTicketOpen: (liveOrderTicketOpen) => set({ liveOrderTicketOpen }),
   setLiveModeConfirmOpen: (liveModeConfirmOpen) => set({ liveModeConfirmOpen }),
   setKillUnlockModalOpen: (killUnlockModalOpen) => set({ killUnlockModalOpen }),
+  togglePresetsOpen: () => set((s) => ({ presetsOpen: !s.presetsOpen })),
+  setLeftWidthPct: (pct) =>
+    set({ leftWidthPct: Math.min(68, Math.max(24, Number(pct.toFixed(2)))) }),
+  setBuilderHeightPct: (pct) =>
+    set({ builderHeightPct: Math.min(70, Math.max(18, Number(pct.toFixed(2)))) }),
 }));

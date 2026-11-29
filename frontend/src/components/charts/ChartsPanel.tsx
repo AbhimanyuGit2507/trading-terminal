@@ -74,7 +74,15 @@ export function ChartsPanel() {
     chartRef.current = chart;
     const onResize = () => chart.resize();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => chart.resize())
+        : null;
+    ro?.observe(chartElRef.current);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      ro?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -255,8 +263,8 @@ export function ChartsPanel() {
       : (oiProfile?.points.length ?? 0) === 0;
 
   return (
-    <section className="overflow-hidden rounded-xl border border-slate-800 bg-[#111827] shadow-lg">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0e1523] px-3 py-2">
+    <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#111827]">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0e1523] px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs">
           {(
             [
@@ -353,7 +361,7 @@ export function ChartsPanel() {
         </div>
       </div>
 
-      <div className="relative h-[500px] w-full bg-[#0b0f17]">
+      <div className="relative min-h-[260px] w-full flex-1 bg-[#0b0f17]">
         <div ref={chartElRef} className="h-full w-full" />
         {error && (
           <div className="absolute inset-0 flex items-center justify-center bg-[#0b0f17]/90 text-xs text-rose-300">

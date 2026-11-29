@@ -405,8 +405,14 @@ export function PayoffPanel() {
 
     const handleResize = () => chart.resize();
     window.addEventListener("resize", handleResize);
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => chart.resize())
+        : null;
+    ro?.observe(chartElRef.current);
     return () => {
       window.removeEventListener("resize", handleResize);
+      ro?.disconnect();
     };
   }, [rightTab]);
 
@@ -724,8 +730,14 @@ export function PayoffPanel() {
     subChartRef.current = chart;
     const onResize = () => chart.resize();
     window.addEventListener("resize", onResize);
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => chart.resize())
+        : null;
+    ro?.observe(subChartElRef.current);
     return () => {
       window.removeEventListener("resize", onResize);
+      ro?.disconnect();
     };
   }, [rightTab]);
 
@@ -974,9 +986,9 @@ export function PayoffPanel() {
   };
 
   return (
-    <section className="flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#111827] shadow-lg">
+    <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#111827]">
       {/* StockMock Right Panel Header Tabs + Overlays */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0e1523] px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 bg-[#0e1523] px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/80 p-0.5 text-xs">
           {TABS.map(({ id, label, icon: Icon }) => (
             <button
@@ -1087,9 +1099,9 @@ export function PayoffPanel() {
 
       {/* Main Content Area */}
       {rightTab === "graph" && (
-        <>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div
-            className="relative h-[360px] w-full bg-[#0b0f17]"
+            className="relative min-h-[160px] w-full flex-1 bg-[#0b0f17]"
             onContextMenu={handleChartContextMenu}
           >
             <div ref={chartElRef} className="h-full w-full" />
@@ -1130,13 +1142,13 @@ export function PayoffPanel() {
             onChangeIvShift={(nextIvPct) => setWhatIf({ ivShiftPct: nextIvPct })}
             onReset={() => resetWhatIf(effectiveSpot, baseDtIso)}
           />
-        </>
+        </div>
       )}
 
       {(rightTab === "strategy" ||
         rightTab === "oi" ||
         rightTab === "rolling_straddle") && (
-        <div className="flex flex-col bg-[#0b0f17]">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0b0f17]">
           <div className="flex items-center justify-between border-b border-slate-800/80 px-3 py-1.5 text-[11px] text-slate-400">
             <div className="flex items-center gap-3">
               {rightTab === "strategy" && (
@@ -1181,7 +1193,7 @@ export function PayoffPanel() {
             </button>
           </div>
 
-          <div className="relative h-[380px] w-full">
+          <div className="relative min-h-[160px] w-full flex-1">
             <div ref={subChartElRef} className="h-full w-full" />
             {subError && (
               <div className="absolute inset-0 flex items-center justify-center bg-[#0b0f17]/90 px-4 text-xs text-rose-300">
@@ -1224,7 +1236,7 @@ export function PayoffPanel() {
       )}
 
       {rightTab === "table" && (
-        <div className="max-h-[430px] overflow-auto bg-[#0b0f17]">
+        <div className="terminal-scroll min-h-0 flex-1 overflow-auto bg-[#0b0f17]">
           {payoffTableRows.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-400">
               Add active legs on a live/historical chain to generate the Spot vs
@@ -1310,7 +1322,7 @@ export function PayoffPanel() {
       )}
 
       {rightTab === "greeks" && (
-        <div className="max-h-[430px] overflow-auto bg-[#0b0f17]">
+        <div className="terminal-scroll min-h-0 flex-1 overflow-auto bg-[#0b0f17]">
           {!greeksBreakdown || greeksBreakdown.rows.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-400">
               No active open legs to compute per-leg Black-76 Greeks.

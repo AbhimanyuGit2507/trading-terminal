@@ -52,22 +52,22 @@ export function WhatIfControls({
     maxMs > baseMs ? Math.round(((curMs - baseMs) / (maxMs - baseMs)) * 100) : 0;
 
   return (
-    <div className="border-t border-slate-800 bg-[#0d1422] px-3 py-2.5 text-xs">
-      <div className="mb-2 flex items-center justify-between">
+    <div className="shrink-0 border-t border-slate-800 bg-[#0d1422] px-3 py-1.5 text-xs">
+      <div className="mb-1 flex items-center justify-between">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-          What-If Target Simulator (Spot · Time Decay · IV Shift)
+          What-If Target (Spot · Time · IV)
         </span>
         <button
           type="button"
           onClick={onReset}
-          className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-slate-600 hover:text-white"
+          className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-medium text-slate-300 hover:border-slate-600 hover:text-white"
         >
           <RotateCcw className="h-2.5 w-2.5" />
           Reset
         </button>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-2.5 md:grid-cols-3">
         {/* Target Spot */}
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px]">

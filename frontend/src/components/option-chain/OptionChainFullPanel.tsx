@@ -51,7 +51,15 @@ export function OptionChainFullPanel() {
     ivChartRef.current = chart;
     const onResize = () => chart.resize();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => chart.resize())
+        : null;
+    ro?.observe(ivChartElRef.current);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      ro?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -140,12 +148,12 @@ export function OptionChainFullPanel() {
   }, [profile]);
 
   return (
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-      <div className="lg:col-span-7">
+    <div className="grid h-full min-h-0 grid-cols-1 divide-y divide-slate-800 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+      <div className="min-h-0 overflow-hidden lg:col-span-7">
         <OptionChainTable />
       </div>
-      <div className="flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#111827] shadow-lg lg:col-span-5">
-        <div className="flex items-center justify-between border-b border-slate-800 bg-[#0e1523] px-3 py-2">
+      <div className="flex min-h-0 flex-col overflow-hidden bg-[#111827] lg:col-span-5">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[#0e1523] px-3 py-1.5">
           <div>
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
               {symbol} IV Skew &amp; OI Profile
@@ -170,7 +178,7 @@ export function OptionChainFullPanel() {
           </button>
         </div>
 
-        <div className="h-[540px] w-full bg-[#0b0f17]">
+        <div className="min-h-0 w-full flex-1 bg-[#0b0f17]">
           <div ref={ivChartElRef} className="h-full w-full" />
         </div>
       </div>

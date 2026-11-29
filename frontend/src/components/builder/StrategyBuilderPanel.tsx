@@ -2,6 +2,8 @@
 
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Eraser,
   FastForward,
@@ -12,9 +14,9 @@ import {
   RefreshCw,
   Save,
   ShieldAlert,
+  Sparkles,
   Square,
   Trash2,
-  X,
   Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -67,7 +69,6 @@ export function StrategyBuilderPanel() {
     (s) => s.autoSquareOffOnMaxLoss
   );
   const maxLossTriggered = useStrategyStore((s) => s.maxLossTriggered);
-  const lastExecutionNotice = useStrategyStore((s) => s.lastExecutionNotice);
 
   const setStrategyName = useStrategyStore((s) => s.setStrategyName);
   const setLotMultiplier = useStrategyStore((s) => s.setLotMultiplier);
@@ -102,6 +103,8 @@ export function StrategyBuilderPanel() {
   const setDisplayQtyMode = useUiStore((s) => s.setDisplayQtyMode);
   const openPartialExitModal = useUiStore((s) => s.openPartialExitModal);
   const setLiveOrderTicketOpen = useUiStore((s) => s.setLiveOrderTicketOpen);
+  const presetsOpen = useUiStore((s) => s.presetsOpen);
+  const togglePresetsOpen = useUiStore((s) => s.togglePresetsOpen);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingPreset, setIsLoadingPreset] = useState(false);
@@ -325,58 +328,54 @@ export function StrategyBuilderPanel() {
     : null;
 
   return (
-    <section className="flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#111827] shadow-lg">
-      {/* 1. Quick Strategy Presets */}
-      <div className="border-b border-slate-800 bg-[#0e1523] px-3 py-2">
-        <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Ready-Made Presets
-          </span>
-          <span className="text-[10px] text-slate-500">
-            {spot > 0 ? "1-click multi-leg build" : "Connect Dhan or load history first"}
-          </span>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {STRATEGY_PRESETS.map((preset) => (
-            <button
-              key={preset.key}
-              type="button"
-              disabled={isLoadingPreset || spot <= 0}
-              onClick={() => void handleApplyPreset(preset.key, preset.label)}
-              className="rounded-md border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-blue-500/50 hover:bg-blue-600/15 hover:text-blue-200 disabled:opacity-40"
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-      </div>
+    <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#111827]">
+      {/* 1. Compact Single-Line Toolbar */}
+      <div className="terminal-scroll flex shrink-0 flex-nowrap items-center justify-between gap-1.5 overflow-x-auto whitespace-nowrap border-b border-slate-800 px-2 py-1.5">
+        <div className="flex flex-nowrap items-center gap-1">
+          <button
+            type="button"
+            onClick={togglePresetsOpen}
+            aria-expanded={presetsOpen}
+            title="Toggle Ready-Made Presets"
+            className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+              presetsOpen
+                ? "border-blue-500/50 bg-blue-600/20 text-blue-200"
+                : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-white"
+            }`}
+          >
+            <Sparkles className="h-2.5 w-2.5 text-amber-400" />
+            <span>Presets</span>
+            {presetsOpen ? (
+              <ChevronDown className="h-2.5 w-2.5" />
+            ) : (
+              <ChevronRight className="h-2.5 w-2.5" />
+            )}
+          </button>
 
-      {/* 2. Toolbar: Name, Save, Multiplier, Units, Max Loss, Execute */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2">
           <input
             type="text"
             aria-label="Strategy Name"
             value={strategyName}
             onChange={(e) => setStrategyName(e.target.value)}
-            className="w-40 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-100 focus:border-blue-500 focus:outline-none"
+            className="w-28 shrink-0 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-100 transition-all focus:w-36 focus:border-blue-500 focus:outline-none"
           />
+
           <button
             type="button"
             onClick={() => void handleSaveStrategy()}
             disabled={isSaving || (legs.length === 0 && closedLegs.length === 0)}
-            className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-600/20 px-2.5 py-1 text-xs font-medium text-blue-200 hover:bg-blue-600/35 disabled:opacity-40"
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-blue-500/40 bg-blue-600/20 px-2 py-0.5 text-[11px] font-medium text-blue-200 hover:bg-blue-600/35 disabled:opacity-40"
           >
-            <Save className="h-3 w-3" />
+            <Save className="h-2.5 w-2.5" />
             {isSaving ? "Saving…" : "Save"}
           </button>
 
           {/* Lot Multiplier */}
           <div
-            className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px]"
+            className="flex shrink-0 items-center gap-0.5 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-[10px]"
             title="Scale all open leg lots proportionally"
           >
-            <span className="pr-0.5 text-[10px] font-semibold uppercase text-slate-400">
+            <span className="px-0.5 text-[9px] font-semibold uppercase text-slate-400">
               Mult
             </span>
             {[1, 2, 3, 5, 10].map((factor) => (
@@ -384,7 +383,7 @@ export function StrategyBuilderPanel() {
                 key={factor}
                 type="button"
                 onClick={() => setLotMultiplier(factor)}
-                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                className={`rounded px-1 py-0.5 font-mono text-[10px] font-semibold leading-none transition-colors ${
                   lotMultiplier === factor
                     ? "bg-blue-600 text-white"
                     : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
@@ -393,7 +392,7 @@ export function StrategyBuilderPanel() {
                 {factor}x
               </button>
             ))}
-            <div className="ml-0.5 flex items-center border-l border-slate-700 pl-1">
+            <div className="ml-0.5 flex items-center border-l border-slate-700 pl-0.5">
               <button
                 type="button"
                 aria-label="Decrease multiplier"
@@ -409,7 +408,7 @@ export function StrategyBuilderPanel() {
                 max={100}
                 value={lotMultiplier}
                 onChange={(e) => setLotMultiplier(Number(e.target.value) || 1)}
-                className="w-8 bg-transparent text-center font-mono text-[11px] font-semibold text-white focus:outline-none"
+                className="w-6 bg-transparent text-center font-mono text-[10px] font-semibold text-white focus:outline-none"
               />
               <button
                 type="button"
@@ -423,11 +422,11 @@ export function StrategyBuilderPanel() {
           </div>
 
           {/* Lots | Qty */}
-          <div className="flex items-center rounded border border-slate-700 bg-slate-900 p-0.5 text-[10px] font-semibold">
+          <div className="flex shrink-0 items-center rounded border border-slate-700 bg-slate-900 p-0.5 text-[10px] font-semibold">
             <button
               type="button"
               onClick={() => setDisplayQtyMode("lots")}
-              className={`rounded px-1.5 py-0.5 ${
+              className={`rounded px-1 py-0.5 leading-none ${
                 displayQtyMode === "lots"
                   ? "bg-slate-700 text-white"
                   : "text-slate-400"
@@ -438,7 +437,7 @@ export function StrategyBuilderPanel() {
             <button
               type="button"
               onClick={() => setDisplayQtyMode("qty")}
-              className={`rounded px-1.5 py-0.5 ${
+              className={`rounded px-1 py-0.5 leading-none ${
                 displayQtyMode === "qty"
                   ? "bg-slate-700 text-white"
                   : "text-slate-400"
@@ -452,25 +451,25 @@ export function StrategyBuilderPanel() {
           <button
             type="button"
             onClick={togglePnlUnit}
-            className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-200 hover:bg-slate-800"
+            className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-200 hover:bg-slate-800"
           >
             {pnlUnit === "INR" ? "₹" : "Pts"}
           </button>
 
           {/* Daily Max Loss Alert */}
           <div
-            className={`flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] ${
+            className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
               maxLossTriggered
                 ? "border-rose-500/60 bg-rose-950/40 text-rose-200"
                 : "border-slate-700 bg-slate-900 text-slate-300"
             }`}
           >
-            <ShieldAlert className="h-3 w-3 text-amber-400" />
+            <ShieldAlert className="h-2.5 w-2.5 text-amber-400" />
             <label
               htmlFor="daily-max-loss-input"
-              className="text-[10px] font-semibold uppercase text-slate-400"
+              className="text-[9px] font-semibold uppercase text-slate-400"
             >
-              Max Loss ₹
+              MaxL₹
             </label>
             <input
               id="daily-max-loss-input"
@@ -483,33 +482,36 @@ export function StrategyBuilderPanel() {
                 const val = Number(e.target.value);
                 setDailyMaxLossLimit(val > 0 ? val : null);
               }}
-              className="w-16 bg-transparent font-mono text-[11px] font-semibold text-white focus:outline-none"
+              className="w-11 bg-transparent font-mono text-[10px] font-semibold text-white focus:outline-none"
             />
-            <label className="inline-flex cursor-pointer items-center gap-1 border-l border-slate-700 pl-1.5 text-[10px] text-slate-300">
+            <label
+              className="inline-flex cursor-pointer items-center gap-0.5 border-l border-slate-700 pl-1 text-[9px] text-slate-300"
+              title="Auto-square-off all legs on Max Loss breach"
+            >
               <input
                 type="checkbox"
                 checked={autoSquareOffOnMaxLoss}
                 onChange={(e) => setAutoSquareOffOnMaxLoss(e.target.checked)}
                 className="accent-blue-500"
               />
-              Auto-Exit
+              Auto
             </label>
           </div>
         </div>
 
         {/* Execution Buttons */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1">
           {riskState?.daily_kill_switch_active ? (
-            <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-950/60 px-2.5 py-1 text-xs font-bold text-rose-300">
-              <AlertTriangle className="h-3.5 w-3.5" />
-              Trading Halted
+            <span className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold text-rose-300">
+              <AlertTriangle className="h-3 w-3" />
+              Halted
             </span>
           ) : (
             <button
               type="button"
               onClick={() => void handlePlacePaperOrders()}
               disabled={isExecuting || openLegs.length === 0}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-40 ${
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold text-white disabled:opacity-40 ${
                 executionMode === "DHAN_LIVE"
                   ? "bg-rose-600 hover:bg-rose-500"
                   : executionMode === "DHAN_SANDBOX"
@@ -518,60 +520,77 @@ export function StrategyBuilderPanel() {
               }`}
             >
               {isRealBrokerMode ? (
-                <Zap className="h-3 w-3" />
+                <Zap className="h-2.5 w-2.5" />
               ) : (
-                <Play className="h-3 w-3" />
+                <Play className="h-2.5 w-2.5" />
               )}
               {executionMode === "DHAN_LIVE"
-                ? "Place LIVE Order"
+                ? "Place LIVE"
                 : executionMode === "DHAN_SANDBOX"
-                ? "Place SANDBOX Order"
-                : "Execute Paper"}
+                ? "Place SANDBOX"
+                : "Execute"}
             </button>
           )}
           <button
             type="button"
             onClick={() => void squareOffAll()}
             disabled={isExecuting || openLegs.length === 0}
-            className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+            title="Square Off All open legs"
+            className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
           >
-            <Square className="h-3 w-3" />
-            Square Off All
+            <Square className="h-2.5 w-2.5" />
+            Sq Off
           </button>
           <button
             type="button"
             onClick={clearStrategy}
             disabled={legs.length === 0 && closedLegs.length === 0}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-40"
           >
-            <Eraser className="h-3 w-3" />
+            <Eraser className="h-2.5 w-2.5" />
             Clear
           </button>
         </div>
       </div>
 
-      {/* Notices */}
-      {lastExecutionNotice && (
-        <div className="flex items-center justify-between border-b border-blue-900/50 bg-blue-950/35 px-3 py-1.5 text-[11px] text-blue-200">
-          <span>{lastExecutionNotice}</span>
-          <button
-            type="button"
-            onClick={() => setLastExecutionNotice(null)}
-            className="text-blue-400 hover:text-white"
-          >
-            <X className="h-3 w-3" />
-          </button>
+      {/* 2. Collapsible Ready-Made Presets Bar */}
+      {presetsOpen && (
+        <div className="pop-enter shrink-0 border-b border-slate-800 bg-[#0e1523] px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1 text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+              Presets:
+            </span>
+            {STRATEGY_PRESETS.map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                disabled={isLoadingPreset || spot <= 0}
+                onClick={() => void handleApplyPreset(preset.key, preset.label)}
+                className="rounded border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-200 transition-colors hover:border-blue-500/50 hover:bg-blue-600/15 hover:text-blue-200 disabled:opacity-40"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
       {/* 3. Open Positions Table */}
-      <div className="max-h-[260px] overflow-auto">
+      <div className="terminal-scroll min-h-0 flex-1 overflow-auto">
         {openLegs.length === 0 ? (
-          <div className="px-4 py-8 text-center text-xs text-slate-400">
+          <div className="px-4 py-6 text-center text-xs text-slate-400">
             No active legs yet. Click <span className="font-semibold text-emerald-400">B</span> /{" "}
             <span className="font-semibold text-rose-400">S</span> on any strike in the
             Option Chain, click <span className="font-semibold text-slate-200">+ Add Futures</span>,
-            or pick a Ready-Made Preset above.
+            or toggle{" "}
+            <button
+              type="button"
+              onClick={togglePresetsOpen}
+              className="font-semibold text-blue-400 hover:underline"
+            >
+              Presets
+            </button>
+            .
           </div>
         ) : (
           <table className="w-full border-collapse text-xs">

@@ -200,9 +200,9 @@ export function OptionChainTable() {
   const ctxRow = contextMenu ? rowsByStrike[contextMenu.strike] : null;
 
   return (
-    <section className="relative flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#111827] shadow-lg">
+    <section className="relative flex h-full min-h-0 flex-col overflow-hidden bg-[#111827]">
       {/* Row 1: Add-ons Dropdown + Option Chain (Expiry) + Hide Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0e1523] px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0e1523] px-3 py-1.5">
         <div className="relative">
           <button
             type="button"
@@ -453,7 +453,7 @@ export function OptionChainTable() {
           tabIndex={0}
           role="region"
           aria-label="Indian F&O Option Chain Table"
-          className="terminal-scroll max-h-[580px] overflow-auto focus:outline-none"
+          className="terminal-scroll min-h-0 flex-1 overflow-auto focus:outline-none"
         >
           <table className="w-full border-separate border-spacing-0 text-xs">
             <thead className="sticky top-0 z-20 bg-[#0d1422] text-[10px] font-semibold uppercase tracking-wider text-slate-400">

@@ -148,6 +148,26 @@ dialog[open] {
   }
 }
 
+.split-left-pane {
+  width: 100%;
+  height: 40%;
+}
+
+.split-builder-pane {
+  height: 44%;
+}
+
+@media (min-width: 1024px) {
+  .split-left-pane {
+    width: var(--pane-left-w, 43%);
+    height: 100%;
+  }
+
+  .split-builder-pane {
+    height: var(--pane-builder-h, 34%);
+  }
+}
+
 @supports not (scrollbar-color: auto) {
   .terminal-scroll {
     scrollbar-width: auto;
