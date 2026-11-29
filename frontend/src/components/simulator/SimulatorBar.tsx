@@ -1,6 +1,7 @@
 "use client";
 
-import { Calendar, Clock, Database, Pause, Play } from "lucide-react";
+import { Calendar, Check, ChevronDown, Clock, Database, Pause, Play, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SimulatorStepSize } from "@/lib/api/types";
 import { useMarketStore } from "@/stores/marketStore";
 import { type PlaybackSpeed, useSimulatorStore } from "@/stores/simulatorStore";
@@ -38,6 +39,41 @@ export function SimulatorBar() {
   const setPlaybackSpeed = useSimulatorStore((s) => s.setPlaybackSpeed);
   const setAutoStepSize = useSimulatorStore((s) => s.setAutoStepSize);
   const asOfIso = useMarketStore((s) => s.asOfIso);
+
+  const [dateMenuOpen, setDateMenuOpen] = useState(false);
+  const [dateFilter, setDateFilter] = useState("");
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const dateBtnRef = useRef<HTMLButtonElement | null>(null);
+  const datePopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!dateMenuOpen) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      const t = ev.target as Node | null;
+      if (
+        t &&
+        !dateBtnRef.current?.contains(t) &&
+        !datePopoverRef.current?.contains(t)
+      ) {
+        setDateMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setDateMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [dateMenuOpen]);
+
+  const filteredDates = useMemo(() => {
+    const q = dateFilter.trim();
+    if (!q) return availableDates;
+    return availableDates.filter((d) => d.includes(q));
+  }, [availableDates, dateFilter]);
 
   if (navMode !== "simulator" && mode !== "simulator") return null;
 
@@ -81,32 +117,117 @@ export function SimulatorBar() {
             SOD
           </button>
 
-          {/* Date Selector (StockMock central box) */}
+          {/* Date Selector (Custom in-viewport popover — avoids macOS native select popup overflow) */}
           <div className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-[#0b101b] px-2 py-0.5 text-[11px]">
             <Calendar className="h-3 w-3 shrink-0 text-teal-400" />
             {availableDates.length > 0 ? (
-              <select
-                aria-label="Replay Date"
-                value={availableDates.includes(currentDatePart) ? currentDatePart : availableDates[0]}
-                onChange={(e) => {
-                  if (e.target.value === "__BEYOND__") {
-                    promptBeyondCache();
-                    return;
-                  }
-                  jumpParts(e.target.value, currentHourPart, currentMinPart);
-                }}
-                disabled={isStepping}
-                className="bg-transparent font-mono text-[11px] font-semibold text-white focus:outline-none"
-              >
-                {availableDates.map((d) => (
-                  <option key={d} value={d} className="bg-[#0b101b]">
-                    {d} {expirySet.has(d) ? "(Exp)" : ""}
-                  </option>
-                ))}
-                <option value="__BEYOND__" className="bg-[#0b101b] text-blue-300">
-                  Go Earlier / Download Older…
-                </option>
-              </select>
+              <>
+                <button
+                  ref={dateBtnRef}
+                  type="button"
+                  aria-label="Replay Date"
+                  aria-expanded={dateMenuOpen}
+                  disabled={isStepping}
+                  onClick={() => {
+                    if (!dateMenuOpen && dateBtnRef.current) {
+                      const r = dateBtnRef.current.getBoundingClientRect();
+                      const maxLeft =
+                        typeof window !== "undefined" ? Math.max(8, window.innerWidth - 252) : r.left;
+                      setMenuPos({
+                        top: Math.round(r.bottom + 6),
+                        left: Math.min(Math.round(r.left), maxLeft),
+                      });
+                      setDateFilter("");
+                    }
+                    setDateMenuOpen((o) => !o);
+                  }}
+                  className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-white hover:text-teal-200 focus:outline-none disabled:opacity-40"
+                >
+                  <span>
+                    {currentDatePart}
+                    {expirySet.has(currentDatePart) ? " (Exp)" : ""}
+                  </span>
+                  <ChevronDown className="h-3 w-3 text-slate-400" />
+                </button>
+                {dateMenuOpen && (
+                  <div
+                    ref={datePopoverRef}
+                    style={{ top: menuPos.top, left: menuPos.left }}
+                    className="pop-enter fixed z-50 w-60 rounded-lg border border-slate-700 bg-[#0d1422] p-1.5 text-xs shadow-2xl"
+                  >
+                    {availableDates.length > 8 && (
+                      <div className="mb-1.5 flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2 py-1">
+                        <Search className="h-3 w-3 text-slate-400" />
+                        <input
+                          type="text"
+                          autoFocus
+                          value={dateFilter}
+                          onChange={(e) => setDateFilter(e.target.value)}
+                          placeholder="Filter YYYY-MM-DD…"
+                          className="w-full bg-transparent font-mono text-[11px] text-white placeholder:text-slate-500 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                    <div className="terminal-scroll max-h-60 overflow-y-auto space-y-0.5">
+                      {filteredDates.length === 0 ? (
+                        <div className="px-2 py-2 text-center text-[11px] text-slate-500">
+                          No cached dates match
+                        </div>
+                      ) : (
+                        filteredDates.map((d) => {
+                          const selected = d === currentDatePart;
+                          const isExp = expirySet.has(d);
+                          return (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => {
+                                setDateMenuOpen(false);
+                                jumpParts(d, currentHourPart, currentMinPart);
+                              }}
+                              className={`flex w-full items-center justify-between rounded px-2 py-1 text-left font-mono text-[11px] transition-colors ${
+                                selected
+                                  ? "bg-blue-600 text-white font-semibold"
+                                  : "text-slate-200 hover:bg-slate-800"
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <Check
+                                  className={`h-3 w-3 ${selected ? "opacity-100" : "opacity-0"}`}
+                                />
+                                {d}
+                              </span>
+                              {isExp && (
+                                <span
+                                  className={`rounded px-1 text-[9px] font-semibold ${
+                                    selected
+                                      ? "bg-white/20 text-white"
+                                      : "bg-teal-500/15 text-teal-300"
+                                  }`}
+                                >
+                                  Exp
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                    <div className="mt-1 border-t border-slate-800 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDateMenuOpen(false);
+                          promptBeyondCache();
+                        }}
+                        className="w-full rounded px-2 py-1 text-left text-[11px] font-medium text-blue-300 hover:bg-slate-800 hover:text-blue-200"
+                      >
+                        Go Earlier / Download Older…
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             ) : (
               <input
                 type="date"

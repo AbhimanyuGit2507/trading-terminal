@@ -15,6 +15,7 @@ export interface QuantLeg {
   entry_iv: number; // decimal e.g. 0.14
   strike: number | null;
   forward_at_base?: number | null;
+  current_price?: number | null;
   enabled: boolean;
   status: "OPEN" | "CLOSED";
   exchange?: ExchangeSegment;

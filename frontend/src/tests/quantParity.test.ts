@@ -91,5 +91,63 @@ describe("Python <-> TypeScript Quant Parity (< 1e-5)", () => {
     expect(split.positiveExpiry).toContainEqual([24300, 0]);
     expect(split.negativeExpiry).toContainEqual([24300, 0]);
   });
+
+  it("anchors T+0 P&L to current_price at baseline and avoids realizedPnl double counting", () => {
+    const baseDt = "2026-11-23T10:00:00+05:30";
+    const expiry = "2026-11-26";
+    const leg: QuantLeg = {
+      leg_id: "test-leg-1",
+      symbol: "NIFTY",
+      expiry,
+      option_type: "CE",
+      side: "SELL",
+      lots: 1,
+      lot_size: 65,
+      entry_price: 185.5,
+      current_price: 162.25,
+      entry_iv: 0.14,
+      strike: 25600,
+      enabled: true,
+      status: "OPEN",
+    };
+
+    const res = evaluatePayoff({
+      spot: 25600,
+      legs: [leg],
+      baseDtIso: baseDt,
+      targetSpot: 25600,
+      targetDtIso: baseDt,
+      ivShiftPct: 0,
+      realizedPnl: 1200,
+      includeCharges: false,
+      atmIv: 0.14,
+      r: 0,
+    });
+
+    // Signed qty for SELL 65 is -65 -> (162.25 - 185.5) * -65 = +1511.25; + 1200 realized = 2711.25
+    const expectedMtm = (162.25 - 185.5) * -65 + 1200;
+    expect(Math.abs(res.current_mtm_pnl - expectedMtm)).toBeLessThan(1e-6);
+
+    const spotPoint = res.points.reduce((best, p) =>
+      Math.abs(p.spot - 25600) < Math.abs(best.spot - 25600) ? p : best
+    );
+    expect(Math.abs(spotPoint.spot - 25600)).toBeLessThan(1e-6);
+    expect(Math.abs(spotPoint.target_pnl - expectedMtm)).toBeLessThan(1e-6);
+
+    // When all legs are closed (empty legs), current_mtm_pnl equals realizedPnl once (no double counting)
+    const closedRes = evaluatePayoff({
+      spot: 25600,
+      legs: [],
+      baseDtIso: baseDt,
+      targetSpot: 25600,
+      targetDtIso: baseDt,
+      ivShiftPct: 0,
+      realizedPnl: 1200,
+      includeCharges: false,
+      atmIv: 0.14,
+      r: 0,
+    });
+    expect(closedRes.current_mtm_pnl).toBe(1200);
+  });
 });
 

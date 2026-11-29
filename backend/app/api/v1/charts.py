@@ -229,7 +229,7 @@ async def get_intraday_mtm(
                 k_val = float(leg.strike or spot_c)
                 cur_px = px_map.get((leg.expiry, k_val, leg.option_type))
                 if cur_px is None:
-                    t_eff = max(time_to_expiry_years(ts_ist, leg.expiry), 1.0 / (365.0 * 24.0))
+                    t_eff = max(time_to_expiry_years(ts_ist, leg.expiry), 0.0)
                     g = greeks_black76_scalar(
                         fut_c, k_val, t_eff, max(leg.entry_iv, 0.10), leg.option_type, r=0.0
                     )

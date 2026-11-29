@@ -90,6 +90,32 @@ function findZeroCrossings(xs: Float64Array, ys: Float64Array): number[] {
   return roots;
 }
 
+function legMarketAnchor(
+  leg: QuantLeg,
+  baseSpot: number,
+  tBase: number,
+  tEval: number,
+  r = 0.0
+): number {
+  if (leg.current_price === null || leg.current_price === undefined || leg.current_price <= 0) {
+    return 0.0;
+  }
+  const baseFwd = Math.max(leg.forward_at_base ?? baseSpot, 0.01);
+  const modelAtBase =
+    leg.option_type === "FUT"
+      ? baseFwd
+      : greeksBlack76Scalar(
+          baseFwd,
+          leg.strike ?? baseSpot,
+          tBase,
+          Math.max(leg.entry_iv, 0.005),
+          leg.option_type,
+          r
+        ).price;
+  const scale = tBase > 1e-9 ? Math.min(1.0, Math.max(0.0, tEval / tBase)) : 0.0;
+  return (leg.current_price - modelAtBase) * scale;
+}
+
 function evaluateLegsAtDatetime(
   spotGrid: Float64Array,
   legs: QuantLeg[],
@@ -97,7 +123,8 @@ function evaluateLegsAtDatetime(
   baseIso: string,
   evalIso: string,
   ivShiftPct: number,
-  r = 0.0
+  r = 0.0,
+  anchorToMarket = false
 ): Float64Array {
   const n = spotGrid.length;
   const total = new Float64Array(n);
@@ -113,6 +140,7 @@ function evaluateLegsAtDatetime(
     const baseFwd = leg.forward_at_base ?? baseSpot;
     const basis = baseFwd - baseSpot;
     const basisScale = tBase > 1e-9 ? tEval / tBase : 0.0;
+    const anchor = anchorToMarket ? legMarketAnchor(leg, baseSpot, tBase, tEval, r) : 0.0;
 
     for (let i = 0; i < n; i++) {
       const f = spotGrid[i] + basis * basisScale;
@@ -121,14 +149,14 @@ function evaluateLegsAtDatetime(
 
     if (leg.option_type === "FUT") {
       for (let i = 0; i < n; i++) {
-        total[i] += signedQty * (fwdGrid[i] - leg.entry_price);
+        total[i] += signedQty * (fwdGrid[i] + anchor - leg.entry_price);
       }
     } else {
       const strike = leg.strike ?? baseSpot;
       const sigma = Math.max(leg.entry_iv + ivDelta, 0.005);
       priceBlack76GridInto(fwdGrid, strike, tEval, sigma, leg.option_type, legPrices, r);
       for (let i = 0; i < n; i++) {
-        total[i] += signedQty * (legPrices[i] - leg.entry_price);
+        total[i] += signedQty * (legPrices[i] + anchor - leg.entry_price);
       }
     }
   }
@@ -316,7 +344,8 @@ export function evaluatePayoff(input: EvaluatePayoffInput): PayoffEvaluation {
     baseDtIso,
     targetDtIso,
     ivShiftPct,
-    r
+    r,
+    true
   );
 
   for (let i = 0; i < grid.length; i++) {
@@ -362,9 +391,10 @@ export function evaluatePayoff(input: EvaluatePayoffInput): PayoffEvaluation {
     const basis = baseFwd - spot;
     const basisScale = tBase > 1e-9 ? tEval / tBase : 0.0;
     const fwd = Math.max(targetSpot + basis * basisScale, 0.01);
+    const anchor = legMarketAnchor(leg, spot, tBase, tEval, r);
 
     if (leg.option_type === "FUT") {
-      mtmTotal += signedQty * (fwd - leg.entry_price);
+      mtmTotal += signedQty * (fwd + anchor - leg.entry_price);
       netDelta += signedQty;
     } else {
       const g = greeksBlack76Scalar(
@@ -375,7 +405,7 @@ export function evaluatePayoff(input: EvaluatePayoffInput): PayoffEvaluation {
         leg.option_type,
         r
       );
-      mtmTotal += signedQty * (g.price - leg.entry_price);
+      mtmTotal += signedQty * (g.price + anchor - leg.entry_price);
       netDelta += signedQty * g.delta;
       netGamma += signedQty * g.gamma;
       netTheta += signedQty * g.theta;

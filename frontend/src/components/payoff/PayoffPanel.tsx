@@ -48,7 +48,7 @@ import { WhatIfControls } from "./WhatIfControls";
 function toQuantLeg(
   leg: StrategyLeg,
   spot: number,
-  activeQuote?: { iv: number; forward_price?: number | null }
+  activeQuote?: { iv: number; forward_price?: number | null; ltp?: number | null }
 ): QuantLeg {
   return {
     leg_id: leg.leg_id,
@@ -62,6 +62,10 @@ function toQuantLeg(
     entry_iv: activeQuote?.iv && activeQuote.iv > 0 ? activeQuote.iv : leg.entry_iv,
     strike: leg.strike ?? null,
     forward_at_base: activeQuote?.forward_price ?? spot,
+    current_price:
+      activeQuote?.ltp != null && activeQuote.ltp > 0
+        ? activeQuote.ltp
+        : leg.entry_price,
     enabled: leg.enabled,
     status: leg.status,
     exchange: leg.exchange ?? "NSE_FNO",
@@ -159,7 +163,16 @@ export function PayoffPanel() {
   const primaryLotSize = activeOpenLegs[0]?.lot_size ?? (lotSize > 0 ? lotSize : 65);
   const baseDtIso = asOfIso || new Date().toISOString();
   const effectiveSpot = spot > 0 ? spot : 24000;
-  const tradeDateStr = baseDtIso.slice(0, 10);
+  const tradeDateStr = useMemo(() => {
+    const ms = Date.parse(baseDtIso);
+    if (Number.isNaN(ms)) return baseDtIso.slice(0, 10);
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(ms));
+  }, [baseDtIso]);
 
   const quantLegs = useMemo(
     () =>
@@ -177,6 +190,17 @@ export function PayoffPanel() {
     );
   }, [activeOpenLegs, selectedChainExpiry]);
 
+  const clampedTargetDtIso = useMemo(() => {
+    const baseMs = Date.parse(baseDtIso);
+    const tgtMs = Date.parse(whatIf.targetDatetimeIso || baseDtIso);
+    if (Number.isNaN(baseMs) || Number.isNaN(tgtMs)) return baseDtIso;
+    const maxMs = nearestExpiry
+      ? Math.max(baseMs, Date.parse(`${nearestExpiry}T15:30:00+05:30`))
+      : baseMs + 30 * 86_400_000;
+    const clamped = Math.min(maxMs, Math.max(baseMs, tgtMs));
+    return new Date(clamped).toISOString();
+  }, [baseDtIso, whatIf.targetDatetimeIso, nearestExpiry]);
+
   const evaluation = useMemo(
     () =>
       evaluatePayoff({
@@ -184,12 +208,12 @@ export function PayoffPanel() {
         legs: quantLegs,
         baseDtIso,
         targetSpot: whatIf.targetSpot > 0 ? whatIf.targetSpot : effectiveSpot,
-        targetDtIso: whatIf.targetDatetimeIso || baseDtIso,
+        targetDtIso: clampedTargetDtIso,
         ivShiftPct: whatIf.ivShiftPct,
         realizedPnl,
         includeCharges,
       }),
-    [effectiveSpot, quantLegs, baseDtIso, whatIf, realizedPnl, includeCharges]
+    [effectiveSpot, quantLegs, baseDtIso, whatIf.targetSpot, clampedTargetDtIso, whatIf.ivShiftPct, realizedPnl, includeCharges]
   );
 
   const splitSeries = useMemo(
@@ -203,7 +227,7 @@ export function PayoffPanel() {
       spot: effectiveSpot,
       legs: quantLegs,
       baseDtIso,
-      targetDtIso: whatIf.targetDatetimeIso || baseDtIso,
+      targetDtIso: clampedTargetDtIso,
       ivShiftPct: whatIf.ivShiftPct,
       realizedPnl,
       includeCharges,
@@ -216,7 +240,7 @@ export function PayoffPanel() {
     effectiveSpot,
     quantLegs,
     baseDtIso,
-    whatIf.targetDatetimeIso,
+    clampedTargetDtIso,
     whatIf.ivShiftPct,
     realizedPnl,
     includeCharges,
@@ -233,7 +257,7 @@ export function PayoffPanel() {
       targetSpot: whatIf.targetSpot > 0 ? whatIf.targetSpot : effectiveSpot,
       legs: baseQuantLegs,
       baseDtIso,
-      targetDtIso: whatIf.targetDatetimeIso || baseDtIso,
+      targetDtIso: clampedTargetDtIso,
       ivShiftPct: whatIf.ivShiftPct,
       lotMultiplier,
     });
@@ -516,7 +540,7 @@ export function PayoffPanel() {
     }
 
     const activeQuantLegs = quantLegs.filter((l) => l.enabled && l.status === "OPEN");
-    const targetDtIso = whatIf.targetDatetimeIso || baseDtIso;
+    const targetDtIso = clampedTargetDtIso;
     const ivDelta = whatIf.ivShiftPct / 100.0;
 
     const seriesList: echarts.SeriesOption[] = [

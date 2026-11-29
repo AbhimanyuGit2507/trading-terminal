@@ -42,8 +42,7 @@ export function MetricsRibbon({
   hasOpenLegs,
 }: MetricsRibbonProps) {
   const totalMargin = margin?.total_margin ?? 0;
-  const totalCurrentPnl =
-    evaluation.current_mtm_pnl + (hasOpenLegs ? 0 : realizedPnl);
+  const totalCurrentPnl = evaluation.current_mtm_pnl;
 
   const maxProfitStr = !hasOpenLegs
     ? "—"
