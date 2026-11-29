@@ -17,6 +17,7 @@ import { ToastViewport } from "@/components/modals/ToastViewport";
 import { OptionChainFullPanel } from "@/components/option-chain/OptionChainFullPanel";
 import { OptionChainTable } from "@/components/option-chain/OptionChainTable";
 import { PayoffPanel } from "@/components/payoff/PayoffPanel";
+import { PortfolioPanel } from "@/components/portfolio/PortfolioPanel";
 import { SimulatorBar } from "@/components/simulator/SimulatorBar";
 import { MarketContextStrip } from "@/components/topbar/MarketContextStrip";
 import { TopBar } from "@/components/topbar/TopBar";
@@ -281,6 +282,12 @@ export function TerminalWorkspace() {
         {navMode === "charts" && (
           <div className="min-h-0 flex-1 overflow-hidden">
             <ChartsPanel />
+          </div>
+        )}
+
+        {navMode === "portfolio" && (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <PortfolioPanel />
           </div>
         )}
 

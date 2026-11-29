@@ -1,0 +1,165 @@
+import type { LegQuote, StrategyLeg, StrategyResponse } from "@/lib/api/types";
+
+export interface LegPortfolioMetrics {
+  leg: StrategyLeg;
+  signedQty: number;
+  ltp: number;
+  hasLiveQuote: boolean;
+  ivPct: number;
+  priceChangePct: number;
+  unrealizedPnl: number;
+  delta: number;
+  theta: number;
+  gamma: number;
+  vega: number;
+}
+
+export interface StrategyPortfolioMetrics {
+  strategy: StrategyResponse;
+  openLegs: LegPortfolioMetrics[];
+  closedCount: number;
+  unrealizedPnl: number;
+  realizedPnl: number;
+  totalPnl: number;
+  netDelta: number;
+  netTheta: number;
+  netGamma: number;
+  netVega: number;
+  liveQuoteCount: number;
+  isActive: boolean;
+}
+
+export interface PortfolioSummary {
+  totalStrategies: number;
+  activeStrategies: number;
+  includedStrategies: number;
+  openLegCount: number;
+  unrealizedPnl: number;
+  realizedPnl: number;
+  totalPnl: number;
+  netDelta: number;
+  netTheta: number;
+  netGamma: number;
+  netVega: number;
+}
+
+export function evaluateStrategyPortfolio(
+  strategy: StrategyResponse,
+  quotesByContract: Record<string, LegQuote>
+): StrategyPortfolioMetrics {
+  let unrealizedPnl = 0;
+  let netDelta = 0;
+  let netTheta = 0;
+  let netGamma = 0;
+  let netVega = 0;
+  let liveQuoteCount = 0;
+
+  const openLegs: LegPortfolioMetrics[] = [];
+
+  for (const leg of strategy.legs) {
+    if (!leg.enabled || leg.status !== "OPEN") continue;
+    const signedQty = leg.lots * leg.lot_size * (leg.side === "BUY" ? 1 : -1);
+    const quote = quotesByContract[leg.contract_id];
+    const hasLiveQuote = quote?.ltp != null && quote.ltp > 0;
+    const ltp = hasLiveQuote ? quote.ltp : leg.entry_price;
+    if (hasLiveQuote) liveQuoteCount += 1;
+
+    const legMtm = (ltp - leg.entry_price) * signedQty;
+    const priceChangePct =
+      leg.entry_price > 0 ? ((ltp - leg.entry_price) / leg.entry_price) * 100 : 0;
+
+    const delta =
+      (leg.option_type === "FUT" ? 1 : (quote?.delta ?? 0)) * signedQty;
+    const theta =
+      (leg.option_type === "FUT" ? 0 : (quote?.theta ?? 0)) * signedQty;
+    const gamma =
+      (leg.option_type === "FUT" ? 0 : (quote?.gamma ?? 0)) * signedQty;
+    const vega =
+      (leg.option_type === "FUT" ? 0 : (quote?.vega ?? 0)) * signedQty;
+
+    const ivPct =
+      leg.option_type === "FUT"
+        ? 0
+        : (quote?.iv != null && quote.iv > 0 ? quote.iv : leg.entry_iv) * 100;
+
+    unrealizedPnl += legMtm;
+    netDelta += delta;
+    netTheta += theta;
+    netGamma += gamma;
+    netVega += vega;
+
+    openLegs.push({
+      leg,
+      signedQty,
+      ltp,
+      hasLiveQuote,
+      ivPct,
+      priceChangePct,
+      unrealizedPnl: legMtm,
+      delta,
+      theta,
+      gamma,
+      vega,
+    });
+  }
+
+  const realizedPnl = Number(strategy.realized_pnl ?? 0);
+  const totalPnl = unrealizedPnl + realizedPnl;
+
+  return {
+    strategy,
+    openLegs,
+    closedCount: strategy.closed_legs.length,
+    unrealizedPnl,
+    realizedPnl,
+    totalPnl,
+    netDelta,
+    netTheta,
+    netGamma,
+    netVega,
+    liveQuoteCount,
+    isActive: openLegs.length > 0,
+  };
+}
+
+export function summarizePortfolio(
+  rows: StrategyPortfolioMetrics[],
+  includedIds: Set<string> | null
+): PortfolioSummary {
+  let activeStrategies = 0;
+  let includedStrategies = 0;
+  let openLegCount = 0;
+  let unrealizedPnl = 0;
+  let realizedPnl = 0;
+  let netDelta = 0;
+  let netTheta = 0;
+  let netGamma = 0;
+  let netVega = 0;
+
+  for (const row of rows) {
+    if (row.isActive) activeStrategies += 1;
+    if (includedIds && !includedIds.has(row.strategy.id)) continue;
+    includedStrategies += 1;
+    openLegCount += row.openLegs.length;
+    unrealizedPnl += row.unrealizedPnl;
+    realizedPnl += row.realizedPnl;
+    netDelta += row.netDelta;
+    netTheta += row.netTheta;
+    netGamma += row.netGamma;
+    netVega += row.netVega;
+  }
+
+  return {
+    totalStrategies: rows.length,
+    activeStrategies,
+    includedStrategies,
+    openLegCount,
+    unrealizedPnl,
+    realizedPnl,
+    totalPnl: unrealizedPnl + realizedPnl,
+    netDelta,
+    netTheta,
+    netGamma,
+    netVega,
+  };
+}

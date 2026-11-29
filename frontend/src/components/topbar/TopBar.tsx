@@ -25,6 +25,7 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
   { key: "backtest", label: "Backtest" },
   { key: "simulator", label: "Simulator" },
   { key: "builder", label: "Builder" },
+  { key: "portfolio", label: "Portfolio" },
   { key: "option_chain", label: "Option Chain" },
   { key: "charts", label: "Charts" },
 ];
