@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.deps import (
@@ -129,15 +130,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
 @app.middleware("http")
 async def detailed_request_logging_middleware(request: Request, call_next) -> Response:
     req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:8]
@@ -146,7 +138,7 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
     query = f"?{request.url.query}" if request.url.query else ""
     try:
         response: Response = await call_next(request)
-    except Exception:
+    except Exception as exc:
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         access_logger.exception(
             "req=%s %s %s%s -> 500 UNHANDLED ERROR (%.1fms)",
@@ -156,7 +148,11 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
             query,
             elapsed_ms,
         )
-        raise
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"Internal server error ({exc.__class__.__name__}): {exc}"},
+            headers={"X-Request-ID": req_id},
+        )
 
     elapsed_ms = (time.perf_counter() - start) * 1000.0
     response.headers["X-Request-ID"] = req_id
@@ -181,6 +177,15 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
     else:
         access_logger.info(line)
     return response
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")

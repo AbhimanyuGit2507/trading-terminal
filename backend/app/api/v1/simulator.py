@@ -6,6 +6,7 @@ import uuid
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -508,12 +509,19 @@ async def ingest_dhan_history(
         access_token=str(token_manager.access_token),
         parquet_dir=settings.parquet_data_dir,
     )
-    stats = await ingestor.ingest_range(
-        symbol=req.symbol,
-        from_date=req.from_date,
-        to_date=req.to_date,
-        expiry_flag=req.expiry_flag,
-    )
+    try:
+        stats = await ingestor.ingest_symbol(
+            symbol=req.symbol,
+            from_date=req.from_date,
+            to_date=req.to_date,
+            strikes_each_side=10,
+            expiry_flag=req.expiry_flag,
+        )
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"DhanHQ historical ingestion failed: {exc}",
+        ) from exc
     return HistoryIngestResponse(
         symbol=req.symbol,
         bars_written=stats.bars_written,

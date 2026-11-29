@@ -231,6 +231,8 @@ class DhanLiveMarketProvider:
         # Short TTL caches for Dhan REST calls so option chain & expiries stay fast & under rate limits
         self._expiry_cache: dict[str, tuple[float, list[ExpiryInfo]]] = {}
         self._rest_chain_cache: dict[tuple[str, date], tuple[float, MockChainData]] = {}
+        self._rest_chain_cooldown_until: dict[tuple[str, date], float] = {}
+        self._rest_chain_locks: dict[tuple[str, date], asyncio.Lock] = {}
         self._day_open_cache: dict[tuple[str, date], tuple[float, float]] = {}
 
         self.token_manager.register_reload_listener(self.hot_reload)
@@ -446,34 +448,41 @@ class DhanLiveMarketProvider:
         self, sym: str, chosen_expiry: date, now_ist: datetime
     ) -> MockChainData | None:
         cache_key = (sym, chosen_expiry)
-        now_mono = time.monotonic()
-        cached = self._rest_chain_cache.get(cache_key)
-        if cached and now_mono - cached[0] < 2.0:
-            return cached[1]
+        lock = self._rest_chain_locks.setdefault(cache_key, asyncio.Lock())
+        async with lock:
+            now_mono = time.monotonic()
+            cached = self._rest_chain_cache.get(cache_key)
+            if cached and now_mono - cached[0] < 3.5:
+                return cached[1]
+            if now_mono < self._rest_chain_cooldown_until.get(cache_key, 0.0):
+                return cached[1] if cached else None
 
-        headers = self._dhan_headers()
-        scrip_id = _UNDERLYING_SCRIP_ID.get(sym)
-        if not headers or not scrip_id:
-            return None
+            headers = self._dhan_headers()
+            scrip_id = _UNDERLYING_SCRIP_ID.get(sym)
+            if not headers or not scrip_id:
+                return None
 
-        try:
-            resp = await self._post_dhan(
-                DHAN_OPTION_CHAIN_URL,
-                headers,
-                {
-                    "UnderlyingScrip": scrip_id,
-                    "UnderlyingSeg": "IDX_I",
-                    "Expiry": chosen_expiry.isoformat(),
-                },
-            )
-        except httpx.HTTPError:
-            return cached[1] if cached else None
+            try:
+                resp = await self._post_dhan(
+                    DHAN_OPTION_CHAIN_URL,
+                    headers,
+                    {
+                        "UnderlyingScrip": scrip_id,
+                        "UnderlyingSeg": "IDX_I",
+                        "Expiry": chosen_expiry.isoformat(),
+                    },
+                )
+            except httpx.HTTPError:
+                return cached[1] if cached else None
 
-        if resp.status_code in (401, 403):
-            self.token_manager.mark_token_expired("Dhan /v2/optionchain rejected token (401/403).")
-            return None
-        if resp.status_code >= 400:
-            return cached[1] if cached else None
+            if resp.status_code in (401, 403):
+                self.token_manager.mark_token_expired("Dhan /v2/optionchain rejected token (401/403).")
+                return None
+            if resp.status_code == 429:
+                self._rest_chain_cooldown_until[cache_key] = time.monotonic() + 5.0
+                return cached[1] if cached else None
+            if resp.status_code >= 400:
+                return cached[1] if cached else None
 
         payload = resp.json()
         data = payload.get("data", payload) if isinstance(payload, dict) else {}

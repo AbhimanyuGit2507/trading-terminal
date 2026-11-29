@@ -101,3 +101,72 @@ async def test_disconnected_auto_mode_returns_empty_chain_without_dummy_data(tmp
     assert chain.spot == 0.0
     assert len(expiries) > 0
 
+
+def test_simulator_ingest_endpoint_calls_ingest_symbol_and_preserves_cors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.api.deps import get_historical_provider, get_token_manager
+    from app.main import app
+    from app.providers.parquet_hist import ParquetHistoricalProvider
+    from app.services.historical_ingestor import DhanRollingOptionIngestor, IngestionStats
+
+    mgr = DhanTokenManager()
+    mgr.client_id = "1107953419"
+    mgr.access_token = "live-jwt-tok"
+    mgr.expires_at = datetime.now(UTC) + timedelta(hours=12)
+
+    called: dict[str, object] = {}
+
+    async def _fake_ingest_symbol(
+        self: DhanRollingOptionIngestor,
+        symbol: str,
+        from_date: date,
+        to_date: date,
+        strikes_each_side: int = 15,
+        expiry_flag: str = "WEEK",
+    ) -> IngestionStats:
+        called.update(
+            {
+                "symbol": symbol,
+                "from_date": from_date,
+                "to_date": to_date,
+                "strikes_each_side": strikes_each_side,
+                "expiry_flag": expiry_flag,
+            }
+        )
+        return IngestionStats(
+            symbol=symbol,
+            bars_written=620,
+            files_written=1,
+            iv_backfilled=10,
+            requests_made=42,
+        )
+
+    monkeypatch.setattr(DhanRollingOptionIngestor, "ingest_symbol", _fake_ingest_symbol)
+    app.dependency_overrides[get_token_manager] = lambda: mgr
+    app.dependency_overrides[get_historical_provider] = lambda: ParquetHistoricalProvider(tmp_path)
+
+    try:
+        client = TestClient(app)
+        res = client.post(
+            "/api/v1/simulator/ingest",
+            headers={"Origin": "http://localhost:3000"},
+            json={
+                "symbol": "SENSEX",
+                "from_date": "2026-10-30",
+                "to_date": "2026-11-29",
+                "expiry_flag": "WEEK",
+            },
+        )
+        assert res.status_code == 200
+        assert res.headers.get("access-control-allow-origin") == "http://localhost:3000"
+        body = res.json()
+        assert body["bars_written"] == 620
+        assert called["symbol"] == "SENSEX"
+        assert called["strikes_each_side"] == 10
+    finally:
+        app.dependency_overrides.clear()
+
+

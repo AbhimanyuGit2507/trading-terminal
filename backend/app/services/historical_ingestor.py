@@ -339,7 +339,10 @@ class DhanRollingOptionIngestor:
                         resp.raise_for_status()
                     await asyncio.sleep(0.5 * (2**attempt))
                     continue
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    raise RuntimeError(
+                        f"Dhan /v2/charts/rollingoption HTTP {resp.status_code}: {resp.text[:250]}"
+                    )
                 return resp.json()  # type: ignore[no-any-return]
             except httpx.HTTPError:
                 if attempt == self._max_retries - 1:
