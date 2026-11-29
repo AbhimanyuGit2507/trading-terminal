@@ -1,8 +1,15 @@
 "use client";
 
 import * as echarts from "echarts";
-import { RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { RefreshCw, RotateCcw } from "lucide-react";
+import {
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { getOiProfile } from "@/lib/api/client";
 import type { OiProfileResponse } from "@/lib/api/types";
 import { formatCompactOi } from "@/lib/format";
@@ -19,9 +26,40 @@ export function OptionChainFullPanel() {
 
   const [profile, setProfile] = useState<OiProfileResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [splitPct, setSplitPct] = useState(58);
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const ivChartElRef = useRef<HTMLDivElement | null>(null);
   const ivChartRef = useRef<echarts.ECharts | null>(null);
+
+  const handleSplitStart = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const container = containerRef.current;
+    if (!container) return;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+
+    const onMove = (ev: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+      setSplitPct(Math.min(76, Math.max(28, Number(pct.toFixed(2)))));
+    };
+
+    const onUp = () => {
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }, []);
+
+  const handleResetZoom = useCallback(() => {
+    ivChartRef.current?.dispatchAction({ type: "restore" });
+  }, []);
 
   const refreshProfile = useCallback(async () => {
     setLoading(true);
@@ -74,7 +112,37 @@ export function OptionChainFullPanel() {
       {
         backgroundColor: "#0b0f17",
         animation: false,
-        grid: { left: 46, right: 48, top: 32, bottom: 28 },
+        grid: { left: 46, right: 48, top: 36, bottom: 28 },
+        toolbox: {
+          right: 6,
+          top: 0,
+          itemSize: 13,
+          iconStyle: { borderColor: "#94a3b8" },
+          emphasis: { iconStyle: { borderColor: "#2dd4bf" } },
+          feature: {
+            dataZoom: {
+              yAxisIndex: "all",
+              title: { zoom: "2D Box Zoom", back: "Undo Zoom" },
+            },
+            restore: { title: "Reset Zoom" },
+          },
+        },
+        dataZoom: [
+          {
+            type: "inside",
+            xAxisIndex: 0,
+            filterMode: "none",
+            zoomOnMouseWheel: true,
+            moveOnMouseMove: true,
+          },
+          {
+            type: "inside",
+            yAxisIndex: [0, 1],
+            filterMode: "none",
+            zoomOnMouseWheel: "shift",
+            moveOnMouseMove: true,
+          },
+        ],
         tooltip: {
           trigger: "axis",
           backgroundColor: "#0f172a",
@@ -148,11 +216,24 @@ export function OptionChainFullPanel() {
   }, [profile]);
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 divide-y divide-slate-800 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-      <div className="min-h-0 overflow-hidden lg:col-span-7">
+    <div
+      ref={containerRef}
+      style={{ "--pane-left-w": `${splitPct}%` } as CSSProperties}
+      className="flex h-full min-h-0 flex-col overflow-hidden lg:flex-row"
+    >
+      <div className="split-left-pane shrink-0 overflow-hidden border-b border-slate-800 lg:border-b-0">
         <OptionChainTable />
       </div>
-      <div className="flex min-h-0 flex-col overflow-hidden bg-[#111827] lg:col-span-5">
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize option chain and chart split"
+        title="Drag to resize width (double-click to reset)"
+        onPointerDown={handleSplitStart}
+        onDoubleClick={() => setSplitPct(58)}
+        className="hidden h-full w-1 shrink-0 cursor-col-resize touch-none bg-slate-800 transition-colors hover:bg-teal-500/80 active:bg-teal-400 lg:block"
+      />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#111827]">
         <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[#0e1523] px-3 py-1.5">
           <div>
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">
@@ -167,15 +248,26 @@ export function OptionChainFullPanel() {
               </strong>
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void refreshProfile()}
-            disabled={loading}
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:text-white"
-          >
-            <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              title="Reset 2D zoom (Scroll=X, Shift+Scroll=Y, or use 2D Box Zoom icon)"
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:text-white"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset Zoom
+            </button>
+            <button
+              type="button"
+              onClick={() => void refreshProfile()}
+              disabled={loading}
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:text-white"
+            >
+              <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+          </div>
         </div>
 
         <div className="min-h-0 w-full flex-1 bg-[#0b0f17]">
