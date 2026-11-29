@@ -634,7 +634,7 @@ wheels = [
 ]
 
 [[package]]
-name = "stockmock-backend"
+name = "tradefastly-backend"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
