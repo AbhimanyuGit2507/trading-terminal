@@ -158,7 +158,7 @@ export function TopBar() {
               <Activity className="h-4 w-4" />
             </div>
             <div>
-              <span className="text-sm font-bold tracking-tight text-white">StockMock</span>
+              <span className="text-sm font-bold tracking-tight text-white">TradeFastly</span>
               <span className="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-teal-300">
                 PRO F&amp;O
               </span>

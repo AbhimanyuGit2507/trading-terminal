@@ -1,10 +1,12 @@
 """Application settings and safety configuration."""
 
+import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -19,9 +21,14 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "StockMock Indian F&O Terminal API"
+    app_name: str = "TradeFastly Indian F&O Terminal API"
     app_version: str = "0.2.0"
     api_v1_prefix: str = "/api/v1"
+    environment: Literal["development", "production"] = "development"
+
+    # Single-user internal access protection (recommended for cloud deployments)
+    terminal_access_key: str = ""
+    credential_encryption_key: str = ""
 
     database_url: str = (
         "postgresql+asyncpg://stockmock:stockmock_dev@localhost:5434/stockmock"
@@ -61,7 +68,51 @@ class Settings(BaseSettings):
     dhan_client_id: str = ""
     dhan_access_token: str = ""
 
-    cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    cors_origins: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "https://tradefastly.vercel.app",
+    ]
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, value: object) -> object:
+        if isinstance(value, str):
+            trimmed = value.strip()
+            if not trimmed:
+                return []
+            if trimmed.startswith("["):
+                return json.loads(trimmed)
+            return [item.strip() for item in trimmed.split(",") if item.strip()]
+        return value
+
+    def normalized_database_url(self) -> tuple[str, bool]:
+        """Convert postgres:// / postgresql:// URLs to asyncpg and extract sslmode."""
+        raw = self.database_url.strip()
+        ssl_needed = False
+        if raw.startswith("postgres://"):
+            raw = "postgresql+asyncpg://" + raw[len("postgres://") :]
+        elif raw.startswith("postgresql://"):
+            raw = "postgresql+asyncpg://" + raw[len("postgresql://") :]
+
+        parsed = urlsplit(raw)
+        if parsed.query:
+            kept: list[tuple[str, str]] = []
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True):
+                if k.lower() == "sslmode":
+                    if v.lower() in ("require", "verify-ca", "verify-full", "prefer"):
+                        ssl_needed = True
+                else:
+                    kept.append((k, v))
+            raw = urlunsplit(
+                (parsed.scheme, parsed.netloc, parsed.path, urlencode(kept), parsed.fragment)
+            )
+
+        if not ssl_needed and parsed.hostname and (
+            parsed.hostname.endswith(".render.com") or "oregon-postgres" in parsed.hostname or "singapore-postgres" in parsed.hostname
+        ):
+            ssl_needed = True
+        return raw, ssl_needed
 
     def egress_proxy_status(self) -> tuple[str | None, str | None]:
         """Return (resolved_proxy_url, config_warning_or_error)."""

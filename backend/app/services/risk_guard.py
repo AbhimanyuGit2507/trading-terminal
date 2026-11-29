@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, time
@@ -75,6 +76,7 @@ class RiskGuardService:
         self.product_type: ProductType = "MARGIN"
         self.limit_buffer_ticks: int = 2
         self.last_net_mtm_inr: float = 0.0
+        self._mode_lock = asyncio.Lock()
 
     async def load_or_init(self, session: AsyncSession) -> RiskConfigModel:
         row = await session.get(RiskConfigModel, "global")
@@ -127,12 +129,17 @@ class RiskGuardService:
         await session.commit()
         return row
 
-    async def count_trades_today(self, session: AsyncSession) -> int:
+    async def count_trades_today(
+        self, session: AsyncSession, env: Literal["SANDBOX", "LIVE"] | None = None
+    ) -> int:
         today_start_ist = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
         stmt = select(func.count(LiveOrderModel.id)).where(
             LiveOrderModel.slice_index <= 1,
             LiveOrderModel.executed_at >= today_start_ist,
+            LiveOrderModel.status != "REJECTED",
         )
+        if env is not None:
+            stmt = stmt.where(LiveOrderModel.environment == env)
         return int((await session.execute(stmt)).scalar_one() or 0)
 
     async def get_state(self, session: AsyncSession) -> RiskStateResponse:
@@ -176,19 +183,20 @@ class RiskGuardService:
         target_mode: ExecutionMode,
         confirmed: bool,
     ) -> RiskStateResponse:
-        if target_mode == "DHAN_LIVE" and not confirmed:
-            raise RiskLimitError(
-                "Switching to DHAN_LIVE real-money mode requires explicit user confirmation."
-            )
-        if target_mode in ("DHAN_SANDBOX", "DHAN_LIVE") and (
-            not self._tokens.client_id or not self._tokens.access_token or self._tokens.token_expired
-        ):
-            raise RiskLimitError(
-                f"Cannot switch to {target_mode}: connect a valid DhanHQ daily token first."
-            )
-        self.active_execution_mode = target_mode
-        await self._sync_row(session)
-        return await self.get_state(session)
+        async with self._mode_lock:
+            if target_mode == "DHAN_LIVE" and not confirmed:
+                raise RiskLimitError(
+                    "Switching to DHAN_LIVE real-money mode requires explicit user confirmation."
+                )
+            if target_mode in ("DHAN_SANDBOX", "DHAN_LIVE") and (
+                not self._tokens.client_id or not self._tokens.access_token or self._tokens.token_expired
+            ):
+                raise RiskLimitError(
+                    f"Cannot switch to {target_mode}: connect a valid DhanHQ daily token first."
+                )
+            self.active_execution_mode = target_mode
+            await self._sync_row(session)
+            return await self.get_state(session)
 
     async def validate_pre_trade(
         self,
@@ -214,7 +222,7 @@ class RiskGuardService:
                 f"Open lots cap exceeded: {total_order_lots} lots > max_open_lots={self.max_open_lots}."
             )
 
-        trades_today = await self.count_trades_today(session)
+        trades_today = await self.count_trades_today(session, env=env)
         if trades_today >= self.max_daily_trades:
             raise RiskLimitError(
                 f"Daily trade limit reached: {trades_today} >= max_daily_trades={self.max_daily_trades}."
@@ -253,8 +261,17 @@ class RiskGuardService:
             est_margin = await self._margin.estimate_margin(
                 legs=payoff_legs, spot=chain.spot, as_of=eval_dt
             )
-            funds = await fund_fetcher(env)
+            try:
+                funds = await fund_fetcher(env)
+            except Exception as exc:
+                if env == "SANDBOX":
+                    logger.warning("Sandbox fundlimit check skipped (%s)", exc)
+                    return
+                raise
             if funds.available_balance < est_margin.total_margin:
+                if env == "SANDBOX" and funds.available_balance <= 0:
+                    logger.warning("Sandbox returned ₹0 balance; skipping strict margin block.")
+                    return
                 raise RiskLimitError(
                     f"Insufficient Dhan funds: available ₹{funds.available_balance:,.2f} "
                     f"< required margin ₹{est_margin.total_margin:,.2f}."

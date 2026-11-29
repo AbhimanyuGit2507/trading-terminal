@@ -7,7 +7,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.config import get_settings
 
 _settings = get_settings()
-engine = create_async_engine(_settings.database_url, echo=False, pool_pre_ping=True)
+_db_url, _db_ssl = _settings.normalized_database_url()
+_connect_args = {"ssl": "require"} if _db_ssl else {}
+engine = create_async_engine(
+    _db_url,
+    echo=False,
+    pool_pre_ping=True,
+    connect_args=_connect_args,
+)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 

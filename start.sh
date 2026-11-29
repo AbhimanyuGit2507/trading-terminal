@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# StockMock Indian F&O Terminal — 10/10 Smart Local Runner & Live Observability
+# TradeFastly Indian F&O Terminal — 10/10 Smart Local Runner & Live Observability
 # ==============================================================================
 # Starts PostgreSQL, runs migrations, seeds Parquet simulator data if empty,
 # launches FastAPI (port 8000) + Next.js (port 3000), bridges UI & WS telemetry,
@@ -159,7 +159,7 @@ cleanup() {
 trap cleanup INT TERM EXIT
 
 # --- Pre-Flight & Environment -------------------------------------------------
-log_step "BOOT" "${C_CYAN}" "StockMock F&O Terminal — Smart Orchestrator starting in ${ROOT_DIR}"
+log_step "BOOT" "${C_CYAN}" "TradeFastly F&O Terminal — Smart Orchestrator starting in ${ROOT_DIR}"
 
 if [[ ! -f "${ROOT_DIR}/.env" ]]; then
   cp "${ROOT_DIR}/.env.example" "${ROOT_DIR}/.env"

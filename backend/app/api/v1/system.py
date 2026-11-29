@@ -6,14 +6,46 @@ import logging
 from datetime import UTC, datetime
 
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 
 from app.core.config import get_settings
 from app.core.network import create_dhan_httpx_client
-from app.schemas.domain import ClientLogEventRequest, ClientLogEventResponse, EgressIpResponse
+from app.core.security import auth_rate_limiter, is_auth_required, verify_terminal_key
+from app.schemas.domain import (
+    AuthStatusResponse,
+    AuthVerifyRequest,
+    AuthVerifyResponse,
+    ClientLogEventRequest,
+    ClientLogEventResponse,
+    EgressIpResponse,
+)
 
 router = APIRouter(prefix="/system", tags=["system"])
 ui_logger = logging.getLogger("app.ui")
+
+
+@router.get("/auth-status", response_model=AuthStatusResponse)
+async def get_auth_status() -> AuthStatusResponse:
+    settings = get_settings()
+    return AuthStatusResponse(
+        auth_required=is_auth_required(),
+        environment=settings.environment,
+    )
+
+
+@router.post("/auth-verify", response_model=AuthVerifyResponse)
+async def verify_auth(req: AuthVerifyRequest, request: Request) -> AuthVerifyResponse:
+    client_ip = request.client.host if request.client else "unknown"
+    if auth_rate_limiter.is_blocked(client_ip):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many invalid passcode attempts. Wait 60 seconds and retry.",
+        )
+    if not verify_terminal_key(req.key):
+        auth_rate_limiter.record_failure(client_ip)
+        raise HTTPException(status_code=401, detail="Invalid terminal passcode")
+    auth_rate_limiter.reset(client_ip)
+    return AuthVerifyResponse(authenticated=True)
 
 
 @router.get("/egress-ip", response_model=EgressIpResponse)

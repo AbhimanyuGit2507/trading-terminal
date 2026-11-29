@@ -583,6 +583,19 @@ class ClientLogEventResponse(BaseModel):
     accepted: bool = True
 
 
+class AuthStatusResponse(BaseModel):
+    auth_required: bool
+    environment: Literal["development", "production"] = "development"
+
+
+class AuthVerifyRequest(BaseModel):
+    key: str = Field(min_length=1, max_length=256)
+
+
+class AuthVerifyResponse(BaseModel):
+    authenticated: bool
+
+
 class HistoryIngestRequest(BaseModel):
     symbol: IndexSymbol
     from_date: date

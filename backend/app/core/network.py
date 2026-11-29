@@ -20,3 +20,4 @@ def create_dhan_httpx_client(**kwargs: Any) -> httpx.AsyncClient:
     if proxy and "proxy" not in kwargs:
         kwargs["proxy"] = proxy
     return httpx.AsyncClient(**kwargs)
+

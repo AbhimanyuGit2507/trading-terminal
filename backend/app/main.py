@@ -38,6 +38,7 @@ from app.api.v1 import (
 from app.api.ws import router as ws_router
 from app.core.config import get_settings
 from app.core.logging_config import configure_logging
+from app.core.security import is_auth_required, verify_terminal_key
 from app.db.session import AsyncSessionLocal, engine, get_db_session
 from app.providers.dhan_broker import DhanBrokerError, resolve_dhan_env
 from app.services.dhan_auth import DhanAuthError
@@ -90,6 +91,10 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     monitor_task: asyncio.Task[None] | None = None
 
     if get_db_session not in app_instance.dependency_overrides:
+        from pathlib import Path
+
+        Path(settings.parquet_data_dir).mkdir(parents=True, exist_ok=True)
+        Path(settings.scrip_master_cache_path).parent.mkdir(parents=True, exist_ok=True)
         try:
             async with AsyncSessionLocal() as session:
                 await token_mgr.load_on_startup(session)
@@ -133,12 +138,31 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         await engine.dispose()
 
 
+_is_prod = settings.environment == "production"
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
-    openapi_url=f"{settings.api_v1_prefix}/openapi.json",
+    openapi_url=None if _is_prod else f"{settings.api_v1_prefix}/openapi.json",
+    docs_url=None if _is_prod else "/docs",
+    redoc_url=None if _is_prod else "/redoc",
     lifespan=lifespan,
 )
+
+_PUBLIC_API_PATHS = {
+    f"{settings.api_v1_prefix}/system/auth-status",
+    f"{settings.api_v1_prefix}/system/auth-verify",
+}
+
+
+def _extract_terminal_key(request: Request) -> str | None:
+    hdr = request.headers.get("X-Terminal-Key")
+    if hdr:
+        return hdr
+    auth = request.headers.get("Authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return None
+
 
 @app.middleware("http")
 async def detailed_request_logging_middleware(request: Request, call_next) -> Response:
@@ -146,6 +170,20 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
     start = time.perf_counter()
     path = request.url.path
     query = f"?{request.url.query}" if request.url.query else ""
+
+    if (
+        request.method != "OPTIONS"
+        and path.startswith(settings.api_v1_prefix)
+        and path not in _PUBLIC_API_PATHS
+        and is_auth_required()
+        and not verify_terminal_key(_extract_terminal_key(request))
+    ):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Terminal authentication required"},
+            headers={"X-Request-ID": req_id},
+        )
+
     try:
         response: Response = await call_next(request)
     except Exception as exc:
@@ -158,9 +196,14 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
             query,
             elapsed_ms,
         )
+        detail = (
+            f"Internal server error (ref={req_id})"
+            if settings.environment == "production"
+            else f"Internal server error ({exc.__class__.__name__}): {exc}"
+        )
         return JSONResponse(
             status_code=500,
-            content={"detail": f"Internal server error ({exc.__class__.__name__}): {exc}"},
+            content={"detail": detail},
             headers={"X-Request-ID": req_id},
         )
 

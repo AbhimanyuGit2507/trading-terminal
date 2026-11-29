@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "StockMock Terminal — Indian F&O Strategy Builder, Simulator & Backtester",
+  title: "TradeFastly — Indian F&O Strategy Builder, Simulator & Backtester",
   description:
     "Zero-lag Dark Mode Indian F&O Backtester, Simulator, Option Chain, Charts & Strategy Builder for NIFTY, BANKNIFTY, FINNIFTY, and SENSEX.",
 };

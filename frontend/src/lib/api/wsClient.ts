@@ -1,8 +1,16 @@
+import { getTerminalKey } from "@/lib/auth";
 import { logUiEvent } from "@/lib/devLogger";
 import type { IndexSymbol, WsSubscribeMessage, WsTickFrame } from "./types";
 
 const DEFAULT_WS_URL =
   process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/api/v1/ws/stream";
+
+function buildWsUrl(): string {
+  const token = getTerminalKey();
+  if (!token) return DEFAULT_WS_URL;
+  const sep = DEFAULT_WS_URL.includes("?") ? "&" : "?";
+  return `${DEFAULT_WS_URL}${sep}token=${encodeURIComponent(token)}`;
+}
 
 export type WsConnectionStatus = "disconnected" | "connecting" | "connected";
 
@@ -37,7 +45,7 @@ export class MarketStreamClient {
     }
 
     this.opts.onStatusChange("connecting");
-    const ws = new WebSocket(DEFAULT_WS_URL);
+    const ws = new WebSocket(buildWsUrl());
     this.ws = ws;
 
     ws.onopen = () => {
@@ -60,11 +68,11 @@ export class MarketStreamClient {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (evt) => {
       this.stopFlushLoop();
       this.ws = null;
       this.opts.onStatusChange("disconnected");
-      if (!this.closedByCaller) {
+      if (!this.closedByCaller && evt.code !== 4401) {
         logUiEvent("WS", "Stream disconnected — retrying in 1.5s", "warn");
         this.reconnectTimer = setTimeout(() => this.connect(), 1500);
       }

@@ -93,6 +93,7 @@ class DhanExecutionProvider:
         self._http_client = http_client
         self._poll_timeout_s = poll_timeout_s
         self._poll_interval_s = poll_interval_s
+        self._exec_lock = asyncio.Lock()
 
     def _auth_headers(self) -> tuple[str, dict[str, str]]:
         cid = self._tokens.client_id
@@ -366,6 +367,15 @@ class DhanExecutionProvider:
         return norm_status, broker_order_id, fill_px, oms_err, is_super
 
     async def execute_orders(
+        self,
+        session: AsyncSession,
+        req: BatchOrderRequest,
+        idempotency_key: UUID,
+    ) -> ExecutionResultSchema:
+        async with self._exec_lock:
+            return await self._execute_orders_locked(session, req, idempotency_key)
+
+    async def _execute_orders_locked(
         self,
         session: AsyncSession,
         req: BatchOrderRequest,

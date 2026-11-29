@@ -79,3 +79,4 @@ async def test_egress_ip_endpoint_surfaces_missing_proxy_password(
         assert "STATIC_EGRESS_PROXY_PASSWORD" in resp.error
     finally:
         get_settings.cache_clear()
+

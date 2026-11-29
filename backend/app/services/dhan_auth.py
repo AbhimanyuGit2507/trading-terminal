@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.calendar import IST
 from app.core.config import get_settings
 from app.core.network import create_dhan_httpx_client
+from app.core.security import decrypt_secret, encrypt_secret
 from app.db.models import BrokerCredentialModel
 from app.schemas.domain import DhanStatusResponse, FeedStatus
 
@@ -87,15 +88,16 @@ class DhanTokenManager:
         stmt = select(BrokerCredentialModel).where(BrokerCredentialModel.broker == "DHAN")
         row = (await session.execute(stmt)).scalar_one_or_none()
         if row is not None and row.access_token:
+            decrypted_token = decrypt_secret(row.access_token)
             exp_utc = _as_utc(row.expires_at)
             self.client_id = row.client_id
-            self.access_token = row.access_token
+            self.access_token = decrypted_token or None
             self.account_name = row.account_name
             self.ucc = row.ucc
             self.expires_at = exp_utc
             self.force_mock_override = False
             self.token_expired = bool(
-                exp_utc is not None and exp_utc <= datetime.now(UTC)
+                not decrypted_token or (exp_utc is not None and exp_utc <= datetime.now(UTC))
             )
             self.last_message = "Loaded persisted Dhan token from PostgreSQL."
         else:
@@ -120,11 +122,12 @@ class DhanTokenManager:
     ) -> None:
         stmt = select(BrokerCredentialModel).where(BrokerCredentialModel.broker == "DHAN")
         row = (await session.execute(stmt)).scalar_one_or_none()
+        encrypted_token = encrypt_secret(access_token)
         if row is None:
             row = BrokerCredentialModel(
                 broker="DHAN",
                 client_id=client_id,
-                access_token=access_token,
+                access_token=encrypted_token,
                 account_name=account_name,
                 ucc=ucc,
                 expires_at=expires_at,
@@ -132,7 +135,7 @@ class DhanTokenManager:
             session.add(row)
         else:
             row.client_id = client_id
-            row.access_token = access_token
+            row.access_token = encrypted_token
             row.account_name = account_name
             row.ucc = ucc
             row.expires_at = expires_at

@@ -1,3 +1,4 @@
+import { clearTerminalKey, getTerminalKey } from "@/lib/auth";
 import { logUiEvent } from "@/lib/devLogger";
 import type {
   AvailableDatesResponse,
@@ -44,12 +45,14 @@ const API_BASE =
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const started = typeof performance !== "undefined" ? performance.now() : 0;
+  const termKey = getTerminalKey();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
       headers: {
         "Content-Type": "application/json",
+        ...(termKey ? { "X-Terminal-Key": termKey } : {}),
         ...(init?.headers ?? {}),
       },
       cache: "no-store",
@@ -67,6 +70,12 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
   const elapsedMs = typeof performance !== "undefined" ? performance.now() - started : 0;
   if (!res.ok) {
+    if (res.status === 401 && !path.endsWith("/system/auth-verify")) {
+      clearTerminalKey();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("tradefastly-auth-required"));
+      }
+    }
     let message = `HTTP ${res.status}`;
     try {
       const errBody = await res.json();
@@ -347,6 +356,36 @@ export function getIntradayMtm(
   return apiFetch<IntradayMtmResponse>("/api/v1/charts/intraday-mtm", {
     method: "POST",
     body: JSON.stringify(req),
+  });
+}
+
+export async function pingBackendHealth(timeoutMs = 8000): Promise<boolean> {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(`${API_BASE}/health`, {
+      cache: "no-store",
+      signal: controller?.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export function getAuthStatus(): Promise<{
+  auth_required: boolean;
+  environment: "development" | "production";
+}> {
+  return apiFetch("/api/v1/system/auth-status");
+}
+
+export function verifyTerminalPasscode(key: string): Promise<{ authenticated: boolean }> {
+  return apiFetch("/api/v1/system/auth-verify", {
+    method: "POST",
+    body: JSON.stringify({ key }),
   });
 }
 

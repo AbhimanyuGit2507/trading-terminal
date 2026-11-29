@@ -1,3 +1,5 @@
+import { getTerminalKey, isBackendReadyForLogs } from "@/lib/auth";
+
 export type ClientLogLevel = "debug" | "info" | "warn" | "error";
 
 const API_BASE =
@@ -34,10 +36,16 @@ export function logUiEvent(
     console.info(`%c[${scope}]%c ${message}`, style, "color:inherit", meta ?? "");
   }
 
+  if (!isBackendReadyForLogs()) return;
+
   try {
+    const termKey = getTerminalKey();
     void fetch(`${API_BASE}/api/v1/system/client-log`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(termKey ? { "X-Terminal-Key": termKey } : {}),
+      },
       body: JSON.stringify({
         level,
         scope,

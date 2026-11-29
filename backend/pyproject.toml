@@ -1,5 +1,5 @@
 [project]
-name = "stockmock-backend"
+name = "tradefastly-backend"
 version = "0.1.0"
 description = "Indian F&O Strategy Builder & Option Simulator Backend"
 requires-python = ">=3.12,<3.14"

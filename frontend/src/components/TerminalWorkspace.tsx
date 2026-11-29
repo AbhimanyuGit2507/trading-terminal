@@ -12,6 +12,7 @@ import { OrdersDrawer } from "@/components/modals/OrdersDrawer";
 import { PartialExitDialog } from "@/components/modals/PartialExitDialog";
 import { SafetyGuardModals } from "@/components/modals/SafetyGuardModals";
 import { StrategiesDrawer } from "@/components/modals/StrategiesDrawer";
+import { TerminalAuthGate } from "@/components/modals/TerminalAuthGate";
 import { ToastViewport } from "@/components/modals/ToastViewport";
 import { OptionChainFullPanel } from "@/components/option-chain/OptionChainFullPanel";
 import { OptionChainTable } from "@/components/option-chain/OptionChainTable";
@@ -21,6 +22,7 @@ import { MarketContextStrip } from "@/components/topbar/MarketContextStrip";
 import { TopBar } from "@/components/topbar/TopBar";
 import { getDhanStatus, getInstruments } from "@/lib/api/client";
 import { MarketStreamClient } from "@/lib/api/wsClient";
+import { useBackendStore } from "@/stores/backendStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -46,6 +48,13 @@ export function TerminalWorkspace() {
   const builderHeightPct = useUiStore((s) => s.builderHeightPct);
   const setLeftWidthPct = useUiStore((s) => s.setLeftWidthPct);
   const setBuilderHeightPct = useUiStore((s) => s.setBuilderHeightPct);
+
+  const backendPhase = useBackendStore((s) => s.phase);
+  const ensureBackendAwakeAndAuthed = useBackendStore(
+    (s) => s.ensureBackendAwakeAndAuthed
+  );
+  const startKeepAlive = useBackendStore((s) => s.startKeepAlive);
+  const markLocked = useBackendStore((s) => s.markLocked);
 
   const wsRef = useRef<MarketStreamClient | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
@@ -117,9 +126,21 @@ export function TerminalWorkspace() {
     [legs]
   );
 
-  // Enforce Dark Mode + initial backend bootstrap
+  // Enforce Dark Mode + backend wake-up / single-user auth check
   useEffect(() => {
     applyThemeToDocument();
+    void ensureBackendAwakeAndAuthed();
+
+    const onAuthReq = () => markLocked();
+    window.addEventListener("tradefastly-auth-required", onAuthReq);
+    return () => {
+      window.removeEventListener("tradefastly-auth-required", onAuthReq);
+    };
+  }, [ensureBackendAwakeAndAuthed, markLocked]);
+
+  // Bootstrap stores & maintain Render free-tier keep-alive while tab is open
+  useEffect(() => {
+    if (backendPhase !== "ready") return;
     let mounted = true;
     const risk = useRiskStore.getState();
 
@@ -145,14 +166,18 @@ export function TerminalWorkspace() {
       })
       .catch(() => undefined);
 
+    const stopKeepAlive = startKeepAlive();
+
     return () => {
       mounted = false;
+      stopKeepAlive();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [backendPhase]);
 
   // Poll Dhan status & Risk state periodically when live or connected
   useEffect(() => {
+    if (backendPhase !== "ready") return;
     const timer = setInterval(() => {
       void getDhanStatus()
         .then((st) => setDhanStatus(st))
@@ -160,11 +185,11 @@ export function TerminalWorkspace() {
       void useRiskStore.getState().loadRiskState();
     }, 30_000);
     return () => clearInterval(timer);
-  }, [setDhanStatus]);
+  }, [backendPhase, setDhanStatus]);
 
-  // Coalesced WebSocket stream (only outside Simulator historical replay)
+  // Coalesced WebSocket stream (only outside Simulator historical replay and after ready)
   useEffect(() => {
-    if (simMode === "simulator") {
+    if (backendPhase !== "ready" || simMode === "simulator") {
       if (wsRef.current) {
         wsRef.current.disconnect();
         wsRef.current = null;
@@ -194,7 +219,7 @@ export function TerminalWorkspace() {
       ? activeLegContractsKey.split("|")
       : [];
     wsRef.current.subscribe(symbol, selectedChainExpiry || null, contracts);
-  }, [simMode, symbol, selectedChainExpiry, activeLegContractsKey]);
+  }, [backendPhase, simMode, symbol, selectedChainExpiry, activeLegContractsKey]);
 
   // Zero-overhead Simulator keyboard shortcuts (Space = Play/Pause, Arrows = ±5m)
   useEffect(() => {
@@ -331,6 +356,7 @@ export function TerminalWorkspace() {
       <LiveConfirmModal />
       <SafetyGuardModals />
       <ToastViewport />
+      <TerminalAuthGate />
     </div>
   );
 }

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from app.api.deps import get_market_provider
 from app.core.config import get_settings
+from app.core.security import is_auth_required, verify_terminal_key
 from app.providers.base import MarketDataProvider
 from app.schemas.domain import IndexSymbol, WsSubscribeMessage, WsTickFrameSchema
 
@@ -23,8 +24,12 @@ router = APIRouter(tags=["ws"])
 async def websocket_stream(
     websocket: WebSocket,
     interval_ms: int | None = Query(default=None, ge=20, le=5000),
+    token: str | None = Query(default=None),
     provider: MarketDataProvider = Depends(get_market_provider),
 ) -> None:
+    if is_auth_required() and not verify_terminal_key(token):
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
     await websocket.accept()
     settings = get_settings()
     cadence_sec = (interval_ms if interval_ms is not None else settings.ws_tick_interval_ms) / 1000.0
