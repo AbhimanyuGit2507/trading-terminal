@@ -164,4 +164,55 @@ describe("Audit Regression Fixes", () => {
     expect(rows.some((r) => r.isCurrentSpot)).toBe(true);
     expect(rows.some((r) => r.isBreakeven)).toBe(true);
   });
+
+  it("loadSavedStrategy restores saved preset legs, multiplier, realized P&L, and noticeSeq", () => {
+    const loadChainSpy = vi
+      .spyOn(useMarketStore.getState(), "loadChain")
+      .mockResolvedValue({} as never);
+    const refreshQuotesSpy = vi
+      .spyOn(useMarketStore.getState(), "refreshActiveLegQuotes")
+      .mockResolvedValue(undefined);
+
+    useStrategyStore.getState().loadSavedStrategy({
+      id: "saved-xyz",
+      name: "xyz",
+      symbol: "BANKNIFTY",
+      mode: "builder",
+      legs: [
+        {
+          leg_id: "leg-1",
+          contract_id: "NSE_FNO:BANKNIFTY:2026-12-24:52000:CE",
+          symbol: "BANKNIFTY",
+          exchange: "NSE_FNO",
+          expiry: "2026-12-24",
+          strike: 52000,
+          option_type: "CE",
+          side: "SELL",
+          lots: 2,
+          lot_size: 30,
+          entry_price: 240,
+          entry_iv: 0.16,
+          enabled: true,
+          status: "OPEN",
+        },
+      ],
+      closed_legs: [],
+      realized_pnl: "450",
+      metadata: { lot_multiplier: 3 },
+      created_at: "2026-12-01T10:00:00Z",
+      updated_at: "2026-12-01T10:00:00Z",
+    });
+
+    const next = useStrategyStore.getState();
+    expect(next.strategyId).toBe("saved-xyz");
+    expect(next.strategyName).toBe("xyz");
+    expect(next.lotMultiplier).toBe(3);
+    expect(next.realizedPnl).toBe(450);
+    expect(next.noticeSeq).toBe(1);
+    expect(next.lastExecutionNotice).toContain("xyz");
+    expect(loadChainSpy).toHaveBeenCalledWith("BANKNIFTY");
+    expect(refreshQuotesSpy).toHaveBeenCalledWith([
+      "NSE_FNO:BANKNIFTY:2026-12-24:52000:CE",
+    ]);
+  });
 });

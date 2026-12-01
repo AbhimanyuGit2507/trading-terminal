@@ -757,15 +757,20 @@ export const useStrategyStore = create<StrategyState>()(
       const metaMult = Number(
         (saved.metadata as Record<string, unknown> | undefined)?.lot_multiplier ?? 1
       );
-      set({
+      set((state) => ({
         strategyId: saved.id,
         strategyName: saved.name,
         legs: saved.legs ?? [],
         closedLegs: saved.closed_legs ?? [],
         realizedPnl: Number(saved.realized_pnl ?? 0),
         lotMultiplier: Number.isFinite(metaMult) && metaMult >= 1 ? Math.floor(metaMult) : 1,
+        noticeSeq: state.noticeSeq + 1,
         lastExecutionNotice: `Loaded "${saved.name}"`,
-      });
+      }));
+      const market = useMarketStore.getState();
+      if (saved.symbol && saved.symbol !== market.symbol) {
+        void market.loadChain(saved.symbol);
+      }
       const cids = (saved.legs ?? []).map((l) => l.contract_id);
       if (cids.length > 0) {
         void useMarketStore.getState().refreshActiveLegQuotes(cids);

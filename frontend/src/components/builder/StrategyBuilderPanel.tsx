@@ -7,6 +7,7 @@ import {
   Copy,
   Eraser,
   FastForward,
+  FolderOpen,
   Minus,
   MoreVertical,
   Play,
@@ -17,17 +18,20 @@ import {
   Sparkles,
   Square,
   Trash2,
+  X,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createStrategy,
+  deleteStrategy,
   executeOrders,
   getBatchQuotes,
   getOptionChain,
+  listStrategies,
   updateStrategy,
 } from "@/lib/api/client";
-import type { OptionSide, StrategyLeg } from "@/lib/api/types";
+import type { OptionSide, StrategyLeg, StrategyResponse } from "@/lib/api/types";
 import { formatInr, formatPnl, formatShortExpiry } from "@/lib/format";
 import { normalizeEntryIv, quoteIvToDecimal } from "@/lib/quant";
 import {
@@ -35,6 +39,7 @@ import {
   type PresetKey,
   STRATEGY_PRESETS,
 } from "@/lib/presets";
+import { useBackendStore } from "@/stores/backendStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
@@ -108,10 +113,34 @@ export function StrategyBuilderPanel() {
   const presetsOpen = useUiStore((s) => s.presetsOpen);
   const togglePresetsOpen = useUiStore((s) => s.togglePresetsOpen);
 
+  const backendPhase = useBackendStore((s) => s.phase);
+
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingPreset, setIsLoadingPreset] = useState(false);
+  const [savedStrategies, setSavedStrategies] = useState<StrategyResponse[]>([]);
+  const [loadingSaved, setLoadingSaved] = useState(false);
+  const [savedOriginName, setSavedOriginName] = useState("");
   const [showClosed, setShowClosed] = useState(false);
   const [legMenu, setLegMenu] = useState<LegContextMenuState | null>(null);
+
+  const fetchSavedStrategies = useCallback(async () => {
+    if (backendPhase !== "ready") return;
+    setLoadingSaved(true);
+    try {
+      const rows = await listStrategies();
+      setSavedStrategies(rows);
+    } catch {
+      // ignore background fetch errors; user can retry via Refresh button
+    } finally {
+      setLoadingSaved(false);
+    }
+  }, [backendPhase]);
+
+  useEffect(() => {
+    if (backendPhase === "ready") {
+      void fetchSavedStrategies();
+    }
+  }, [backendPhase, presetsOpen, fetchSavedStrategies]);
 
   const isSim = workspaceMode === "simulator" || navMode === "simulator";
   const isRealBrokerMode =
@@ -210,8 +239,9 @@ export function StrategyBuilderPanel() {
     if (legs.length === 0 && closedLegs.length === 0) return;
     setIsSaving(true);
     try {
+      const trimmedName = strategyName.trim() || `${symbol} Strategy`;
       const payload = {
-        name: strategyName.trim() || `${symbol} Strategy`,
+        name: trimmedName,
         symbol,
         mode: (navMode === "simulator" ? "simulator" : "builder") as
           | "builder"
@@ -221,17 +251,40 @@ export function StrategyBuilderPanel() {
         realized_pnl: realizedPnl,
         metadata: { saved_from: navMode, lot_multiplier: lotMultiplier },
       };
-      const saved = strategyId
+      const isUpdatingSame = Boolean(strategyId && trimmedName === savedOriginName);
+      const saved = isUpdatingSame && strategyId
         ? await updateStrategy(strategyId, payload)
         : await createStrategy(payload);
+      setSavedOriginName(saved.name);
       loadSavedStrategy(saved);
-      setLastExecutionNotice(`Saved "${saved.name}" to PostgreSQL`);
+      setSavedStrategies((prev) => [saved, ...prev.filter((s) => s.id !== saved.id)]);
+      setLastExecutionNotice(`Saved "${saved.name}" — load anytime from Presets`);
     } catch (err) {
       setLastExecutionNotice(
         err instanceof Error ? `Save failed: ${err.message}` : "Save failed"
       );
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleLoadSavedPreset = (saved: StrategyResponse) => {
+    setSavedOriginName(saved.name);
+    loadSavedStrategy(saved);
+  };
+
+  const handleDeleteSavedPreset = async (id: string, name: string) => {
+    try {
+      await deleteStrategy(id);
+      setSavedStrategies((prev) => prev.filter((s) => s.id !== id));
+      if (strategyId === id) {
+        setSavedOriginName("");
+      }
+      setLastExecutionNotice(`Deleted saved preset "${name}"`);
+    } catch (err) {
+      setLastExecutionNotice(
+        err instanceof Error ? `Delete failed: ${err.message}` : "Delete failed"
+      );
     }
   };
 
@@ -343,7 +396,7 @@ export function StrategyBuilderPanel() {
             type="button"
             onClick={togglePresetsOpen}
             aria-expanded={presetsOpen}
-            title="Toggle Ready-Made Presets"
+            title="Toggle Ready-Made & Saved Presets"
             className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
               presetsOpen
                 ? "border-blue-500/50 bg-blue-600/20 text-blue-200"
@@ -352,6 +405,11 @@ export function StrategyBuilderPanel() {
           >
             <Sparkles className="h-2.5 w-2.5 text-amber-400" />
             <span>Presets</span>
+            {savedStrategies.length > 0 && (
+              <span className="rounded bg-blue-500/20 px-1 font-mono text-[9px] text-blue-300">
+                {savedStrategies.length}
+              </span>
+            )}
             {presetsOpen ? (
               <ChevronDown className="h-2.5 w-2.5" />
             ) : (
@@ -560,9 +618,9 @@ export function StrategyBuilderPanel() {
         </div>
       </div>
 
-      {/* 2. Collapsible Ready-Made Presets Bar */}
+      {/* 2. Collapsible Ready-Made & Saved Presets Bar */}
       {presetsOpen && (
-        <div className="pop-enter shrink-0 border-b border-slate-800 bg-[#0e1523] px-2 py-1.5">
+        <div className="pop-enter shrink-0 space-y-1.5 border-b border-slate-800 bg-[#0e1523] px-2 py-1.5">
           <div className="flex flex-wrap items-center gap-1">
             <span className="mr-1 text-[9px] font-semibold uppercase tracking-wider text-slate-500">
               Presets:
@@ -578,6 +636,65 @@ export function StrategyBuilderPanel() {
                 {preset.label}
               </button>
             ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 border-t border-slate-800/80 pt-1">
+            <span className="mr-1 inline-flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-emerald-400">
+              <FolderOpen className="h-2.5 w-2.5" />
+              Saved:
+            </span>
+            {loadingSaved && savedStrategies.length === 0 ? (
+              <span className="text-[10px] text-slate-500">Loading saved presets…</span>
+            ) : savedStrategies.length === 0 ? (
+              <span className="text-[10px] text-slate-500">
+                No saved presets yet — enter a name and click Save.
+              </span>
+            ) : (
+              savedStrategies.map((saved) => {
+                const isActive = saved.id === strategyId;
+                const openCount = saved.legs.filter((l) => l.status === "OPEN").length;
+                return (
+                  <div
+                    key={saved.id}
+                    className={`inline-flex items-center rounded border text-[10px] transition-colors ${
+                      isActive
+                        ? "border-emerald-500/60 bg-emerald-600/20 text-emerald-200"
+                        : "border-slate-700/80 bg-slate-900 text-slate-200 hover:border-emerald-500/40 hover:bg-emerald-600/10"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleLoadSavedPreset(saved)}
+                      title={`Load "${saved.name}" (${saved.symbol} · ${openCount} open leg(s))`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 font-medium"
+                    >
+                      <span>{saved.name}</span>
+                      <span className="rounded bg-slate-800 px-1 font-mono text-[9px] text-slate-400">
+                        {saved.symbol} · {openCount}L
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSavedPreset(saved.id, saved.name)}
+                      title={`Delete "${saved.name}"`}
+                      aria-label={`Delete ${saved.name}`}
+                      className="border-l border-slate-700/60 px-1 py-0.5 text-slate-500 hover:text-rose-400"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+            <button
+              type="button"
+              onClick={() => void fetchSavedStrategies()}
+              disabled={loadingSaved}
+              title="Refresh saved presets"
+              className="ml-auto inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-40"
+            >
+              <RefreshCw className={`h-2.5 w-2.5 ${loadingSaved ? "animate-spin" : ""}`} />
+            </button>
           </div>
         </div>
       )}
