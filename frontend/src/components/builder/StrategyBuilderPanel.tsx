@@ -29,6 +29,7 @@ import {
 } from "@/lib/api/client";
 import type { OptionSide, StrategyLeg } from "@/lib/api/types";
 import { formatInr, formatPnl, formatShortExpiry } from "@/lib/format";
+import { normalizeEntryIv, quoteIvToDecimal } from "@/lib/quant";
 import {
   buildPresetLegs,
   type PresetKey,
@@ -302,7 +303,7 @@ export function StrategyBuilderPanel() {
       const q = quotes[newContractId];
       if (q) {
         nextPrice = q.ltp > 0 ? q.ltp : nextPrice;
-        nextIv = q.iv > 0 ? q.iv : nextIv;
+        nextIv = quoteIvToDecimal(q.iv, normalizeEntryIv(nextIv, 0.14));
       }
     } catch {
       // fallback to existing premium if offline
@@ -666,7 +667,7 @@ export function StrategyBuilderPanel() {
                       </div>
                       <div className="text-[10px] text-slate-400">
                         {formatShortExpiry(leg.expiry)} ·{" "}
-                        {((leg.entry_iv || 0.14) * 100).toFixed(1)}% IV
+                        {(normalizeEntryIv(leg.entry_iv, 0.14) * 100).toFixed(1)}% IV
                       </div>
                     </td>
                     <td className="px-2 py-1.5 text-center">

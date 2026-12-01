@@ -1,4 +1,5 @@
 import type { LegQuote, StrategyLeg, StrategyResponse } from "@/lib/api/types";
+import { normalizeEntryIv } from "@/lib/quant";
 
 export interface LegPortfolioMetrics {
   leg: StrategyLeg;
@@ -80,7 +81,11 @@ export function evaluateStrategyPortfolio(
     const ivPct =
       leg.option_type === "FUT"
         ? 0
-        : (quote?.iv != null && quote.iv > 0 ? quote.iv : leg.entry_iv) * 100;
+        : quote?.iv != null && quote.iv > 0
+          ? quote.iv > 1.5
+            ? quote.iv
+            : quote.iv * 100
+          : normalizeEntryIv(leg.entry_iv, 0.14) * 100;
 
     unrealizedPnl += legMtm;
     netDelta += delta;
@@ -163,3 +168,4 @@ export function summarizePortfolio(
     netVega,
   };
 }
+

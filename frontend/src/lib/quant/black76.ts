@@ -6,6 +6,34 @@ export const SIGMA_FLOOR = 1e-4;
 export const SECONDS_PER_CALENDAR_YEAR = 365.0 * 86400.0;
 
 /**
+ * Normalize an IV value that may already be decimal (0.149) or percent-scaled (14.9)
+ * into decimal sigma for Black-76 pricing.
+ */
+export function normalizeEntryIv(
+  rawIv: number | null | undefined,
+  fallback = 0.14
+): number {
+  if (rawIv == null || !Number.isFinite(rawIv) || rawIv <= 0) {
+    return fallback;
+  }
+  return rawIv > 1.5 ? rawIv / 100.0 : rawIv;
+}
+
+/**
+ * Convert backend/API quote IV (which is always percentage-scaled, e.g. 14.9 -> 0.149)
+ * into decimal sigma for Black-76 pricing.
+ */
+export function quoteIvToDecimal(
+  quoteIv: number | null | undefined,
+  fallback = 0.14
+): number {
+  if (quoteIv == null || !Number.isFinite(quoteIv) || quoteIv <= 0) {
+    return fallback;
+  }
+  return quoteIv / 100.0;
+}
+
+/**
  * High-precision complementary error function erfc(x) using W. J. Cody's
  * Chebyshev rational approximation (accurate to ~1e-15).
  */

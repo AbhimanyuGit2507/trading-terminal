@@ -239,16 +239,18 @@ class RiskGuardService:
             chain, _ = await self._market.get_option_chain(first_sym, as_of=eval_dt)
             for leg in req.legs:
                 pcid = parse_contract_id(leg.contract_id)
+                if pcid.kind == "SPOT":
+                    raise ValueError(f"SPOT contract cannot be traded: {leg.contract_id}")
                 q = quotes.get(leg.contract_id)
                 ltp = float(leg.limit_price) if leg.limit_price is not None else (q.ltp if q else 100.0)
-                iv = (q.iv / 100.0) if q else 0.14
+                iv = (q.iv / 100.0) if (q and q.iv > 0) else 0.14
                 payoff_legs.append(
                     PayoffLeg(
-                        contract_id=leg.contract_id,
+                        leg_id=leg.leg_id,
                         symbol=pcid.symbol,
                         expiry=pcid.expiry or eval_dt.date(),
                         strike=pcid.strike,
-                        option_type=pcid.option_type,
+                        option_type=pcid.kind,
                         side=leg.side,
                         lots=leg.lots,
                         lot_size=leg.lot_size or chain.lot_size,

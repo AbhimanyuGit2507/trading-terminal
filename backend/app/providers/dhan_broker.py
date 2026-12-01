@@ -116,10 +116,13 @@ class DhanExecutionProvider:
         headers: dict[str, str],
         json_body: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        if self._http_client is not None:
-            return await self._http_client.request(method, url, headers=headers, json=json_body)
-        async with create_dhan_httpx_client(timeout=15.0) as client:
-            return await client.request(method, url, headers=headers, json=json_body)
+        try:
+            if self._http_client is not None:
+                return await self._http_client.request(method, url, headers=headers, json=json_body)
+            async with create_dhan_httpx_client(timeout=15.0) as client:
+                return await client.request(method, url, headers=headers, json=json_body)
+        except httpx.HTTPError as exc:
+            raise DhanBrokerError(f"Dhan API transport error ({method} {url}): {exc}") from exc
 
     async def fetch_fund_limits(self, env: Literal["SANDBOX", "LIVE"]) -> FundLimitResponse:
         _, headers = self._auth_headers()
@@ -148,7 +151,7 @@ class DhanExecutionProvider:
         for endpoint, is_super in ((f"{base}/orders", False), (f"{base}/super/orders", True)):
             try:
                 resp = await self._request("GET", endpoint, headers)
-            except httpx.HTTPError:
+            except (httpx.HTTPError, DhanBrokerError):
                 continue
             if resp.status_code >= 400:
                 continue
@@ -278,7 +281,7 @@ class DhanExecutionProvider:
             await asyncio.sleep(self._poll_interval_s)
             try:
                 resp = await self._request("GET", f"{base}/orders/{broker_order_id}", headers)
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, DhanBrokerError) as exc:
                 last_err = str(exc)
                 continue
             if resp.status_code >= 400:

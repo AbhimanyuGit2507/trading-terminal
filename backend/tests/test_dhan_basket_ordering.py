@@ -203,3 +203,72 @@ async def test_sell_legs_abort_if_buy_hedge_rejected(tmp_path: Any) -> None:
     # SELL leg MUST NEVER fire after BUY hedge rejects
     assert posted_sides == ["BUY"]
 
+
+@pytest.mark.asyncio
+async def test_live_order_with_risk_guard_validates_contract_and_funds(tmp_path: Any) -> None:
+    """Regression test: RiskGuardService.validate_pre_trade must not crash parsing ParsedContractId / PayoffLeg."""
+    from app.providers.margin_provider import StressMarginProvider
+    from app.services.risk_guard import RiskGuardService
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path == "/v2/fundlimit":
+            return httpx.Response(
+                200,
+                json={"availabelBalance": 50000.0, "utilizedAmount": 0.0, "collateralAmount": 0.0},
+            )
+        if request.method == "POST" and request.url.path == "/v2/orders":
+            return httpx.Response(
+                200,
+                json={"orderId": "ORD-LIVE-1", "orderStatus": "TRADED", "averageTradedPrice": 120.5},
+            )
+        return httpx.Response(404)
+
+    engine, session_factory = await _make_session()
+    market = MockStaticProvider(deterministic=True)
+    tokens = _setup_tokens()
+    scrip = _setup_scrip(tmp_path)
+    snap, _ = await market.get_option_chain("NIFTY")
+    mid_row = snap.rows[len(snap.rows) // 2]
+    scrip.contract_to_dhan[mid_row.pe_contract_id] = ("NSE_FNO", "49999")
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client,
+        session_factory() as session,
+    ):
+        guard = RiskGuardService(
+            token_manager=tokens,
+            market_provider=market,
+            margin_provider=StressMarginProvider(),
+            http_client=client,
+        )
+        await guard.load_or_init(session)
+        broker = DhanExecutionProvider(
+            token_manager=tokens,
+            scrip_master=scrip,
+            market_provider=market,
+            risk_guard=guard,
+            http_client=client,
+            poll_timeout_s=0.5,
+            poll_interval_s=0.01,
+        )
+        req = BatchOrderRequest(
+            trading_mode="DHAN_LIVE",
+            action="OPEN_LEGS",
+            legs=[
+                OrderLegInstruction(
+                    contract_id=mid_row.pe_contract_id,
+                    side="BUY",
+                    lots=1,
+                    lot_size=snap.lot_size,
+                    limit_price=Decimal("120.50"),
+                )
+            ],
+        )
+        res = await broker.execute_orders(session, req, uuid.uuid4())
+
+    await engine.dispose()
+    assert len(res.fills) == 1
+    assert res.fills[0].broker_order_id == "ORD-LIVE-1"
+    assert res.fills[0].status == "TRADED"
+
+

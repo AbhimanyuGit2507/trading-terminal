@@ -1,6 +1,7 @@
 import {
   greeksBlack76Scalar,
   normCdf,
+  normalizeEntryIv,
   priceBlack76GridInto,
   timeToExpiryYears,
 } from "./black76";
@@ -108,7 +109,7 @@ function legMarketAnchor(
           baseFwd,
           leg.strike ?? baseSpot,
           tBase,
-          Math.max(leg.entry_iv, 0.005),
+          Math.max(normalizeEntryIv(leg.entry_iv), 0.005),
           leg.option_type,
           r
         ).price;
@@ -153,7 +154,7 @@ function evaluateLegsAtDatetime(
       }
     } else {
       const strike = leg.strike ?? baseSpot;
-      const sigma = Math.max(leg.entry_iv + ivDelta, 0.005);
+      const sigma = Math.max(normalizeEntryIv(leg.entry_iv) + ivDelta, 0.005);
       priceBlack76GridInto(fwdGrid, strike, tEval, sigma, leg.option_type, legPrices, r);
       for (let i = 0; i < n; i++) {
         total[i] += signedQty * (legPrices[i] + anchor - leg.entry_price);
@@ -401,7 +402,7 @@ export function evaluatePayoff(input: EvaluatePayoffInput): PayoffEvaluation {
         fwd,
         leg.strike ?? targetSpot,
         tEval,
-        Math.max(leg.entry_iv + ivDelta, 0.005),
+        Math.max(normalizeEntryIv(leg.entry_iv) + ivDelta, 0.005),
         leg.option_type,
         r
       );
@@ -414,7 +415,7 @@ export function evaluatePayoff(input: EvaluatePayoffInput): PayoffEvaluation {
   }
 
   const avgIv =
-    activeLegs.reduce((acc, l) => acc + l.entry_iv, 0.0) / activeLegs.length;
+    activeLegs.reduce((acc, l) => acc + normalizeEntryIv(l.entry_iv, 0.0), 0.0) / activeLegs.length;
   const pop = computePop(spot, breakevens, expiryVals, grid, avgIv, nearestT);
   const vol = spot * Math.max(avgIv, 0.05) * Math.sqrt(nearestT);
 
@@ -592,7 +593,7 @@ export function buildPayoffTableRows(
           fwd,
           leg.strike ?? c.spot,
           tEval,
-          Math.max(leg.entry_iv + ivDelta, 0.005),
+          Math.max(normalizeEntryIv(leg.entry_iv) + ivDelta, 0.005),
           leg.option_type,
           r
         );
@@ -689,7 +690,7 @@ export function computeLegGreeksBreakdown(input: {
     let ivPct = 0.0;
 
     if (leg.option_type !== "FUT") {
-      const sigma = Math.max(leg.entry_iv + ivDelta, 0.005);
+      const sigma = Math.max(normalizeEntryIv(leg.entry_iv) + ivDelta, 0.005);
       ivPct = round2(sigma * 100.0);
       const g = greeksBlack76Scalar(
         fwd,

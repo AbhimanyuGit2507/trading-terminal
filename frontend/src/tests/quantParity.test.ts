@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import golden from "@shared/golden/quant_vectors.json";
-import { greeksBlack76Scalar } from "@/lib/quant/black76";
+import { greeksBlack76Scalar, quoteIvToDecimal } from "@/lib/quant/black76";
 import { evaluatePayoff, splitSeriesForECharts } from "@/lib/quant/payoff";
 import type { QuantLeg } from "@/lib/quant/types";
 
@@ -148,6 +148,98 @@ describe("Python <-> TypeScript Quant Parity (< 1e-5)", () => {
       r: 0,
     });
     expect(closedRes.current_mtm_pnl).toBe(1200);
+  });
+
+  it("normalizes percent-scaled IVs so T+0 curves, 1-sigma bands, and MTM stay accurate", () => {
+    const baseDt = "2026-11-30T14:59:00+05:30";
+    const expiry = "2026-12-08";
+    const ratioLegs: QuantLeg[] = [
+      {
+        leg_id: "l1",
+        symbol: "NIFTY",
+        expiry,
+        option_type: "CE",
+        side: "BUY",
+        lots: 5,
+        lot_size: 65,
+        entry_price: 148.3,
+        current_price: 150.05,
+        entry_iv: quoteIvToDecimal(14.9),
+        strike: 26200,
+        enabled: true,
+        status: "OPEN",
+      },
+      {
+        leg_id: "l2",
+        symbol: "NIFTY",
+        expiry,
+        option_type: "CE",
+        side: "SELL",
+        lots: 15,
+        lot_size: 65,
+        entry_price: 86.3,
+        current_price: 87.55,
+        entry_iv: quoteIvToDecimal(14.9),
+        strike: 26400,
+        enabled: true,
+        status: "OPEN",
+      },
+      {
+        leg_id: "l3",
+        symbol: "NIFTY",
+        expiry,
+        option_type: "CE",
+        side: "BUY",
+        lots: 10,
+        lot_size: 65,
+        entry_price: 46.4,
+        current_price: 47.9,
+        entry_iv: quoteIvToDecimal(14.8),
+        strike: 26600,
+        enabled: true,
+        status: "OPEN",
+      },
+    ];
+
+    const resClean = evaluatePayoff({
+      spot: 25953,
+      legs: ratioLegs,
+      baseDtIso: baseDt,
+      targetSpot: 25953,
+      targetDtIso: baseDt,
+      ivShiftPct: 0,
+      realizedPnl: 0,
+      includeCharges: false,
+      r: 0,
+    });
+
+    // Accidental unnormalized percent IVs (14.9 instead of 0.149) must evaluate identically
+    const resRawPercent = evaluatePayoff({
+      spot: 25953,
+      legs: ratioLegs.map((l, idx) => ({ ...l, entry_iv: idx === 2 ? 14.8 : 14.9 })),
+      baseDtIso: baseDt,
+      targetSpot: 25953,
+      targetDtIso: baseDt,
+      ivShiftPct: 0,
+      realizedPnl: 0,
+      includeCharges: false,
+      r: 0,
+    });
+
+    // Exact Builder Total MTM: +568.75 - 1218.75 + 975 = +325.00
+    expect(Math.abs(resClean.current_mtm_pnl - 325)).toBeLessThan(0.05);
+    expect(Math.abs(resRawPercent.current_mtm_pnl - 325)).toBeLessThan(0.05);
+
+    // 1-sigma width around spot must be ~570 pts (~2.2%), NOT ~57,000 pts
+    const oneSd = resClean.sd_1_high - 25953;
+    expect(oneSd).toBeGreaterThan(300);
+    expect(oneSd).toBeLessThan(900);
+    expect(resRawPercent.sd_1_high).toBeCloseTo(resClean.sd_1_high, 2);
+
+    // T+0 curve must curve meaningfully (peak near 26400 well above baseline +325, trough below -5000 on upside wing)
+    const minTgt = Math.min(...resClean.points.map((p) => p.target_pnl));
+    const maxTgt = Math.max(...resClean.points.map((p) => p.target_pnl));
+    expect(maxTgt - minTgt).toBeGreaterThan(20_000);
   });
 });
 

@@ -17,6 +17,8 @@ export interface WhatIfState {
   targetSpot: number;
   targetDatetimeIso: string;
   ivShiftPct: number;
+  spotPinned?: boolean;
+  timePinned?: boolean;
 }
 
 export interface ModeWorkspaceSnapshot {
@@ -43,6 +45,8 @@ function createEmptyWorkspace(): ModeWorkspaceSnapshot {
       targetSpot: 24350,
       targetDatetimeIso: new Date().toISOString(),
       ivShiftPct: 0,
+      spotPinned: false,
+      timePinned: false,
     },
   };
 }
@@ -124,6 +128,8 @@ export const useStrategyStore = create<StrategyState>()(
       targetSpot: 24350,
       targetDatetimeIso: new Date().toISOString(),
       ivShiftPct: 0,
+      spotPinned: false,
+      timePinned: false,
     },
     workspacesByMode: {
       builder: createEmptyWorkspace(),
@@ -198,7 +204,22 @@ export const useStrategyStore = create<StrategyState>()(
 
     setWhatIf: (patch) =>
       set((state) => ({
-        whatIf: { ...state.whatIf, ...patch },
+        whatIf: {
+          ...state.whatIf,
+          ...patch,
+          spotPinned:
+            patch.spotPinned !== undefined
+              ? patch.spotPinned
+              : patch.targetSpot !== undefined
+                ? true
+                : state.whatIf.spotPinned,
+          timePinned:
+            patch.timePinned !== undefined
+              ? patch.timePinned
+              : patch.targetDatetimeIso !== undefined
+                ? true
+                : state.whatIf.timePinned,
+        },
       })),
 
     resetWhatIf: (spot, dtIso) => {
@@ -208,6 +229,8 @@ export const useStrategyStore = create<StrategyState>()(
           targetSpot: spot ?? m.spot,
           targetDatetimeIso: dtIso ?? (m.asOfIso || new Date().toISOString()),
           ivShiftPct: 0,
+          spotPinned: false,
+          timePinned: false,
         },
       });
     },
@@ -292,6 +315,7 @@ export const useStrategyStore = create<StrategyState>()(
     },
 
     replaceWithLegs: (legs, strategyName) => {
+      const m = useMarketStore.getState();
       set((state) => ({
         strategyId: null,
         strategyName: strategyName ?? state.strategyName,
@@ -299,6 +323,13 @@ export const useStrategyStore = create<StrategyState>()(
         closedLegs: [],
         realizedPnl: 0,
         lastExecutionNotice: null,
+        whatIf: {
+          targetSpot: m.spot > 0 ? m.spot : state.whatIf.targetSpot,
+          targetDatetimeIso: m.asOfIso || new Date().toISOString(),
+          ivShiftPct: 0,
+          spotPinned: false,
+          timePinned: false,
+        },
       }));
       const cids = legs.map((l) => l.contract_id);
       if (cids.length > 0) {

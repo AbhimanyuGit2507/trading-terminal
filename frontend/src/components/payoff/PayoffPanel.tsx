@@ -35,6 +35,8 @@ import {
   computeLegGreeksBreakdown,
   evaluatePayoff,
   greeksBlack76Scalar,
+  normalizeEntryIv,
+  quoteIvToDecimal,
   splitSeriesForECharts,
   timeToExpiryYears,
   type QuantLeg,
@@ -50,6 +52,7 @@ function toQuantLeg(
   spot: number,
   activeQuote?: { iv: number; forward_price?: number | null; ltp?: number | null }
 ): QuantLeg {
+  const safeLegIv = normalizeEntryIv(leg.entry_iv, 0.14);
   return {
     leg_id: leg.leg_id,
     symbol: leg.symbol,
@@ -59,7 +62,10 @@ function toQuantLeg(
     lots: leg.lots,
     lot_size: leg.lot_size,
     entry_price: leg.entry_price,
-    entry_iv: activeQuote?.iv && activeQuote.iv > 0 ? activeQuote.iv : leg.entry_iv,
+    entry_iv:
+      activeQuote?.iv != null && activeQuote.iv > 0
+        ? quoteIvToDecimal(activeQuote.iv, safeLegIv)
+        : safeLegIv,
     strike: leg.strike ?? null,
     forward_at_base: activeQuote?.forward_price ?? spot,
     current_price:
@@ -174,12 +180,30 @@ export function PayoffPanel() {
     }).format(new Date(ms));
   }, [baseDtIso]);
 
+  const forwardPrice = useMarketStore((s) => s.forwardPrice);
+
+  const resolveLegQuote = useCallback(
+    (l: StrategyLeg) => {
+      const cached = activeLegQuotes[l.contract_id];
+      if (cached) return cached;
+      if (l.strike != null && l.expiry === selectedChainExpiry) {
+        const row = rowsByStrike[l.strike];
+        if (row) {
+          return {
+            iv: l.option_type === "CE" ? row.ce_iv : row.pe_iv,
+            ltp: l.option_type === "CE" ? row.ce_ltp : row.pe_ltp,
+            forward_price: forwardPrice > 0 ? forwardPrice : spot,
+          };
+        }
+      }
+      return undefined;
+    },
+    [activeLegQuotes, selectedChainExpiry, rowsByStrike, forwardPrice, spot]
+  );
+
   const quantLegs = useMemo(
-    () =>
-      effectiveLegs.map((l) =>
-        toQuantLeg(l, effectiveSpot, activeLegQuotes[l.contract_id])
-      ),
-    [effectiveLegs, effectiveSpot, activeLegQuotes]
+    () => effectiveLegs.map((l) => toQuantLeg(l, effectiveSpot, resolveLegQuote(l))),
+    [effectiveLegs, effectiveSpot, resolveLegQuote]
   );
 
   const nearestExpiry = useMemo(() => {
@@ -190,8 +214,16 @@ export function PayoffPanel() {
     );
   }, [activeOpenLegs, selectedChainExpiry]);
 
+  const effectiveTargetSpot =
+    whatIf.spotPinned && whatIf.targetSpot > 0
+      ? whatIf.targetSpot
+      : effectiveSpot;
+
   const clampedTargetDtIso = useMemo(() => {
     const baseMs = Date.parse(baseDtIso);
+    if (!whatIf.timePinned) {
+      return Number.isNaN(baseMs) ? baseDtIso : new Date(baseMs).toISOString();
+    }
     const tgtMs = Date.parse(whatIf.targetDatetimeIso || baseDtIso);
     if (Number.isNaN(baseMs) || Number.isNaN(tgtMs)) return baseDtIso;
     const maxMs = nearestExpiry
@@ -199,7 +231,7 @@ export function PayoffPanel() {
       : baseMs + 30 * 86_400_000;
     const clamped = Math.min(maxMs, Math.max(baseMs, tgtMs));
     return new Date(clamped).toISOString();
-  }, [baseDtIso, whatIf.targetDatetimeIso, nearestExpiry]);
+  }, [baseDtIso, whatIf.timePinned, whatIf.targetDatetimeIso, nearestExpiry]);
 
   const evaluation = useMemo(
     () =>
@@ -207,13 +239,13 @@ export function PayoffPanel() {
         spot: effectiveSpot,
         legs: quantLegs,
         baseDtIso,
-        targetSpot: whatIf.targetSpot > 0 ? whatIf.targetSpot : effectiveSpot,
+        targetSpot: effectiveTargetSpot,
         targetDtIso: clampedTargetDtIso,
         ivShiftPct: whatIf.ivShiftPct,
         realizedPnl,
         includeCharges,
       }),
-    [effectiveSpot, quantLegs, baseDtIso, whatIf.targetSpot, clampedTargetDtIso, whatIf.ivShiftPct, realizedPnl, includeCharges]
+    [effectiveSpot, quantLegs, baseDtIso, effectiveTargetSpot, clampedTargetDtIso, whatIf.ivShiftPct, realizedPnl, includeCharges]
   );
 
   const splitSeries = useMemo(
@@ -250,11 +282,11 @@ export function PayoffPanel() {
   const greeksBreakdown = useMemo(() => {
     if (rightTab !== "greeks" || activeOpenLegs.length === 0) return null;
     const baseQuantLegs = legs.map((l) =>
-      toQuantLeg(l, effectiveSpot, activeLegQuotes[l.contract_id])
+      toQuantLeg(l, effectiveSpot, resolveLegQuote(l))
     );
     return computeLegGreeksBreakdown({
       spot: effectiveSpot,
-      targetSpot: whatIf.targetSpot > 0 ? whatIf.targetSpot : effectiveSpot,
+      targetSpot: effectiveTargetSpot,
       legs: baseQuantLegs,
       baseDtIso,
       targetDtIso: clampedTargetDtIso,
@@ -266,8 +298,10 @@ export function PayoffPanel() {
     activeOpenLegs.length,
     legs,
     effectiveSpot,
-    activeLegQuotes,
-    whatIf,
+    effectiveTargetSpot,
+    resolveLegQuote,
+    clampedTargetDtIso,
+    whatIf.ivShiftPct,
     baseDtIso,
     lotMultiplier,
   ]);
@@ -477,7 +511,9 @@ export function PayoffPanel() {
       0
     );
     const targetDist =
-      whatIf.targetSpot > 0 ? Math.abs(whatIf.targetSpot - effectiveSpot) : 0;
+      whatIf.spotPinned && whatIf.targetSpot > 0
+        ? Math.abs(whatIf.targetSpot - effectiveSpot)
+        : 0;
 
     const desiredHalfSpan = Math.max(
       oneSdWidth * 2.6,
@@ -542,6 +578,7 @@ export function PayoffPanel() {
     ];
 
     if (
+      whatIf.spotPinned &&
       whatIf.targetSpot > 0 &&
       Math.abs(whatIf.targetSpot - effectiveSpot) >= 1
     ) {
@@ -616,7 +653,7 @@ export function PayoffPanel() {
         name: "Target (T+0)",
         type: "line",
         showSymbol: false,
-        smooth: 0.2,
+        smooth: false,
         lineStyle: { color: "#60a5fa", width: 2, type: "dashed" },
         data: chartOverlays.targetMtm ? tgtSeries : [],
         z: 4,
@@ -712,7 +749,9 @@ export function PayoffPanel() {
             if (arr.length === 0) return "";
             const first = arr[0] as { axisValue?: number; dataIndex?: number };
             const hoverSpot = Number(first.axisValue ?? effectiveSpot);
-            const pt = evaluation.points[first.dataIndex ?? 0];
+            const pt = evaluation.points.reduce((best, p) =>
+              Math.abs(p.spot - hoverSpot) < Math.abs(best.spot - hoverSpot) ? p : best
+            );
             const expInr = pt?.expiry_pnl ?? 0;
             const tgtInr = pt?.target_pnl ?? 0;
             const pctMove = ((hoverSpot - effectiveSpot) / effectiveSpot) * 100;
@@ -734,7 +773,7 @@ export function PayoffPanel() {
                   fwd,
                   leg.strike ?? hoverSpot,
                   tEval,
-                  Math.max(leg.entry_iv + ivDelta, 0.005),
+                  Math.max(normalizeEntryIv(leg.entry_iv) + ivDelta, 0.005),
                   leg.option_type,
                   0.0
                 );
@@ -1099,7 +1138,7 @@ export function PayoffPanel() {
       lots: defaultLots,
       lot_size: lotSize || 65,
       entry_price: price,
-      entry_iv: iv > 0 ? iv : 0.14,
+      entry_iv: quoteIvToDecimal(iv, 0.14),
       enabled: true,
       status: "OPEN",
       target_price: null,
@@ -1255,8 +1294,8 @@ export function PayoffPanel() {
 
           <WhatIfControls
             spot={effectiveSpot}
-            targetSpot={whatIf.targetSpot > 0 ? whatIf.targetSpot : effectiveSpot}
-            targetDatetimeIso={whatIf.targetDatetimeIso || baseDtIso}
+            targetSpot={effectiveTargetSpot}
+            targetDatetimeIso={clampedTargetDtIso}
             baseDatetimeIso={baseDtIso}
             nearestExpiry={nearestExpiry}
             ivShiftPct={whatIf.ivShiftPct}

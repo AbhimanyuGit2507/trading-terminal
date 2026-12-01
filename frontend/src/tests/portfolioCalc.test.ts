@@ -67,7 +67,7 @@ describe("portfolioCalc", () => {
         ltp: 150,
         bid: 149.5,
         ask: 150.5,
-        iv: 0.135,
+        iv: 13.5,
         delta: 0.52,
         gamma: 0.001,
         theta: -12,
@@ -83,7 +83,7 @@ describe("portfolioCalc", () => {
         ltp: 160,
         bid: 159.5,
         ask: 160.5,
-        iv: 0.138,
+        iv: 13.8,
         delta: -0.48,
         gamma: 0.001,
         theta: -11,
@@ -96,6 +96,8 @@ describe("portfolioCalc", () => {
     const m = evaluateStrategyPortfolio(strat, quotes);
     // CE: (150 - 180) * -65 = +1950; PE: (160 - 170) * -65 = +650 => unrealized 2600
     expect(m.unrealizedPnl).toBe(2600);
+    expect(m.openLegs[0].ivPct).toBeCloseTo(13.5, 4);
+    expect(m.openLegs[1].ivPct).toBeCloseTo(13.8, 4);
     expect(m.realizedPnl).toBe(500);
     expect(m.totalPnl).toBe(3100);
     expect(m.liveQuoteCount).toBe(2);
