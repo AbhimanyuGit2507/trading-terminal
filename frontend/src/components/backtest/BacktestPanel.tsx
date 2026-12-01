@@ -141,7 +141,33 @@ export function BacktestPanel() {
       {
         backgroundColor: "#0b0f17",
         animation: false,
-        grid: { left: 60, right: 24, top: 32, bottom: 28 },
+        grid: { left: 60, right: 24, top: 34, bottom: 44 },
+        toolbox: {
+          right: 10,
+          top: 4,
+          itemSize: 13,
+          iconStyle: { borderColor: "#94a3b8" },
+          emphasis: { iconStyle: { borderColor: "#2dd4bf" } },
+          feature: {
+            dataZoom: { yAxisIndex: "all", title: { zoom: "2D Box Zoom", back: "Undo Zoom" } },
+            restore: { title: "Reset View" },
+          },
+        },
+        dataZoom: [
+          { type: "inside", xAxisIndex: 0, filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true },
+          {
+            type: "slider",
+            xAxisIndex: 0,
+            filterMode: "none",
+            height: 14,
+            bottom: 4,
+            borderColor: "#1e293b",
+            backgroundColor: "#0f172a",
+            fillerColor: "rgba(56, 189, 248, 0.16)",
+            showDetail: false,
+          },
+          { type: "inside", yAxisIndex: 0, filterMode: "none", zoomOnMouseWheel: "shift", moveOnMouseMove: true },
+        ],
         tooltip: {
           trigger: "axis",
           backgroundColor: "#0f172a",
@@ -176,6 +202,11 @@ export function BacktestPanel() {
             lineStyle: { color: "#22c55e", width: 2 },
             areaStyle: { color: "rgba(34, 197, 94, 0.16)" },
             data: pts.map((p) => p.cumulative_pnl),
+            markLine: {
+              symbol: ["none", "none"],
+              silent: true,
+              data: [{ yAxis: 0, lineStyle: { color: "#475569", type: "dashed", width: 1 } }],
+            },
           },
           {
             name: "Drawdown (₹)",

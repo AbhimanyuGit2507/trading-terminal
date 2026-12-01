@@ -1076,7 +1076,33 @@ export function PayoffPanel() {
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 58, right: 54, top: 28, bottom: 28 },
+          grid: { left: 58, right: 54, top: 32, bottom: 42 },
+          toolbox: {
+            right: 8,
+            top: 2,
+            itemSize: 12,
+            iconStyle: { borderColor: "#94a3b8" },
+            emphasis: { iconStyle: { borderColor: "#2dd4bf" } },
+            feature: {
+              dataZoom: { yAxisIndex: "all", title: { zoom: "2D Box Zoom", back: "Undo Zoom" } },
+              restore: { title: "Reset View" },
+            },
+          },
+          dataZoom: [
+            { type: "inside", xAxisIndex: 0, filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true },
+            {
+              type: "slider",
+              xAxisIndex: 0,
+              filterMode: "none",
+              height: 12,
+              bottom: 4,
+              borderColor: "#1e293b",
+              backgroundColor: "#0f172a",
+              fillerColor: "rgba(56, 189, 248, 0.16)",
+              showDetail: false,
+            },
+            { type: "inside", yAxisIndex: [0, 1], filterMode: "none", zoomOnMouseWheel: "shift", moveOnMouseMove: true },
+          ],
           tooltip: { ...DARK_TOOLTIP_STYLE, trigger: "axis" },
           legend: {
             top: 4,
@@ -1132,11 +1158,46 @@ export function PayoffPanel() {
         subChartRef.current.clear();
         return;
       }
+      const refSpot = oiProfile?.spot && oiProfile.spot > 0 ? oiProfile.spot : effectiveSpot;
+      const atmLabel =
+        refSpot > 0
+          ? String(
+              pts.reduce((best, p) =>
+                Math.abs(p.strike - refSpot) < Math.abs(best.strike - refSpot) ? p : best
+              ).strike
+            )
+          : null;
       subChartRef.current.setOption(
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 56, right: 20, top: 32, bottom: 30 },
+          grid: { left: 56, right: 20, top: 34, bottom: 38 },
+          toolbox: {
+            right: 8,
+            top: 2,
+            itemSize: 12,
+            iconStyle: { borderColor: "#94a3b8" },
+            emphasis: { iconStyle: { borderColor: "#2dd4bf" } },
+            feature: {
+              dataZoom: { yAxisIndex: "all", title: { zoom: "2D Box Zoom", back: "Undo Zoom" } },
+              restore: { title: "Reset View" },
+            },
+          },
+          dataZoom: [
+            { type: "inside", xAxisIndex: 0, filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true },
+            {
+              type: "slider",
+              xAxisIndex: 0,
+              filterMode: "none",
+              height: 12,
+              bottom: 4,
+              borderColor: "#1e293b",
+              backgroundColor: "#0f172a",
+              fillerColor: "rgba(56, 189, 248, 0.16)",
+              showDetail: false,
+            },
+            { type: "inside", yAxisIndex: 0, filterMode: "none", zoomOnMouseWheel: "shift", moveOnMouseMove: true },
+          ],
           tooltip: { ...DARK_TOOLTIP_STYLE, trigger: "axis" },
           legend: {
             top: 4,
@@ -1165,6 +1226,27 @@ export function PayoffPanel() {
               data: pts.map((p) =>
                 oiMetricMode === "oi" ? p.ce_oi : p.ce_oi_change
               ),
+              ...(atmLabel
+                ? {
+                    markLine: {
+                      symbol: ["none", "none"],
+                      silent: true,
+                      data: [
+                        {
+                          xAxis: atmLabel,
+                          lineStyle: { color: "#e2e8f0", type: "dashed", width: 1.2 },
+                          label: {
+                            show: true,
+                            position: "insideEndTop",
+                            formatter: `Spot ${Math.round(refSpot)}`,
+                            color: "#f8fafc",
+                            fontSize: 9,
+                          },
+                        },
+                      ],
+                    },
+                  }
+                : {}),
             },
             {
               name: oiMetricMode === "oi" ? "Put OI" : "Put OI Chg",
@@ -1188,7 +1270,33 @@ export function PayoffPanel() {
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 54, right: 56, top: 32, bottom: 28 },
+          grid: { left: 54, right: 56, top: 32, bottom: 42 },
+          toolbox: {
+            right: 8,
+            top: 2,
+            itemSize: 12,
+            iconStyle: { borderColor: "#94a3b8" },
+            emphasis: { iconStyle: { borderColor: "#2dd4bf" } },
+            feature: {
+              dataZoom: { yAxisIndex: "all", title: { zoom: "2D Box Zoom", back: "Undo Zoom" } },
+              restore: { title: "Reset View" },
+            },
+          },
+          dataZoom: [
+            { type: "inside", xAxisIndex: 0, filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true },
+            {
+              type: "slider",
+              xAxisIndex: 0,
+              filterMode: "none",
+              height: 12,
+              bottom: 4,
+              borderColor: "#1e293b",
+              backgroundColor: "#0f172a",
+              fillerColor: "rgba(56, 189, 248, 0.16)",
+              showDetail: false,
+            },
+            { type: "inside", yAxisIndex: [0, 1], filterMode: "none", zoomOnMouseWheel: "shift", moveOnMouseMove: true },
+          ],
           tooltip: { ...DARK_TOOLTIP_STYLE, trigger: "axis" },
           legend: {
             top: 4,

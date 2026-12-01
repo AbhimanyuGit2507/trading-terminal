@@ -58,10 +58,16 @@ export function OrdersDrawer() {
     if (isOpen) {
       if (!dialog.open) dialog.showModal();
       setLoading(true);
+      setBrokerError(null);
       setSyncNotice(null);
       if (tab === "audit") {
         listOrders(undefined, 100)
           .then(setOrders)
+          .catch((err) => {
+            setBrokerError(
+              err instanceof Error ? err.message : "Failed to load order audit log."
+            );
+          })
           .finally(() => setLoading(false));
       } else {
         void refreshBrokerData();

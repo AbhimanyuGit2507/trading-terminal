@@ -112,6 +112,33 @@ export function ChartsPanel() {
       textStyle: { color: "#f8fafc", fontSize: 11 },
     };
 
+    const chartToolbox = {
+      right: 10,
+      top: 4,
+      itemSize: 13,
+      iconStyle: { borderColor: "#94a3b8" },
+      emphasis: { iconStyle: { borderColor: "#2dd4bf" } },
+      feature: {
+        dataZoom: { yAxisIndex: "all", title: { zoom: "2D Box Zoom", back: "Undo Zoom" } },
+        restore: { title: "Reset View" },
+      },
+    };
+    const buildDataZoom = (yAxisIndex: number | number[]) => [
+      { type: "inside" as const, xAxisIndex: 0, filterMode: "none" as const, zoomOnMouseWheel: true, moveOnMouseMove: true },
+      {
+        type: "slider" as const,
+        xAxisIndex: 0,
+        filterMode: "none" as const,
+        height: 14,
+        bottom: 4,
+        borderColor: "#1e293b",
+        backgroundColor: "#0f172a",
+        fillerColor: "rgba(56, 189, 248, 0.16)",
+        showDetail: false,
+      },
+      { type: "inside" as const, yAxisIndex, filterMode: "none" as const, zoomOnMouseWheel: "shift" as const, moveOnMouseMove: true },
+    ];
+
     if (chartsSubTab === "rolling_straddle") {
       const pts = straddle?.points ?? [];
       if (pts.length === 0) {
@@ -122,7 +149,9 @@ export function ChartsPanel() {
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 56, right: 56, top: 36, bottom: 32 },
+          grid: { left: 56, right: 56, top: 36, bottom: 44 },
+          toolbox: chartToolbox,
+          dataZoom: buildDataZoom([0, 1]),
           tooltip,
           legend: { top: 6, textStyle: { color: "#94a3b8", fontSize: 11 } },
           xAxis: {
@@ -182,11 +211,22 @@ export function ChartsPanel() {
         chartRef.current.clear();
         return;
       }
+      const refSpot = oiProfile?.spot ?? 0;
+      const atmLabel =
+        refSpot > 0
+          ? String(
+              pts.reduce((best, p) =>
+                Math.abs(p.strike - refSpot) < Math.abs(best.strike - refSpot) ? p : best
+              ).strike
+            )
+          : null;
       chartRef.current.setOption(
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 56, right: 24, top: 36, bottom: 32 },
+          grid: { left: 56, right: 24, top: 36, bottom: 44 },
+          toolbox: chartToolbox,
+          dataZoom: buildDataZoom(0),
           tooltip,
           legend: { top: 6, textStyle: { color: "#94a3b8", fontSize: 11 } },
           xAxis: {
@@ -212,6 +252,27 @@ export function ChartsPanel() {
               data: pts.map((p) =>
                 oiMetricMode === "oi" ? p.ce_oi : p.ce_oi_change
               ),
+              ...(atmLabel
+                ? {
+                    markLine: {
+                      symbol: ["none", "none"],
+                      silent: true,
+                      data: [
+                        {
+                          xAxis: atmLabel,
+                          lineStyle: { color: "#e2e8f0", type: "dashed", width: 1.3 },
+                          label: {
+                            show: true,
+                            position: "insideEndTop",
+                            formatter: `Spot ${Math.round(refSpot)}`,
+                            color: "#f8fafc",
+                            fontSize: 10,
+                          },
+                        },
+                      ],
+                    },
+                  }
+                : {}),
             },
             {
               name: oiMetricMode === "oi" ? "Put OI" : "Put OI Change",
@@ -231,11 +292,22 @@ export function ChartsPanel() {
         chartRef.current.clear();
         return;
       }
+      const refSpot = oiProfile?.spot ?? 0;
+      const atmLabel =
+        refSpot > 0
+          ? String(
+              pts.reduce((best, p) =>
+                Math.abs(p.strike - refSpot) < Math.abs(best.strike - refSpot) ? p : best
+              ).strike
+            )
+          : null;
       chartRef.current.setOption(
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 52, right: 24, top: 36, bottom: 32 },
+          grid: { left: 52, right: 24, top: 36, bottom: 44 },
+          toolbox: chartToolbox,
+          dataZoom: buildDataZoom(0),
           tooltip,
           legend: { top: 6, textStyle: { color: "#94a3b8", fontSize: 11 } },
           xAxis: {
@@ -259,6 +331,27 @@ export function ChartsPanel() {
               showSymbol: false,
               lineStyle: { color: "#f87171", width: 2 },
               data: pts.map((p) => p.ce_iv),
+              ...(atmLabel
+                ? {
+                    markLine: {
+                      symbol: ["none", "none"],
+                      silent: true,
+                      data: [
+                        {
+                          xAxis: atmLabel,
+                          lineStyle: { color: "#e2e8f0", type: "dashed", width: 1.3 },
+                          label: {
+                            show: true,
+                            position: "insideEndTop",
+                            formatter: `Spot ${Math.round(refSpot)}`,
+                            color: "#f8fafc",
+                            fontSize: 10,
+                          },
+                        },
+                      ],
+                    },
+                  }
+                : {}),
             },
             {
               name: "Put IV%",

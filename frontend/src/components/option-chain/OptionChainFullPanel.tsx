@@ -112,6 +112,16 @@ export function OptionChainFullPanel() {
       return;
     }
 
+    const refSpot = profile?.spot ?? 0;
+    const atmLabel =
+      refSpot > 0
+        ? String(
+            pts.reduce((best, p) =>
+              Math.abs(p.strike - refSpot) < Math.abs(best.strike - refSpot) ? p : best
+            ).strike
+          )
+        : null;
+
     ivChartRef.current.setOption(
       {
         backgroundColor: "#0b0f17",
@@ -205,6 +215,27 @@ export function OptionChainFullPanel() {
             showSymbol: false,
             lineStyle: { color: "#f87171", width: 2 },
             data: pts.map((p) => p.ce_iv),
+            ...(atmLabel
+              ? {
+                  markLine: {
+                    symbol: ["none", "none"],
+                    silent: true,
+                    data: [
+                      {
+                        xAxis: atmLabel,
+                        lineStyle: { color: "#e2e8f0", type: "dashed", width: 1.2 },
+                        label: {
+                          show: true,
+                          position: "insideEndTop",
+                          formatter: `Spot ${Math.round(refSpot)}`,
+                          color: "#f8fafc",
+                          fontSize: 9,
+                        },
+                      },
+                    ],
+                  },
+                }
+              : {}),
           },
           {
             name: "Put IV%",
