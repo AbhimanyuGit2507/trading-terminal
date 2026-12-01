@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Briefcase,
   Check,
@@ -18,6 +18,7 @@ import {
 import {
   createStrategy,
   deleteStrategy,
+  executeOrders,
   getBatchQuotes,
   listStrategies,
   updateStrategy,
@@ -26,6 +27,7 @@ import type {
   ClosedLegRecord,
   IndexSymbol,
   LegQuote,
+  OptionSide,
   StrategyResponse,
 } from "@/lib/api/types";
 import { formatIstDateTime, formatSignedInr } from "@/lib/format";
@@ -34,6 +36,7 @@ import {
   summarizePortfolio,
 } from "@/lib/portfolio/portfolioCalc";
 import { useMarketStore } from "@/stores/marketStore";
+import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -85,9 +88,11 @@ export function PortfolioPanel() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmSquareOffId, setConfirmSquareOffId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const isFetchingQuotesRef = useRef(false);
 
   const fetchQuotesForStrategies = useCallback(
     async (items: StrategyResponse[]) => {
+      if (isFetchingQuotesRef.current) return;
       const contractIds = Array.from(
         new Set(
           items.flatMap((s) =>
@@ -101,16 +106,23 @@ export function PortfolioPanel() {
         setLastUpdatedIso(new Date().toISOString());
         return;
       }
+      isFetchingQuotesRef.current = true;
       setRefreshingQuotes(true);
       try {
         const asOf = simMode === "simulator" ? simDatetimeIso : undefined;
-        const quotes = await getBatchQuotes(contractIds, asOf);
-        setQuotesMap((prev) => ({ ...prev, ...quotes }));
-        mergeActiveLegQuotes(quotes);
+        const mergedBatch: Record<string, LegQuote> = {};
+        for (let i = 0; i < contractIds.length; i += 100) {
+          const chunk = contractIds.slice(i, i + 100);
+          const batch = await getBatchQuotes(chunk, asOf);
+          Object.assign(mergedBatch, batch);
+        }
+        setQuotesMap((prev) => ({ ...prev, ...mergedBatch }));
+        mergeActiveLegQuotes(mergedBatch);
         setLastUpdatedIso(new Date().toISOString());
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to refresh live quotes");
       } finally {
+        isFetchingQuotesRef.current = false;
         setRefreshingQuotes(false);
       }
     },
@@ -155,7 +167,7 @@ export function PortfolioPanel() {
   }, [fetchQuotesForStrategies, strategies]);
 
   const mergedQuotes = useMemo(
-    () => ({ ...activeLegQuotes, ...quotesMap }),
+    () => ({ ...quotesMap, ...activeLegQuotes }),
     [activeLegQuotes, quotesMap]
   );
 
@@ -250,20 +262,98 @@ export function PortfolioPanel() {
   };
 
   const handleSquareOffStrategy = async (strat: StrategyResponse) => {
+    const openLegs = strat.legs.filter((l) => l.status === "OPEN" && l.enabled);
+    if (openLegs.length === 0) {
+      setConfirmSquareOffId(null);
+      return;
+    }
+
     setBusyId(strat.id);
     setError(null);
     try {
+      const risk = useRiskStore.getState();
+      const market = useMarketStore.getState();
+      const tradingMode =
+        simMode === "simulator"
+          ? "SIMULATOR"
+          : risk.executionMode === "DHAN_LIVE" || risk.executionMode === "DHAN_SANDBOX"
+            ? risk.executionMode
+            : market.feedStatus === "LIVE_DHAN"
+              ? "PAPER_LIVE"
+              : "SIMULATOR";
+
+      const execRes = await executeOrders({
+        strategy_id: strat.id,
+        trading_mode: tradingMode,
+        action: "SQUARE_OFF_ALL",
+        product_type: risk.productType,
+        order_type: risk.orderType,
+        slice_if_frozen: true,
+        as_of: simMode === "simulator" ? simDatetimeIso : market.asOfIso || null,
+        legs: openLegs.map((leg) => {
+          const closingSide: OptionSide = leg.side === "BUY" ? "SELL" : "BUY";
+          const quote = mergedQuotes[leg.contract_id];
+          const px =
+            quote?.ltp != null && quote.ltp > 0 ? quote.ltp : leg.entry_price;
+          return {
+            leg_id: leg.leg_id,
+            contract_id: leg.contract_id,
+            side: closingSide,
+            lots: leg.lots,
+            lot_size: leg.lot_size,
+            product_type: leg.product_type ?? risk.productType,
+            order_type: risk.orderType,
+            limit_price: String(px),
+            entry_price: String(leg.entry_price),
+          };
+        }),
+      });
+
+      const activeFills = execRes.fills.filter(
+        (f) => f.status !== "REJECTED" && f.status !== "CANCELLED"
+      );
+      if (execRes.fills.length > 0 && activeFills.length === 0) {
+        const rejErr =
+          execRes.fills[0]?.oms_error || "Square-off order rejected by broker.";
+        setError(`Square-off rejected: ${rejErr}`);
+        return;
+      }
+
       const nowIso = new Date().toISOString();
       let addedRealized = 0;
       const newlyClosed: ClosedLegRecord[] = [];
-      const remainingLegs = strat.legs.map((leg) => {
-        if (leg.status !== "OPEN" || !leg.enabled) return leg;
+      const exitedIds = new Set<string>();
+
+      for (const leg of openLegs) {
+        const legFills = activeFills.filter(
+          (f) => f.contract_id === leg.contract_id
+        );
+        const totalQty = legFills.reduce((sum, f) => sum + f.quantity, 0);
         const quote = mergedQuotes[leg.contract_id];
-        const exitPrice =
+        const fallbackPx =
           quote?.ltp != null && quote.ltp > 0 ? quote.ltp : leg.entry_price;
-        const signedQty = leg.lots * leg.lot_size * (leg.side === "BUY" ? 1 : -1);
-        const legRealized = (exitPrice - leg.entry_price) * signedQty;
+        const exitPrice =
+          totalQty > 0
+            ? Math.round(
+                (legFills.reduce(
+                  (sum, f) => sum + Number(f.fill_price) * f.quantity,
+                  0
+                ) /
+                  totalQty) *
+                  100
+              ) / 100
+            : fallbackPx;
+        const legRealized =
+          Math.round(
+            (leg.side === "BUY"
+              ? exitPrice - leg.entry_price
+              : leg.entry_price - exitPrice) *
+              leg.lots *
+              leg.lot_size *
+              100
+          ) / 100;
         addedRealized += legRealized;
+        exitedIds.add(leg.leg_id);
         newlyClosed.push({
           leg_id: leg.leg_id,
           contract_id: leg.contract_id,
@@ -277,15 +367,16 @@ export function PortfolioPanel() {
           entry_price: leg.entry_price,
           exit_price: exitPrice,
           realized_pnl: legRealized,
-          closed_at: nowIso,
+          closed_at: legFills[0]?.executed_at ?? nowIso,
         });
-        return { ...leg, status: "CLOSED" as const };
-      });
+      }
 
+      const remainingLegs = strat.legs.filter((leg) => !exitedIds.has(leg.leg_id));
       const updated = await updateStrategy(strat.id, {
         legs: remainingLegs,
         closed_legs: [...strat.closed_legs, ...newlyClosed],
-        realized_pnl: Number(strat.realized_pnl ?? 0) + addedRealized,
+        realized_pnl:
+          Math.round((Number(strat.realized_pnl ?? 0) + addedRealized) * 100) / 100,
       });
       setStrategies((prev) => prev.map((s) => (s.id === strat.id ? updated : s)));
       setConfirmSquareOffId(null);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime
 
@@ -10,7 +11,13 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.core.config import get_settings
 from app.core.network import create_dhan_httpx_client
-from app.core.security import auth_rate_limiter, is_auth_required, verify_terminal_key
+from app.core.security import (
+    auth_rate_limiter,
+    get_client_ip,
+    is_auth_required,
+    redact_secrets,
+    verify_terminal_key,
+)
 from app.schemas.domain import (
     AuthStatusResponse,
     AuthVerifyRequest,
@@ -35,7 +42,7 @@ async def get_auth_status() -> AuthStatusResponse:
 
 @router.post("/auth-verify", response_model=AuthVerifyResponse)
 async def verify_auth(req: AuthVerifyRequest, request: Request) -> AuthVerifyResponse:
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     if auth_rate_limiter.is_blocked(client_ip):
         raise HTTPException(
             status_code=429,
@@ -82,15 +89,23 @@ async def get_egress_ip() -> EgressIpResponse:
             public_ip=None,
             provider=provider_label,
             checked_at=now_utc,
-            error=str(exc),
+            error=redact_secrets(str(exc)),
         )
 
 
 @router.post("/client-log", response_model=ClientLogEventResponse)
 async def ingest_client_log(req: ClientLogEventRequest) -> ClientLogEventResponse:
     """Bridge key browser events & uncaught errors into the unified backend terminal log."""
-    meta_str = f" | meta={req.meta}" if req.meta else ""
-    text = f"[{req.scope}] {req.message}{meta_str}"
+    safe_scope = redact_secrets(req.scope)[:32]
+    safe_msg = redact_secrets(req.message)[:1000]
+    meta_str = ""
+    if req.meta:
+        try:
+            serialized = json.dumps(req.meta, default=str)[:2048]
+        except (TypeError, ValueError):
+            serialized = "{}"
+        meta_str = f" | meta={redact_secrets(serialized)}"
+    text = f"[{safe_scope}] {safe_msg}{meta_str}"
     if req.level == "error":
         ui_logger.error(text)
     elif req.level == "warn":

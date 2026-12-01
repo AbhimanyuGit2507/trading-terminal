@@ -255,6 +255,26 @@ def evaluate_payoff(
     eval_dt = target_dt if target_dt is not None else base_dt
     active_legs = [leg for leg in legs if leg.enabled and leg.status == "OPEN"]
 
+    if spot <= 0.0:
+        return PayoffEvaluation(
+            points=[],
+            breakevens=[],
+            target_breakevens=[],
+            max_profit=round(realized_pnl, 2),
+            max_loss=round(realized_pnl, 2),
+            max_profit_unlimited=False,
+            max_loss_unlimited=False,
+            risk_reward=None,
+            pop=0.0,
+            net_greeks=NetGreeks(delta=0.0, gamma=0.0, theta=0.0, vega=0.0),
+            current_mtm_pnl=round(realized_pnl, 2),
+            estimated_charges=0.0,
+            sd_1_low=0.0,
+            sd_1_high=0.0,
+            sd_2_low=0.0,
+            sd_2_high=0.0,
+        )
+
     charges = 0.0
     if include_charges:
         for leg in active_legs:

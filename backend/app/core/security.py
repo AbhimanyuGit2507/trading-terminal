@@ -6,24 +6,53 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import time
 from collections import defaultdict
+
+from fastapi import Request
 
 from app.core.config import get_settings
 
 _ENC_PREFIX = "enc:v2:"
 
+_URL_SECRET_RE = re.compile(r"(https?|wss?|socks5?)://[^/\s:@]+(?::[^/\s@]+)?@", re.IGNORECASE)
+_QUERY_SECRET_RE = re.compile(r"((?:pin|totp|token|access[-_]?token|password|key)=)([^&\s'\"]+)", re.IGNORECASE)
+
+
+def redact_secrets(text: str) -> str:
+    """Scrub proxy credentials, tokens, PINs, and TOTPs from error/log text."""
+    cleaned = _URL_SECRET_RE.sub(r"\1://***:***@", text)
+    cleaned = _QUERY_SECRET_RE.sub(r"\1***", cleaned)
+    return re.sub(r"[\r\n\x00-\x1f\x7f]", " ", cleaned)
+
+
+def get_client_ip(request: Request | object) -> str:
+    """Extract peer IP cleanly, trusting X-Forwarded-For left-most client if behind reverse proxy."""
+    headers = getattr(request, "headers", None)
+    if headers:
+        xff = headers.get("x-forwarded-for") or headers.get("X-Forwarded-For")
+        if xff:
+            first = xff.split(",")[0].strip()
+            if first:
+                return first[:64]
+    client = getattr(request, "client", None)
+    host = getattr(client, "host", None)
+    return str(host or "unknown")[:64]
+
 
 def is_auth_required() -> bool:
-    """Return True when TERMINAL_ACCESS_KEY is configured."""
-    return bool(get_settings().terminal_access_key.strip())
+    """Return True when TERMINAL_ACCESS_KEY is configured, or fail closed in production."""
+    s = get_settings()
+    return s.environment == "production" or bool(s.terminal_access_key.strip())
 
 
 def verify_terminal_key(candidate: str | None) -> bool:
-    """Constant-time comparison of the user-provided terminal passcode."""
-    expected = get_settings().terminal_access_key.strip()
+    """Constant-time comparison of the user-provided terminal passcode (fails closed in production)."""
+    s = get_settings()
+    expected = s.terminal_access_key.strip()
     if not expected:
-        return True
+        return s.environment != "production"
     if not candidate:
         return False
     return hmac.compare_digest(candidate.strip().encode("utf-8"), expected.encode("utf-8"))
@@ -54,6 +83,10 @@ def encrypt_secret(plaintext: str) -> str:
         return plaintext
     master = _derive_key_bytes()
     if master is None:
+        if get_settings().environment == "production":
+            raise ValueError(
+                "CREDENTIAL_ENCRYPTION_KEY or TERMINAL_ACCESS_KEY must be set in production before storing credentials."
+            )
         return plaintext
 
     enc_key = hashlib.sha256(b"enc:" + master).digest()
@@ -107,9 +140,17 @@ class AuthRateLimiter:
         self._failures: dict[str, list[float]] = defaultdict(list)
 
     def _prune(self, key: str, now: float) -> list[float]:
+        if len(self._failures) > 256:
+            cutoff = now - self.window_seconds
+            stale = [k for k, ts_list in self._failures.items() if not any(t >= cutoff for t in ts_list)]
+            for k in stale:
+                self._failures.pop(k, None)
         cutoff = now - self.window_seconds
         recent = [ts for ts in self._failures.get(key, []) if ts >= cutoff]
-        self._failures[key] = recent
+        if recent:
+            self._failures[key] = recent
+        else:
+            self._failures.pop(key, None)
         return recent
 
     def is_blocked(self, client_id: str) -> bool:

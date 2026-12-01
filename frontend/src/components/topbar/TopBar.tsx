@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Activity,
   BarChart3,
@@ -32,6 +32,20 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
 
 export function TopBar() {
   const [chartsDropdownOpen, setChartsDropdownOpen] = useState(false);
+
+  useEffect(() => {
+    if (!chartsDropdownOpen) return;
+    const onDismiss = () => setChartsDropdownOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setChartsDropdownOpen(false);
+    };
+    window.addEventListener("click", onDismiss);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", onDismiss);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [chartsDropdownOpen]);
 
   const symbol = useMarketStore((s) => s.symbol);
   const wsStatus = useMarketStore((s) => s.wsStatus);
@@ -119,10 +133,13 @@ export function TopBar() {
     }
     const res = await requestModeSwitch(next, false);
     if (!res.ok) {
-      if (next === "PAPER_LIVE") {
-        setExecutionModeLocal(next);
-      } else {
-        setLastExecutionNotice(res.error ?? "Connect DhanHQ token before switching to Sandbox");
+      setLastExecutionNotice(
+        res.error ??
+          (next === "PAPER_LIVE"
+            ? "Unable to switch backend execution mode to Paper."
+            : "Connect DhanHQ token before switching to Sandbox.")
+      );
+      if (next !== "PAPER_LIVE") {
         setActiveDrawer("dhan");
       }
     }

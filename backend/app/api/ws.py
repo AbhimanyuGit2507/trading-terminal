@@ -12,12 +12,24 @@ from pydantic import ValidationError
 
 from app.api.deps import get_market_provider
 from app.core.config import get_settings
-from app.core.security import is_auth_required, verify_terminal_key
+from app.core.security import (
+    auth_rate_limiter,
+    get_client_ip,
+    is_auth_required,
+    verify_terminal_key,
+)
 from app.providers.base import MarketDataProvider
 from app.schemas.domain import IndexSymbol, WsSubscribeMessage, WsTickFrameSchema
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["ws"])
+
+
+def _origin_allowed(origin: str | None, allowed_origins: list[str]) -> bool:
+    if not origin:
+        return True
+    cleaned = origin.strip().rstrip("/")
+    return cleaned in {o.strip().rstrip("/") for o in allowed_origins}
 
 
 @router.websocket("/ws/stream")
@@ -27,14 +39,39 @@ async def websocket_stream(
     token: str | None = Query(default=None),
     provider: MarketDataProvider = Depends(get_market_provider),
 ) -> None:
-    if is_auth_required() and not verify_terminal_key(token):
-        await websocket.close(code=4401, reason="Unauthorized")
-        return
-    await websocket.accept()
     settings = get_settings()
+    origin = websocket.headers.get("origin")
+    if not _origin_allowed(origin, settings.cors_origins):
+        logger.warning("WS rejected disallowed Origin=%s", origin)
+        await websocket.close(code=1008, reason="Origin not allowed")
+        return
+
+    client_host = get_client_ip(websocket)
+    await websocket.accept()
+
+    authenticated = not is_auth_required()
+    if not authenticated:
+        if auth_rate_limiter.is_blocked(client_host):
+            await websocket.send_json(
+                WsTickFrameSchema(type="error", message="Too many failed auth attempts").model_dump(mode="json")
+            )
+            await websocket.close(code=4401, reason="Rate limited")
+            return
+        header_token = websocket.headers.get("x-terminal-key") or token
+        if header_token is not None:
+            if verify_terminal_key(header_token):
+                auth_rate_limiter.reset(client_host)
+                authenticated = True
+            else:
+                auth_rate_limiter.record_failure(client_host)
+                await websocket.send_json(
+                    WsTickFrameSchema(type="error", message="Unauthorized").model_dump(mode="json")
+                )
+                await websocket.close(code=4401, reason="Unauthorized")
+                return
+
     cadence_sec = (interval_ms if interval_ms is not None else settings.ws_tick_interval_ms) / 1000.0
-    client_host = websocket.client.host if websocket.client else "unknown"
-    logger.info("WS connected from %s (cadence=%.0fms)", client_host, cadence_sec * 1000.0)
+    logger.info("WS connected from %s (cadence=%.0fms, authed=%s)", client_host, cadence_sec * 1000.0, authenticated)
 
     state: dict[str, object] = {
         "subscribed": False,
@@ -60,14 +97,40 @@ async def websocket_stream(
             while True:
                 await sub_event.wait()
                 while state["subscribed"]:
-                    await _push_once()
+                    try:
+                        await _push_once()
+                    except (WebSocketDisconnect, RuntimeError):
+                        return
+                    except (ValueError, KeyError, TypeError, OSError) as exc:
+                        logger.warning("WS tick build error (%s): %s", client_host, exc)
+                        with suppress(WebSocketDisconnect, RuntimeError):
+                            await websocket.send_json(
+                                WsTickFrameSchema(type="error", message="Live feed tick error").model_dump(mode="json")
+                            )
                     await asyncio.sleep(cadence_sec)
-        except (WebSocketDisconnect, RuntimeError):
-            # Socket closed cleanly during send
+        except (WebSocketDisconnect, RuntimeError, asyncio.CancelledError):
             return
 
     sender_task = asyncio.create_task(_sender_loop())
     try:
+        if not authenticated:
+            try:
+                raw_auth = await asyncio.wait_for(websocket.receive_json(), timeout=5.0)
+                auth_msg = WsSubscribeMessage.model_validate(raw_auth)
+            except (TimeoutError, ValidationError, WebSocketDisconnect, RuntimeError, ValueError):
+                await websocket.close(code=4401, reason="Authentication required")
+                return
+            if auth_msg.action != "auth" or not verify_terminal_key(auth_msg.token):
+                auth_rate_limiter.record_failure(client_host)
+                await websocket.send_json(
+                    WsTickFrameSchema(type="error", message="Unauthorized").model_dump(mode="json")
+                )
+                await websocket.close(code=4401, reason="Unauthorized")
+                return
+            auth_rate_limiter.reset(client_host)
+            authenticated = True
+            await websocket.send_json(WsTickFrameSchema(type="pong").model_dump(mode="json"))
+
         while True:
             raw = await websocket.receive_json()
             try:
@@ -77,7 +140,7 @@ async def websocket_stream(
                 await websocket.send_json(err_frame.model_dump(mode="json"))
                 continue
 
-            if msg.action == "ping":
+            if msg.action == "ping" or msg.action == "auth":
                 await websocket.send_json(WsTickFrameSchema(type="pong").model_dump(mode="json"))
             elif msg.action == "subscribe":
                 state["symbol"] = msg.symbol

@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.calendar import IST
 from app.core.config import get_settings
 from app.core.network import create_dhan_httpx_client
-from app.core.security import decrypt_secret, encrypt_secret
+from app.core.security import decrypt_secret, encrypt_secret, redact_secrets
 from app.db.models import BrokerCredentialModel
 from app.schemas.domain import DhanStatusResponse, FeedStatus
 
@@ -213,15 +213,20 @@ class DhanTokenManager:
                 async with create_dhan_httpx_client(timeout=15.0) as client:
                     resp = await client.get(DHAN_RENEW_URL, headers=headers)
         except httpx.HTTPError as exc:
-            raise DhanAuthError(f"Network error renewing Dhan token: {exc}") from exc
+            raise DhanAuthError(f"Network error renewing Dhan token: {redact_secrets(str(exc))}") from exc
 
         if resp.status_code in (401, 403):
             self.token_expired = True
+            self.last_message = "Active token already expired; cannot renew."
+            await self._notify_listeners()
             raise DhanAuthError("Active token already expired; cannot renew. Paste a fresh token.")
         if resp.status_code >= 400:
             raise DhanAuthError(f"Dhan /v2/RenewToken failed (HTTP {resp.status_code}).")
 
-        data = resp.json()
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise DhanAuthError("Dhan /v2/RenewToken returned invalid JSON.") from exc
         new_token = str(data.get("token") or data.get("accessToken") or "").strip()
         if not new_token:
             raise DhanAuthError("Dhan /v2/RenewToken did not return a renewed token.")
@@ -259,12 +264,17 @@ class DhanTokenManager:
                 async with create_dhan_httpx_client(timeout=15.0) as client:
                     resp = await client.post(DHAN_GENERATE_TOTP_URL, params=params)
         except httpx.HTTPError as exc:
-            raise DhanAuthError(f"Network error generating TOTP token: {exc}") from exc
+            raise DhanAuthError(
+                f"Network error generating TOTP token: {redact_secrets(exc.__class__.__name__)}"
+            ) from exc
 
         if resp.status_code >= 400:
             raise DhanAuthError(f"Dhan TOTP token generation failed (HTTP {resp.status_code}).")
 
-        data = resp.json()
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise DhanAuthError("Dhan TOTP endpoint returned invalid JSON.") from exc
         new_token = str(data.get("accessToken") or data.get("token") or "").strip()
         if not new_token:
             raise DhanAuthError("Dhan TOTP endpoint returned empty access token.")

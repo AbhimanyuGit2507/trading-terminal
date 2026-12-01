@@ -27,7 +27,7 @@ export function PartialExitDialog() {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
-    if (leg) {
+    if (partialExitLegId && leg) {
       const liveLtp = activeLegQuotes[leg.contract_id]?.ltp ?? leg.entry_price;
       const effLots = leg.lots * Math.max(1, lotMultiplier);
       setLotsToExit(Math.max(1, Math.floor(effLots / 2) || 1));
@@ -35,10 +35,12 @@ export function PartialExitDialog() {
       if (!dialog.open) {
         dialog.showModal();
       }
-    } else if (dialog.open) {
+    } else if (!partialExitLegId && dialog.open) {
       dialog.close();
     }
-  }, [leg, lotMultiplier, activeLegQuotes]);
+    // Initialize form fields only when dialog opens for a specific leg, not on every WS tick
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [partialExitLegId]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -78,15 +80,17 @@ export function PartialExitDialog() {
     openPartialExitModal(null);
   };
 
-  const parsedPx = Number(exitPrice) || 0;
-  const estPnl = leg
-    ? (leg.side === "BUY" ? parsedPx - leg.entry_price : leg.entry_price - parsedPx) *
-      lotsToExit *
-      leg.lot_size
-    : 0;
+  const parsedPx = Number(exitPrice);
+  const priceValid = Number.isFinite(parsedPx) && parsedPx >= 0.05;
+  const estPnl =
+    leg && priceValid
+      ? (leg.side === "BUY" ? parsedPx - leg.entry_price : leg.entry_price - parsedPx) *
+        lotsToExit *
+        leg.lot_size
+      : 0;
 
   const handleConfirm = async () => {
-    if (!leg) return;
+    if (!leg || !priceValid || lotsToExit < 1) return;
     await partialExitLeg(leg.leg_id, lotsToExit, parsedPx);
     handleClose();
   };
@@ -178,7 +182,7 @@ export function PartialExitDialog() {
             </button>
             <button
               type="button"
-              disabled={isExecuting}
+              disabled={isExecuting || !priceValid || lotsToExit < 1}
               onClick={() => void handleConfirm()}
               className="rounded-md bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
             >

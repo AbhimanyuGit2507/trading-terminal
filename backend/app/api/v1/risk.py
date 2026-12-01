@@ -34,6 +34,21 @@ async def update_risk_config(
     session: AsyncSession = Depends(get_db_session),
     risk_guard: RiskGuardService = Depends(get_risk_guard),
 ) -> RiskStateResponse:
+    next_per_order = (
+        int(req.max_lots_per_order)
+        if req.max_lots_per_order is not None
+        else risk_guard.max_lots_per_order
+    )
+    next_open = (
+        int(req.max_open_lots)
+        if req.max_open_lots is not None
+        else risk_guard.max_open_lots
+    )
+    if next_per_order > next_open:
+        raise HTTPException(
+            status_code=400,
+            detail=f"max_lots_per_order ({next_per_order}) cannot exceed max_open_lots ({next_open}).",
+        )
     return await risk_guard.update_config(session, req)
 
 

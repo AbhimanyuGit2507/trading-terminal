@@ -354,11 +354,16 @@ class DhanLiveMarketProvider:
             return
 
         prev = self.ticks.get(cid)
-        ltp = pkt.ltp if pkt.ltp is not None and pkt.ltp > 0 else (prev.ltp if prev else 0.0)
-        bid = pkt.best_bid if pkt.best_bid is not None else (prev.bid if prev else ltp)
-        ask = pkt.best_ask if pkt.best_ask is not None else (prev.ask if prev else ltp)
-        oi = pkt.oi if pkt.oi is not None else (prev.oi if prev else 0)
-        vol = pkt.volume if pkt.volume is not None else (prev.volume if prev else 0)
+        def _finite_pos(val: float | None, fallback: float) -> float:
+            if val is not None and math.isfinite(val) and val > 0:
+                return float(val)
+            return fallback
+
+        ltp = _finite_pos(pkt.ltp, prev.ltp if prev else 0.0)
+        bid = _finite_pos(pkt.best_bid, prev.bid if prev else ltp)
+        ask = _finite_pos(pkt.best_ask, prev.ask if prev else ltp)
+        oi = int(pkt.oi) if pkt.oi is not None else (prev.oi if prev else 0)
+        vol = int(pkt.volume) if pkt.volume is not None else (prev.volume if prev else 0)
         self.ticks[cid] = LiveQuoteCacheEntry(
             ltp=ltp,
             bid=bid,
@@ -491,129 +496,132 @@ class DhanLiveMarketProvider:
             if resp.status_code >= 400:
                 return cached[1] if cached else None
 
-        payload = resp.json()
-        data = payload.get("data", payload) if isinstance(payload, dict) else {}
-        spot_val = float(data.get("last_price") or 0.0)
-        oc_map = data.get("oc") or {}
-        if not isinstance(oc_map, dict) or not oc_map or spot_val <= 0:
-            return None
-
-        spec = get_instrument_spec(sym, chosen_expiry)
-        t_years = max(time_to_expiry_years(now_ist, chosen_expiry), 1.0 / (365.0 * 24.0))
-        vix_cid = "IDX_I:INDIAVIX:SPOT"
-        vix_val = (
-            self.ticks[vix_cid].ltp
-            if vix_cid in self.ticks and self.ticks[vix_cid].ltp > 0
-            else DEFAULT_VIX
-        )
-        fut_cid = build_future_contract_id(spec.exchange, sym, chosen_expiry)
-        fut_tick = self.ticks.get(fut_cid)
-        fut_val = (
-            fut_tick.ltp
-            if fut_tick is not None and fut_tick.ltp > 0
-            else round_to_tick(spot_val * math.exp(0.065 * t_years), spec.tick_size)
-        )
-
-        # Sort numeric strikes from Dhan /v2/optionchain and keep ATM ± 30 window
-        parsed_entries: list[tuple[float, dict[str, Any]]] = []
-        for k_str, node in oc_map.items():
             try:
-                k_f = float(k_str)
+                payload = resp.json()
             except ValueError:
-                continue
-            if isinstance(node, dict):
-                parsed_entries.append((k_f, node))
-        parsed_entries.sort(key=lambda item: item[0])
-        if not parsed_entries:
-            return None
+                return cached[1] if cached else None
+            data = payload.get("data", payload) if isinstance(payload, dict) else {}
+            spot_val = float(data.get("last_price") or 0.0)
+            oc_map = data.get("oc") or {}
+            if not isinstance(oc_map, dict) or not oc_map or spot_val <= 0:
+                return None
 
-        atm_idx = min(range(len(parsed_entries)), key=lambda i: abs(parsed_entries[i][0] - spot_val))
-        window = parsed_entries[max(0, atm_idx - 30) : min(len(parsed_entries), atm_idx + 31)]
-
-        strikes = np.array([item[0] for item in window], dtype=np.float64)
-        ce_ltps = np.array([float((item[1].get("ce") or {}).get("last_price") or 0.0) for item in window])
-        pe_ltps = np.array([float((item[1].get("pe") or {}).get("last_price") or 0.0) for item in window])
-        fwd_price, syn_atm = compute_synthetic_forward(
-            strikes=strikes,
-            call_ltps=ce_ltps,
-            put_ltps=pe_ltps,
-            spot_fallback=fut_val,
-            r=0.0,
-            t_years=t_years,
-        )
-
-        rows: list[MockOptionRow] = []
-        for idx, (k_val, node) in enumerate(window):
-            ce = node.get("ce") or {}
-            pe = node.get("pe") or {}
-            ce_g_raw = ce.get("greeks") or {}
-            pe_g_raw = pe.get("greeks") or {}
-
-            ce_ltp = float(ce_ltps[idx])
-            pe_ltp = float(pe_ltps[idx])
-            ce_iv_raw = float(ce.get("implied_volatility") or 0.0)
-            pe_iv_raw = float(pe.get("implied_volatility") or 0.0)
-            ce_iv_dec = ce_iv_raw / 100.0 if ce_iv_raw > 1.5 else (
-                ce_iv_raw if ce_iv_raw > 0 else implied_volatility_black76(ce_ltp, fwd_price, k_val, t_years, "CE", 0.0)
+            spec = get_instrument_spec(sym, chosen_expiry)
+            t_years = max(time_to_expiry_years(now_ist, chosen_expiry), 1.0 / (365.0 * 24.0))
+            vix_cid = "IDX_I:INDIAVIX:SPOT"
+            vix_val = (
+                self.ticks[vix_cid].ltp
+                if vix_cid in self.ticks and self.ticks[vix_cid].ltp > 0
+                else DEFAULT_VIX
             )
-            pe_iv_dec = pe_iv_raw / 100.0 if pe_iv_raw > 1.5 else (
-                pe_iv_raw if pe_iv_raw > 0 else implied_volatility_black76(pe_ltp, fwd_price, k_val, t_years, "PE", 0.0)
+            fut_cid = build_future_contract_id(spec.exchange, sym, chosen_expiry)
+            fut_tick = self.ticks.get(fut_cid)
+            fut_val = (
+                fut_tick.ltp
+                if fut_tick is not None and fut_tick.ltp > 0
+                else round_to_tick(spot_val * math.exp(0.065 * t_years), spec.tick_size)
             )
-            ce_calc = greeks_black76_scalar(fwd_price, k_val, t_years, max(ce_iv_dec, 0.05), "CE", r=0.0)
-            pe_calc = greeks_black76_scalar(fwd_price, k_val, t_years, max(pe_iv_dec, 0.05), "PE", r=0.0)
 
-            ce_oi = int(ce.get("oi") or 0)
-            ce_prev_oi = int(ce.get("previous_oi") or ce_oi)
-            pe_oi = int(pe.get("oi") or 0)
-            pe_prev_oi = int(pe.get("previous_oi") or pe_oi)
+            # Sort numeric strikes from Dhan /v2/optionchain and keep ATM ± 30 window
+            parsed_entries: list[tuple[float, dict[str, Any]]] = []
+            for k_str, node in oc_map.items():
+                try:
+                    k_f = float(k_str)
+                except ValueError:
+                    continue
+                if isinstance(node, dict):
+                    parsed_entries.append((k_f, node))
+            parsed_entries.sort(key=lambda item: item[0])
+            if not parsed_entries:
+                return None
 
-            rows.append(
-                MockOptionRow(
-                    strike=k_val,
-                    ce_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k_val, "CE"),
-                    pe_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k_val, "PE"),
-                    ce_ltp=round(ce_ltp, 2),
-                    ce_bid=round(float(ce.get("top_bid_price") or ce_ltp), 2),
-                    ce_ask=round(float(ce.get("top_ask_price") or ce_ltp), 2),
-                    ce_iv=round(ce_iv_dec * 100.0, 2),
-                    ce_delta=round(float(ce_g_raw.get("delta") or ce_calc.delta), 4),
-                    ce_gamma=round(float(ce_g_raw.get("gamma") or ce_calc.gamma), 6),
-                    ce_theta=round(float(ce_g_raw.get("theta") or ce_calc.theta), 2),
-                    ce_vega=round(float(ce_g_raw.get("vega") or ce_calc.vega), 2),
-                    ce_oi=ce_oi,
-                    ce_oi_change=ce_oi - ce_prev_oi,
-                    pe_ltp=round(pe_ltp, 2),
-                    pe_bid=round(float(pe.get("top_bid_price") or pe_ltp), 2),
-                    pe_ask=round(float(pe.get("top_ask_price") or pe_ltp), 2),
-                    pe_iv=round(pe_iv_dec * 100.0, 2),
-                    pe_delta=round(float(pe_g_raw.get("delta") or pe_calc.delta), 4),
-                    pe_gamma=round(float(pe_g_raw.get("gamma") or pe_calc.gamma), 6),
-                    pe_theta=round(float(pe_g_raw.get("theta") or pe_calc.theta), 2),
-                    pe_vega=round(float(pe_g_raw.get("vega") or pe_calc.vega), 2),
-                    pe_oi=pe_oi,
-                    pe_oi_change=pe_oi - pe_prev_oi,
+            atm_idx = min(range(len(parsed_entries)), key=lambda i: abs(parsed_entries[i][0] - spot_val))
+            window = parsed_entries[max(0, atm_idx - 30) : min(len(parsed_entries), atm_idx + 31)]
+
+            strikes = np.array([item[0] for item in window], dtype=np.float64)
+            ce_ltps = np.array([float((item[1].get("ce") or {}).get("last_price") or 0.0) for item in window])
+            pe_ltps = np.array([float((item[1].get("pe") or {}).get("last_price") or 0.0) for item in window])
+            fwd_price, syn_atm = compute_synthetic_forward(
+                strikes=strikes,
+                call_ltps=ce_ltps,
+                put_ltps=pe_ltps,
+                spot_fallback=fut_val,
+                r=0.0,
+                t_years=t_years,
+            )
+
+            rows: list[MockOptionRow] = []
+            for idx, (k_val, node) in enumerate(window):
+                ce = node.get("ce") or {}
+                pe = node.get("pe") or {}
+                ce_g_raw = ce.get("greeks") or {}
+                pe_g_raw = pe.get("greeks") or {}
+
+                ce_ltp = float(ce_ltps[idx])
+                pe_ltp = float(pe_ltps[idx])
+                ce_iv_raw = float(ce.get("implied_volatility") or 0.0)
+                pe_iv_raw = float(pe.get("implied_volatility") or 0.0)
+                ce_iv_dec = ce_iv_raw / 100.0 if ce_iv_raw > 0 else implied_volatility_black76(
+                    ce_ltp, fwd_price, k_val, t_years, "CE", 0.0
                 )
-            )
+                pe_iv_dec = pe_iv_raw / 100.0 if pe_iv_raw > 0 else implied_volatility_black76(
+                    pe_ltp, fwd_price, k_val, t_years, "PE", 0.0
+                )
+                ce_calc = greeks_black76_scalar(fwd_price, k_val, t_years, max(ce_iv_dec, 0.05), "CE", r=0.0)
+                pe_calc = greeks_black76_scalar(fwd_price, k_val, t_years, max(pe_iv_dec, 0.05), "PE", r=0.0)
 
-        day_open = await self._fetch_day_open_rest(sym, now_ist.date(), spot_val)
-        chain_obj = MockChainData(
-            symbol=sym,
-            exchange=spec.exchange,
-            expiry=chosen_expiry,
-            as_of=now_ist,
-            spot=round(spot_val, 2),
-            futures_price=round(fut_val, 2),
-            forward_price=round(fwd_price, 2),
-            india_vix=round(vix_val, 2),
-            atm_strike=syn_atm,
-            lot_size=spec.lot_size,
-            strike_step=spec.strike_step,
-            futures_contract_id=fut_cid,
-            rows=rows,
-            day_open=day_open,
-        )
-        self._rest_chain_cache[cache_key] = (now_mono, chain_obj)
-        return chain_obj
+                ce_oi = int(ce.get("oi") or 0)
+                ce_prev_oi = int(ce.get("previous_oi") or ce_oi)
+                pe_oi = int(pe.get("oi") or 0)
+                pe_prev_oi = int(pe.get("previous_oi") or pe_oi)
+
+                rows.append(
+                    MockOptionRow(
+                        strike=k_val,
+                        ce_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k_val, "CE"),
+                        pe_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k_val, "PE"),
+                        ce_ltp=round(ce_ltp, 2),
+                        ce_bid=round(float(ce.get("top_bid_price") or ce_ltp), 2),
+                        ce_ask=round(float(ce.get("top_ask_price") or ce_ltp), 2),
+                        ce_iv=round(ce_iv_dec * 100.0, 2),
+                        ce_delta=round(float(ce_g_raw.get("delta") or ce_calc.delta), 4),
+                        ce_gamma=round(float(ce_g_raw.get("gamma") or ce_calc.gamma), 6),
+                        ce_theta=round(float(ce_g_raw.get("theta") or ce_calc.theta), 2),
+                        ce_vega=round(float(ce_g_raw.get("vega") or ce_calc.vega), 2),
+                        ce_oi=ce_oi,
+                        ce_oi_change=ce_oi - ce_prev_oi,
+                        pe_ltp=round(pe_ltp, 2),
+                        pe_bid=round(float(pe.get("top_bid_price") or pe_ltp), 2),
+                        pe_ask=round(float(pe.get("top_ask_price") or pe_ltp), 2),
+                        pe_iv=round(pe_iv_dec * 100.0, 2),
+                        pe_delta=round(float(pe_g_raw.get("delta") or pe_calc.delta), 4),
+                        pe_gamma=round(float(pe_g_raw.get("gamma") or pe_calc.gamma), 6),
+                        pe_theta=round(float(pe_g_raw.get("theta") or pe_calc.theta), 2),
+                        pe_vega=round(float(pe_g_raw.get("vega") or pe_calc.vega), 2),
+                        pe_oi=pe_oi,
+                        pe_oi_change=pe_oi - pe_prev_oi,
+                    )
+                )
+
+            day_open = await self._fetch_day_open_rest(sym, now_ist.date(), spot_val)
+            chain_obj = MockChainData(
+                symbol=sym,
+                exchange=spec.exchange,
+                expiry=chosen_expiry,
+                as_of=now_ist,
+                spot=round(spot_val, 2),
+                futures_price=round(fut_val, 2),
+                forward_price=round(fwd_price, 2),
+                india_vix=round(vix_val, 2),
+                atm_strike=syn_atm,
+                lot_size=spec.lot_size,
+                strike_step=spec.strike_step,
+                futures_contract_id=fut_cid,
+                rows=rows,
+                day_open=day_open,
+            )
+            self._rest_chain_cache[cache_key] = (now_mono, chain_obj)
+            return chain_obj
 
     async def get_instrument_spec(
         self, symbol: str, as_of: datetime | date | None = None

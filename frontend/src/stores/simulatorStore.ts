@@ -163,6 +163,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       strategy.setWhatIf({
         targetSpot: res.chain.spot,
         targetDatetimeIso: res.new_as_of,
+        spotPinned: false,
+        timePinned: false,
       });
       if (res.requires_download) {
         get().promptBeyondCache(res.requested_date ?? targetIso.slice(0, 10));
@@ -214,6 +216,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       strategy.setWhatIf({
         targetSpot: res.chain.spot,
         targetDatetimeIso: res.new_as_of,
+        spotPinned: false,
+        timePinned: false,
       });
       if (res.requires_download) {
         get().promptBeyondCache(res.requested_date ?? curIso.slice(0, 10));

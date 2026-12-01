@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PlusCircle } from "lucide-react";
 import type { OptionSide } from "@/lib/api/types";
 import { formatShortExpiry } from "@/lib/format";
@@ -10,6 +10,25 @@ import { useUiStore } from "@/stores/uiStore";
 
 export function MarketContextStrip() {
   const [futPopoverOpen, setFutPopoverOpen] = useState(false);
+  const futPopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!futPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (!futPopoverRef.current?.contains(e.target as Node | null)) {
+        setFutPopoverOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFutPopoverOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [futPopoverOpen]);
 
   const symbol = useMarketStore((s) => s.symbol);
   const exchange = useMarketStore((s) => s.exchange);
@@ -63,7 +82,7 @@ export function MarketContextStrip() {
     <div className="border-b border-slate-800 bg-[#0b101b] px-4 py-1.5 text-xs tabular-nums">
       <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-3">
         {/* Left: + Add Futures Quick Action (Exact StockMock Strip) */}
-        <div className="relative flex items-center gap-3">
+        <div ref={futPopoverRef} className="relative flex items-center gap-3">
           <button
             type="button"
             disabled={!futuresContractId || futuresPrice <= 0}

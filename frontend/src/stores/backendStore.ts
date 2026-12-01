@@ -94,9 +94,12 @@ export const useBackendStore = create<BackendLifecycleState>((set, get) => ({
 
       set({ phase: "locked", authRequired: true, authError: null });
     } catch {
-      // Fallback if auth-status probe transiently failed right after wake
-      setBackendReadyForLogs(true);
-      set({ phase: "ready", lastKeepAliveAt: Date.now() });
+      // Fail closed if auth-status probe fails so protected terminals never bypass lock screen
+      set({
+        phase: "locked",
+        authRequired: true,
+        authError: "Unable to verify terminal authentication. Retry or enter passcode.",
+      });
     }
   },
 

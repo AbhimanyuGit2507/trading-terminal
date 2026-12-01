@@ -38,7 +38,12 @@ from app.api.v1 import (
 from app.api.ws import router as ws_router
 from app.core.config import get_settings
 from app.core.logging_config import configure_logging
-from app.core.security import is_auth_required, verify_terminal_key
+from app.core.security import (
+    auth_rate_limiter,
+    get_client_ip,
+    is_auth_required,
+    verify_terminal_key,
+)
 from app.db.session import AsyncSessionLocal, engine, get_db_session
 from app.providers.dhan_broker import DhanBrokerError, resolve_dhan_env
 from app.services.dhan_auth import DhanAuthError
@@ -103,6 +108,9 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                 await restore_parquet_from_db(session, settings.parquet_data_dir)
         except (OSError, SQLAlchemyError) as exc:
             logger.warning("Skipping startup DB state load: %s", exc)
+            if settings.environment == "production":
+                risk_guard.daily_kill_switch_active = True
+                risk_guard.kill_switch_reason = "Startup PostgreSQL state unavailable; fail-safe engaged"
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
         asyncio.create_task(
             ensure_recent_nifty_parquet(
@@ -178,13 +186,24 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
         and path.startswith(settings.api_v1_prefix)
         and path not in _PUBLIC_API_PATHS
         and is_auth_required()
-        and not verify_terminal_key(_extract_terminal_key(request))
     ):
-        return JSONResponse(
-            status_code=401,
-            content={"detail": "Terminal authentication required"},
-            headers={"X-Request-ID": req_id},
-        )
+        client_ip = get_client_ip(request)
+        if auth_rate_limiter.is_blocked(client_ip):
+            access_logger.warning("req=%s AUTH_RATE_LIMIT %s %s ip=%s", req_id, request.method, path, client_ip)
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Too many invalid authentication attempts. Wait 60 seconds and retry."},
+                headers={"X-Request-ID": req_id},
+            )
+        if not verify_terminal_key(_extract_terminal_key(request)):
+            auth_rate_limiter.record_failure(client_ip)
+            access_logger.warning("req=%s 401 UNAUTHORIZED %s %s ip=%s", req_id, request.method, path, client_ip)
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Terminal authentication required"},
+                headers={"X-Request-ID": req_id},
+            )
+        auth_rate_limiter.reset(client_ip)
 
     try:
         response: Response = await call_next(request)
@@ -244,7 +263,9 @@ app.add_middleware(
 
 
 @app.get("/health")
-async def health() -> dict[str, str | bool]:
+async def health(request: Request) -> dict[str, str | bool]:
+    if settings.environment == "production" and not verify_terminal_key(_extract_terminal_key(request)):
+        return {"status": "ok"}
     status = get_token_manager().get_status()
     risk_guard = get_risk_guard()
     return {

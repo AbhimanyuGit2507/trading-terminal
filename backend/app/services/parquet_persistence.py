@@ -79,6 +79,7 @@ async def save_parquet_dir_to_db(
 
     if saved > 0:
         await session.commit()
+        session.expunge_all()
     return saved
 
 
@@ -86,24 +87,43 @@ async def restore_parquet_from_db(
     session: AsyncSession,
     parquet_dir: str | Path,
 ) -> int:
-    """Restore persisted Parquet partitions from Postgres to local disk if missing."""
+    """Restore persisted Parquet partitions one-by-one from Postgres to avoid OOM spikes."""
     base = Path(parquet_dir)
     base.mkdir(parents=True, exist_ok=True)
-    rows = (await session.execute(select(ParquetPartitionModel))).scalars().all()
+    meta_stmt = select(
+        ParquetPartitionModel.partition_key,
+        ParquetPartitionModel.symbol,
+        ParquetPartitionModel.year,
+        ParquetPartitionModel.month,
+        ParquetPartitionModel.size_bytes,
+    )
+    metas = (await session.execute(meta_stmt)).all()
     restored = 0
-    for row in rows:
+    for key, sym, year, month, size_bytes in metas:
         target = (
             base
-            / f"symbol={row.symbol.upper()}"
-            / f"year={row.year:04d}"
-            / f"month={row.month:02d}"
+            / f"symbol={str(sym).upper()}"
+            / f"year={int(year):04d}"
+            / f"month={int(month):02d}"
             / "data.parquet"
         )
-        if target.exists() and target.stat().st_size == row.size_bytes:
+        if target.exists() and target.stat().st_size == int(size_bytes):
+            continue
+        blob = (
+            await session.execute(
+                select(ParquetPartitionModel.parquet_bytes).where(
+                    ParquetPartitionModel.partition_key == key
+                )
+            )
+        ).scalar_one_or_none()
+        if blob is None:
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(row.parquet_bytes)
+        tmp_target = target.with_suffix(".writing")
+        tmp_target.write_bytes(blob)
+        tmp_target.replace(target)
         restored += 1
     if restored > 0:
         logger.info("Restored %d Parquet partition(s) from PostgreSQL.", restored)
     return restored
+

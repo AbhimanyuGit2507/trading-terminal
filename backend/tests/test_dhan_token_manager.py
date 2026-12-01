@@ -79,8 +79,12 @@ async def test_dhan_token_validation_persistence_renew_and_hot_reload(tmp_path: 
         # 3. Simulate backend restart: fresh DhanTokenManager loads token from Postgres
         mgr_restarted = DhanTokenManager()
         master = DhanScripMaster(tmp_path / "scrip.csv")
+        master.load_from_csv_text(
+            "SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_CUSTOM_SYMBOL,SEM_EXPIRY_DATE,SEM_STRIKE_PRICE,SEM_OPTION_TYPE\n"
+            "NSE,D,41000,OPTIDX,NIFTY-Dec2026-24350-CE,NIFTY,2026-12-01,24350,CE\n"
+        )
         live_provider = DhanLiveMarketProvider(
-            mgr_restarted, master, MockStaticProvider(deterministic=True)
+            mgr_restarted, master, MockStaticProvider(deterministic=True), http_client=client
         )
         await mgr_restarted.load_on_startup(session)
         assert mgr_restarted.get_status().mode == "LIVE_DHAN"

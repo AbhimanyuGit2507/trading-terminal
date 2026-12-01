@@ -83,6 +83,8 @@ function buildRowMap(rows: OptionChainRow[]): {
   return { strikes, rowsByStrike, maxOi };
 }
 
+let activeChainReqId = 0;
+
 export const useMarketStore = create<MarketState>()(
   subscribeWithSelector((set, get) => ({
     instruments: [],
@@ -211,33 +213,118 @@ export const useMarketStore = create<MarketState>()(
       const cur = get();
       if (frame.symbol !== cur.symbol) return;
 
+      const nextSpot = frame.spot ?? cur.spot;
+      const nextFut = frame.futures_price ?? cur.futuresPrice;
+      const nextFwd = frame.forward_price ?? cur.forwardPrice;
+      const nextAtm = frame.atm_strike ?? cur.atmStrike;
+      const spotChange = cur.dayOpen > 0 ? Math.round((nextSpot - cur.dayOpen) * 100) / 100 : cur.spotChange;
+      const spotChangePct =
+        cur.dayOpen > 0 ? Math.round(((nextSpot - cur.dayOpen) / cur.dayOpen) * 10000) / 100 : cur.spotChangePct;
+
       const updates: Partial<MarketState> = {
         asOfIso: frame.as_of ?? cur.asOfIso,
-        spot: frame.spot ?? cur.spot,
-        futuresPrice: frame.futures_price ?? cur.futuresPrice,
-        forwardPrice: frame.forward_price ?? cur.forwardPrice,
+        spot: nextSpot,
+        spotChange,
+        spotChangePct,
+        futuresPrice: nextFut,
+        forwardPrice: nextFwd,
         indiaVix: frame.india_vix ?? cur.indiaVix,
-        atmStrike: frame.atm_strike ?? cur.atmStrike,
+        atmStrike: nextAtm,
         feedStatus: frame.feed_status ?? cur.feedStatus,
       };
+
+      let nextQuotes = { ...cur.activeLegQuotes };
+      const tickTs = frame.as_of ?? cur.asOfIso;
 
       if (
         frame.chain_deltas &&
         frame.chain_deltas.length > 0 &&
         (!frame.chain_expiry || frame.chain_expiry === cur.selectedChainExpiry)
       ) {
-        const { strikes, rowsByStrike, maxOi } = buildRowMap(frame.chain_deltas);
+        const mergedByStrike = { ...cur.rowsByStrike };
+        for (const r of frame.chain_deltas) {
+          mergedByStrike[r.strike] = r;
+        }
+        const mergedRows = Object.values(mergedByStrike).sort((a, b) => a.strike - b.strike);
+        const { strikes, rowsByStrike, maxOi } = buildRowMap(mergedRows);
         updates.strikes = strikes;
         updates.rowsByStrike = rowsByStrike;
         updates.maxOi = maxOi;
+
+        let totalCallOi = 0;
+        let totalPutOi = 0;
+        let totalCallOiChange = 0;
+        let totalPutOiChange = 0;
+        for (const row of mergedRows) {
+          totalCallOi += row.ce_oi;
+          totalPutOi += row.pe_oi;
+          totalCallOiChange += row.ce_oi_change;
+          totalPutOiChange += row.pe_oi_change;
+          if (nextQuotes[row.ce_contract_id]) {
+            nextQuotes[row.ce_contract_id] = {
+              contract_id: row.ce_contract_id,
+              expiry: cur.selectedChainExpiry,
+              strike: row.strike,
+              option_type: "CE",
+              ltp: row.ce_ltp,
+              bid: row.ce_bid,
+              ask: row.ce_ask,
+              iv: row.ce_iv,
+              delta: row.ce_delta,
+              gamma: row.ce_gamma,
+              theta: row.ce_theta,
+              vega: row.ce_vega,
+              forward_price: nextFwd,
+              updated_at: tickTs,
+            };
+          }
+          if (nextQuotes[row.pe_contract_id]) {
+            nextQuotes[row.pe_contract_id] = {
+              contract_id: row.pe_contract_id,
+              expiry: cur.selectedChainExpiry,
+              strike: row.strike,
+              option_type: "PE",
+              ltp: row.pe_ltp,
+              bid: row.pe_bid,
+              ask: row.pe_ask,
+              iv: row.pe_iv,
+              delta: row.pe_delta,
+              gamma: row.pe_gamma,
+              theta: row.pe_theta,
+              vega: row.pe_vega,
+              forward_price: nextFwd,
+              updated_at: tickTs,
+            };
+          }
+        }
+        updates.totalCallOi = totalCallOi;
+        updates.totalPutOi = totalPutOi;
+        updates.totalCallOiChange = totalCallOiChange;
+        updates.totalPutOiChange = totalPutOiChange;
+        updates.pcr = totalCallOi > 0 ? Math.round((totalPutOi / totalCallOi) * 100) / 100 : cur.pcr;
+
+        const atmRow = rowsByStrike[nextAtm];
+        if (atmRow) {
+          updates.atmIv = Math.round(((atmRow.ce_iv + atmRow.pe_iv) / 2) * 100) / 100;
+          updates.straddlePremium = Math.round((atmRow.ce_ltp + atmRow.pe_ltp) * 100) / 100;
+        }
+      }
+
+      if (cur.futuresContractId && nextQuotes[cur.futuresContractId] && nextFut > 0) {
+        nextQuotes[cur.futuresContractId] = {
+          ...nextQuotes[cur.futuresContractId],
+          ltp: nextFut,
+          bid: nextFut,
+          ask: nextFut,
+          forward_price: nextFwd,
+          updated_at: tickTs,
+        };
       }
 
       if (frame.leg_quotes && Object.keys(frame.leg_quotes).length > 0) {
-        updates.activeLegQuotes = {
-          ...cur.activeLegQuotes,
-          ...frame.leg_quotes,
-        };
+        nextQuotes = { ...nextQuotes, ...frame.leg_quotes };
       }
+      updates.activeLegQuotes = nextQuotes;
 
       set(updates);
     },
@@ -248,15 +335,20 @@ export const useMarketStore = create<MarketState>()(
       })),
 
     loadChain: async (symbol, expiry, asOf) => {
+      const reqId = ++activeChainReqId;
       set({ isLoadingChain: true, error: null });
       try {
         const snapshot = await getOptionChain(symbol, expiry, asOf);
-        get().setSnapshot(snapshot);
-        set({ isLoadingChain: false });
+        if (reqId === activeChainReqId) {
+          get().setSnapshot(snapshot);
+          set({ isLoadingChain: false });
+        }
         return snapshot;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Failed to load option chain";
-        set({ isLoadingChain: false, error: msg });
+        if (reqId === activeChainReqId) {
+          const msg = err instanceof Error ? err.message : "Failed to load option chain";
+          set({ isLoadingChain: false, error: msg });
+        }
         throw err;
       }
     },

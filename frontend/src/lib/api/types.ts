@@ -82,5 +82,7 @@ export type SettledLegEvent = ApiSchemas["SettledLegEventSchema"];
 export type SimulatorJumpRequest = ApiSchemas["SimulatorJumpRequest"];
 export type SimulatorStepRequest = ApiSchemas["SimulatorStepRequest"];
 export type SimulatorStepResponse = ApiSchemas["SimulatorStepResponse"];
-export type WsSubscribeMessage = ApiSchemas["WsSubscribeMessage"];
+export type WsSubscribeMessage =
+  | ApiSchemas["WsSubscribeMessage"]
+  | { action: "auth"; token: string };
 export type WsTickFrame = ApiSchemas["WsTickFrameSchema"];

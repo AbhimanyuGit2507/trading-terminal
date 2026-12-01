@@ -97,6 +97,10 @@ export function OptionChainFullPanel() {
     return () => {
       window.removeEventListener("resize", onResize);
       ro?.disconnect();
+      if (ivChartRef.current) {
+        ivChartRef.current.dispose();
+        ivChartRef.current = null;
+      }
     };
   }, []);
 

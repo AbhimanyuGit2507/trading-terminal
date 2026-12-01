@@ -150,6 +150,7 @@ export function SafetyGuardModals() {
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
+              autoFocus
               onClick={() => {
                 liveDialogRef.current?.close();
                 setLiveModeConfirmOpen(false);
@@ -160,7 +161,6 @@ export function SafetyGuardModals() {
             </button>
             <button
               type="button"
-              autoFocus
               disabled={submitting}
               onClick={() => void handleConfirmLiveMode()}
               className="rounded-md bg-rose-600 px-3.5 py-1.5 font-semibold text-white hover:bg-rose-500 disabled:opacity-50"

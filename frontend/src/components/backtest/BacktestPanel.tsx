@@ -81,6 +81,7 @@ export function BacktestPanel() {
 
   const chartElRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const seededDatesForSymbolRef = useRef<string>("");
 
   useEffect(() => {
     if (activeDrawer !== null) return;
@@ -90,8 +91,11 @@ export function BacktestPanel() {
         setCachedMinDate(res.min_date ?? null);
         setCachedMaxDate(res.max_date ?? null);
         if (res.min_date && res.max_date) {
-          setFromDate(res.min_date);
-          setToDate(res.max_date);
+          if (seededDatesForSymbolRef.current !== symbol) {
+            seededDatesForSymbolRef.current = symbol;
+            setFromDate(res.min_date);
+            setToDate(res.max_date);
+          }
           setAvailableRange(
             `${res.dates.length} day(s): ${res.min_date} to ${res.max_date}`
           );
@@ -110,8 +114,18 @@ export function BacktestPanel() {
     chartRef.current = chart;
     const onResize = () => chart.resize();
     window.addEventListener("resize", onResize);
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => chart.resize())
+        : null;
+    ro?.observe(chartElRef.current);
     return () => {
       window.removeEventListener("resize", onResize);
+      ro?.disconnect();
+      if (chartRef.current) {
+        chartRef.current.dispose();
+        chartRef.current = null;
+      }
     };
   }, []);
 

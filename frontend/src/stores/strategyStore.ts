@@ -30,6 +30,9 @@ export interface ModeWorkspaceSnapshot {
   lotMultiplier: number;
   margin: MarginBreakdown | null;
   whatIf: WhatIfState;
+  dailyMaxLossLimit: number | null;
+  autoSquareOffOnMaxLoss: boolean;
+  maxLossTriggered: boolean;
 }
 
 function createEmptyWorkspace(): ModeWorkspaceSnapshot {
@@ -48,10 +51,14 @@ function createEmptyWorkspace(): ModeWorkspaceSnapshot {
       spotPinned: false,
       timePinned: false,
     },
+    dailyMaxLossLimit: null,
+    autoSquareOffOnMaxLoss: true,
+    maxLossTriggered: false,
   };
 }
 
 export interface StrategyState {
+  workspaceMode: "builder" | "simulator";
   strategyId: string | null;
   strategyName: string;
   legs: StrategyLeg[];
@@ -65,8 +72,14 @@ export interface StrategyState {
   autoSquareOffOnMaxLoss: boolean;
   maxLossTriggered: boolean;
   lastExecutionNotice: string | null;
+  noticeSeq: number;
   whatIf: WhatIfState;
   workspacesByMode: Record<"builder" | "simulator", ModeWorkspaceSnapshot>;
+
+  updateOpenLegEntriesFromFills: (
+    fills: Array<{ contract_id: string; fill_price: string | number; status: string; quantity: number }>,
+    lotMultiplierUsed: number
+  ) => void;
 
   setStrategyName: (name: string) => void;
   setLotMultiplier: (factor: number) => void;
@@ -111,6 +124,7 @@ export function getEffectiveLegs(legs: StrategyLeg[], lotMultiplier: number): St
 
 export const useStrategyStore = create<StrategyState>()(
   subscribeWithSelector((set, get) => ({
+    workspaceMode: "builder",
     strategyId: null,
     strategyName: "Untitled Strategy",
     legs: [],
@@ -124,6 +138,7 @@ export const useStrategyStore = create<StrategyState>()(
     autoSquareOffOnMaxLoss: true,
     maxLossTriggered: false,
     lastExecutionNotice: null,
+    noticeSeq: 0,
     whatIf: {
       targetSpot: 24350,
       targetDatetimeIso: new Date().toISOString(),
@@ -169,7 +184,35 @@ export const useStrategyStore = create<StrategyState>()(
     },
     setMargin: (margin) => set({ margin }),
     setIsLoadingMargin: (isLoadingMargin) => set({ isLoadingMargin }),
-    setLastExecutionNotice: (lastExecutionNotice) => set({ lastExecutionNotice }),
+    setLastExecutionNotice: (lastExecutionNotice) =>
+      set((s) => ({ lastExecutionNotice, noticeSeq: lastExecutionNotice ? s.noticeSeq + 1 : s.noticeSeq })),
+
+    updateOpenLegEntriesFromFills: (fills, lotMultiplierUsed) => {
+      const mult = Math.max(1, Math.floor(lotMultiplierUsed));
+      const qtyWeightByCid: Record<string, { num: number; den: number }> = {};
+      for (const f of fills) {
+        if (f.status === "REJECTED" || f.status === "CANCELLED") continue;
+        const px = Number(f.fill_price);
+        if (!Number.isFinite(px) || px <= 0 || f.quantity <= 0) continue;
+        const acc = qtyWeightByCid[f.contract_id] ?? { num: 0, den: 0 };
+        acc.num += px * f.quantity;
+        acc.den += f.quantity;
+        qtyWeightByCid[f.contract_id] = acc;
+      }
+      if (Object.keys(qtyWeightByCid).length === 0) return;
+      set((state) => ({
+        lotMultiplier: 1,
+        legs: state.legs.map((l) => {
+          if (l.status !== "OPEN" || !l.enabled) return l;
+          const agg = qtyWeightByCid[l.contract_id];
+          return {
+            ...l,
+            lots: l.lots * mult,
+            entry_price: agg && agg.den > 0 ? round2(agg.num / agg.den) : l.entry_price,
+          };
+        }),
+      }));
+    },
 
     switchWorkspaceMode: (fromMode, toMode) => {
       if (fromMode === toMode) return;
@@ -183,9 +226,13 @@ export const useStrategyStore = create<StrategyState>()(
         lotMultiplier: cur.lotMultiplier,
         margin: cur.margin,
         whatIf: cur.whatIf,
+        dailyMaxLossLimit: cur.dailyMaxLossLimit,
+        autoSquareOffOnMaxLoss: cur.autoSquareOffOnMaxLoss,
+        maxLossTriggered: cur.maxLossTriggered,
       };
       const target = cur.workspacesByMode[toMode];
       set({
+        workspaceMode: toMode,
         strategyId: target.strategyId,
         strategyName: target.strategyName,
         legs: target.legs,
@@ -194,6 +241,9 @@ export const useStrategyStore = create<StrategyState>()(
         lotMultiplier: target.lotMultiplier,
         margin: target.margin,
         whatIf: target.whatIf,
+        dailyMaxLossLimit: target.dailyMaxLossLimit,
+        autoSquareOffOnMaxLoss: target.autoSquareOffOnMaxLoss,
+        maxLossTriggered: target.maxLossTriggered,
         lastExecutionNotice: null,
         workspacesByMode: {
           ...cur.workspacesByMode,
@@ -412,11 +462,13 @@ export const useStrategyStore = create<StrategyState>()(
       const closingSide: OptionSide = leg.side === "BUY" ? "SELL" : "BUY";
 
       const tradingMode =
-        risk.executionMode === "DHAN_LIVE" || risk.executionMode === "DHAN_SANDBOX"
-          ? risk.executionMode
-          : market.feedStatus === "LIVE_DHAN"
-            ? "PAPER_LIVE"
-            : "SIMULATOR";
+        state.workspaceMode === "simulator"
+          ? "SIMULATOR"
+          : risk.executionMode === "DHAN_LIVE" || risk.executionMode === "DHAN_SANDBOX"
+            ? risk.executionMode
+            : market.feedStatus === "LIVE_DHAN"
+              ? "PAPER_LIVE"
+              : "SIMULATOR";
 
       set({ isExecuting: true });
       try {
@@ -424,6 +476,8 @@ export const useStrategyStore = create<StrategyState>()(
           strategy_id: state.strategyId,
           trading_mode: tradingMode,
           action: clampedExitLots === effectiveOpenLots ? "SQUARE_OFF_ALL" : "PARTIAL_EXIT",
+          product_type: leg.product_type ?? risk.productType,
+          order_type: risk.orderType,
           slice_if_frozen: true,
           as_of: market.asOfIso || null,
           legs: [
@@ -433,8 +487,10 @@ export const useStrategyStore = create<StrategyState>()(
               side: closingSide,
               lots: clampedExitLots,
               lot_size: leg.lot_size,
+              product_type: leg.product_type ?? risk.productType,
+              order_type: risk.orderType,
               limit_price:
-                exitPriceOverride !== undefined
+                exitPriceOverride !== undefined && exitPriceOverride > 0
                   ? String(exitPriceOverride)
                   : liveQuote
                     ? String(liveQuote.ltp)
@@ -444,8 +500,36 @@ export const useStrategyStore = create<StrategyState>()(
           ],
         });
 
-        const fillPx = Number(res.fills[0]?.fill_price ?? liveQuote?.ltp ?? leg.entry_price);
-        const delta = Number(res.realized_pnl_delta);
+        const activeFills = res.fills.filter(
+          (f) => f.status !== "REJECTED" && f.status !== "CANCELLED"
+        );
+        if (res.fills.length > 0 && activeFills.length === 0) {
+          const rejErr = res.fills[0]?.oms_error || "Exit order rejected by broker.";
+          set((cur) => ({
+            isExecuting: false,
+            noticeSeq: cur.noticeSeq + 1,
+            lastExecutionNotice: `Exit failed: ${rejErr}`,
+          }));
+          return;
+        }
+
+        const totalFillQty = activeFills.reduce((sum, f) => sum + f.quantity, 0);
+        const weightedFillPx =
+          totalFillQty > 0
+            ? activeFills.reduce((sum, f) => sum + Number(f.fill_price) * f.quantity, 0) /
+              totalFillQty
+            : (liveQuote?.ltp ?? leg.entry_price);
+        const fillPx = round2(weightedFillPx);
+        const computedDelta = round2(
+          (leg.side === "BUY" ? fillPx - leg.entry_price : leg.entry_price - fillPx) *
+            clampedExitLots *
+            leg.lot_size
+        );
+        const serverDelta = Number(res.realized_pnl_delta);
+        const delta =
+          Number.isFinite(serverDelta) && Math.abs(serverDelta) > 0
+            ? serverDelta
+            : computedDelta;
 
         const closedRecord: ClosedLegRecord = {
           leg_id: leg.leg_id,
@@ -460,7 +544,7 @@ export const useStrategyStore = create<StrategyState>()(
           entry_price: leg.entry_price,
           exit_price: fillPx,
           realized_pnl: delta,
-          closed_at: res.fills[0]?.executed_at ?? new Date().toISOString(),
+          closed_at: activeFills[0]?.executed_at ?? new Date().toISOString(),
         };
 
         set((cur) => {
@@ -490,15 +574,17 @@ export const useStrategyStore = create<StrategyState>()(
             closedLegs: [closedRecord, ...cur.closedLegs],
             realizedPnl: round2(cur.realizedPnl + delta),
             isExecuting: false,
+            noticeSeq: cur.noticeSeq + 1,
             lastExecutionNotice: `Exited ${clampedExitLots} lot(s) @ ₹${fillPx.toFixed(2)} (${delta >= 0 ? "+" : ""}₹${delta.toFixed(2)})`,
           };
         });
       } catch (err) {
-        set({
+        set((cur) => ({
           isExecuting: false,
+          noticeSeq: cur.noticeSeq + 1,
           lastExecutionNotice:
             err instanceof Error ? `Exit failed: ${err.message}` : "Partial exit failed",
-        });
+        }));
       }
     },
 
@@ -511,17 +597,21 @@ export const useStrategyStore = create<StrategyState>()(
       const market = useMarketStore.getState();
       const risk = useRiskStore.getState();
       const tradingMode =
-        risk.executionMode === "DHAN_LIVE" || risk.executionMode === "DHAN_SANDBOX"
-          ? risk.executionMode
-          : market.feedStatus === "LIVE_DHAN"
-            ? "PAPER_LIVE"
-            : "SIMULATOR";
+        state.workspaceMode === "simulator"
+          ? "SIMULATOR"
+          : risk.executionMode === "DHAN_LIVE" || risk.executionMode === "DHAN_SANDBOX"
+            ? risk.executionMode
+            : market.feedStatus === "LIVE_DHAN"
+              ? "PAPER_LIVE"
+              : "SIMULATOR";
       set({ isExecuting: true });
       try {
         const res = await executeOrders({
           strategy_id: state.strategyId,
           trading_mode: tradingMode,
           action: "SQUARE_OFF_ALL",
+          product_type: risk.productType,
+          order_type: risk.orderType,
           slice_if_frozen: true,
           as_of: market.asOfIso || null,
           legs: openLegs.map((leg) => {
@@ -532,26 +622,49 @@ export const useStrategyStore = create<StrategyState>()(
               side: (leg.side === "BUY" ? "SELL" : "BUY") as OptionSide,
               lots: leg.lots * mult,
               lot_size: leg.lot_size,
+              product_type: leg.product_type ?? risk.productType,
+              order_type: risk.orderType,
               limit_price: q ? String(q.ltp) : String(leg.entry_price),
               entry_price: String(leg.entry_price),
             };
           }),
         });
 
-        const delta = Number(res.realized_pnl_delta);
         const nowIso = new Date().toISOString();
-        const newClosed: ClosedLegRecord[] = openLegs.map((leg) => {
-          const fill = res.fills.find((f) => f.contract_id === leg.contract_id);
-          const exitPx = Number(
-            fill?.fill_price ?? market.activeLegQuotes[leg.contract_id]?.ltp ?? leg.entry_price
+        const closedIds = new Set<string>();
+        const rejectedLabels: string[] = [];
+        const newClosed: ClosedLegRecord[] = [];
+        let computedDeltaTotal = 0;
+
+        for (const leg of openLegs) {
+          const legFills = res.fills.filter((f) => f.contract_id === leg.contract_id);
+          const goodFills = legFills.filter(
+            (f) => f.status !== "REJECTED" && f.status !== "CANCELLED"
           );
+          if (legFills.length > 0 && goodFills.length === 0) {
+            rejectedLabels.push(
+              `${leg.strike ?? leg.symbol} ${leg.option_type} (${legFills[0].oms_error || legFills[0].status})`
+            );
+            continue;
+          }
+          closedIds.add(leg.leg_id);
+          const totalQty = goodFills.reduce((s, f) => s + f.quantity, 0);
+          const exitPx =
+            totalQty > 0
+              ? round2(
+                  goodFills.reduce((s, f) => s + Number(f.fill_price) * f.quantity, 0) /
+                    totalQty
+                )
+              : (market.activeLegQuotes[leg.contract_id]?.ltp ?? leg.entry_price);
           const effLots = leg.lots * mult;
           const qty = effLots * leg.lot_size;
-          const legPnl =
+          const legPnl = round2(
             leg.side === "BUY"
               ? (exitPx - leg.entry_price) * qty
-              : (leg.entry_price - exitPx) * qty;
-          return {
+              : (leg.entry_price - exitPx) * qty
+          );
+          computedDeltaTotal += legPnl;
+          newClosed.push({
             leg_id: leg.leg_id,
             contract_id: leg.contract_id,
             symbol: leg.symbol as IndexSymbol,
@@ -563,26 +676,40 @@ export const useStrategyStore = create<StrategyState>()(
             lot_size: leg.lot_size,
             entry_price: leg.entry_price,
             exit_price: exitPx,
-            realized_pnl: round2(legPnl),
-            closed_at: fill?.executed_at ?? nowIso,
+            realized_pnl: legPnl,
+            closed_at: goodFills[0]?.executed_at ?? nowIso,
+          });
+        }
+
+        const serverDelta = Number(res.realized_pnl_delta);
+        const delta =
+          Number.isFinite(serverDelta) && Math.abs(serverDelta) > 0
+            ? serverDelta
+            : round2(computedDeltaTotal);
+
+        set((cur) => {
+          const remainingLegs = cur.legs.filter((l) => !closedIds.has(l.leg_id));
+          return {
+            legs: remainingLegs,
+            lotMultiplier: remainingLegs.length === 0 ? 1 : cur.lotMultiplier,
+            closedLegs: [...newClosed, ...cur.closedLegs],
+            realizedPnl: round2(cur.realizedPnl + delta),
+            isExecuting: false,
+            margin: remainingLegs.length === 0 ? null : cur.margin,
+            noticeSeq: cur.noticeSeq + 1,
+            lastExecutionNotice:
+              rejectedLabels.length > 0
+                ? `Square-off partial/rejected: ${rejectedLabels.join("; ")}`
+                : `Squared off ${newClosed.length} leg(s) · Realized ${delta >= 0 ? "+" : ""}₹${delta.toFixed(2)}`,
           };
         });
-
-        set((cur) => ({
-          legs: [],
-          lotMultiplier: 1,
-          closedLegs: [...newClosed, ...cur.closedLegs],
-          realizedPnl: round2(cur.realizedPnl + delta),
-          isExecuting: false,
-          margin: null,
-          lastExecutionNotice: `Squared off ${openLegs.length} leg(s) · Realized ${delta >= 0 ? "+" : ""}₹${delta.toFixed(2)}`,
-        }));
       } catch (err) {
-        set({
+        set((cur) => ({
           isExecuting: false,
+          noticeSeq: cur.noticeSeq + 1,
           lastExecutionNotice:
             err instanceof Error ? `Square-off failed: ${err.message}` : "Square-off failed",
-        });
+        }));
       }
     },
 
@@ -595,6 +722,7 @@ export const useStrategyStore = create<StrategyState>()(
         realizedPnl: 0,
         lotMultiplier: 1,
         margin: null,
+        maxLossTriggered: false,
         lastExecutionNotice: null,
       }),
 

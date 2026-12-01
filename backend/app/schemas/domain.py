@@ -427,10 +427,11 @@ class SimulatorStepResponse(BaseModel):
 
 
 class WsSubscribeMessage(BaseModel):
-    action: Literal["subscribe", "unsubscribe", "ping"]
+    action: Literal["auth", "subscribe", "unsubscribe", "ping"]
     symbol: IndexSymbol = "NIFTY"
     chain_expiry: date | None = None
-    active_contracts: list[str] = Field(default_factory=list)
+    active_contracts: list[str] = Field(default_factory=list, max_length=250)
+    token: str | None = None
 
 
 class WsTickFrameSchema(BaseModel):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 from datetime import date, datetime
@@ -57,12 +58,39 @@ def _normalize_segment(exch: str, seg: str) -> str:
     return f"{e}_{s}" if s else e
 
 
+_INDEX_EXACT_ALIASES: dict[str, str] = {
+    "NIFTY": "NIFTY",
+    "NIFTY50": "NIFTY",
+    "NIFTY 50": "NIFTY",
+    "BANKNIFTY": "BANKNIFTY",
+    "NIFTYBANK": "BANKNIFTY",
+    "NIFTY BANK": "BANKNIFTY",
+    "FINNIFTY": "FINNIFTY",
+    "NIFTYFINSERVICE": "FINNIFTY",
+    "NIFTY FIN SERVICE": "FINNIFTY",
+    "SENSEX": "SENSEX",
+    "BSESENSEX": "SENSEX",
+    "BSE SENSEX": "SENSEX",
+}
+
+
 def _parse_underlying(trading_sym: str, custom_sym: str) -> str | None:
     for raw in (trading_sym, custom_sym):
         up = raw.strip().upper()
         for sym in ("BANKNIFTY", "FINNIFTY", "NIFTY", "SENSEX"):
             if up == sym or up.startswith((f"{sym}-", f"{sym} ")):
                 return sym
+    return None
+
+
+def _parse_exact_index(trading_sym: str, custom_sym: str) -> str | None:
+    for raw in (trading_sym, custom_sym):
+        up = " ".join(raw.strip().upper().split())
+        if up in _INDEX_EXACT_ALIASES:
+            return _INDEX_EXACT_ALIASES[up]
+        compact = up.replace(" ", "")
+        if compact in _INDEX_EXACT_ALIASES:
+            return _INDEX_EXACT_ALIASES[compact]
     return None
 
 
@@ -76,6 +104,7 @@ class DhanScripMaster:
             v: k for k, v in DEFAULT_INDEX_SECURITY_IDS.items()
         }
         self.loaded_at: datetime | None = None
+        self._load_lock = asyncio.Lock()
 
     def is_fresh_today(self) -> bool:
         if not self.cache_path.exists():
@@ -111,10 +140,10 @@ class DhanScripMaster:
             norm_seg = _normalize_segment(exch, seg)
             if norm_seg == "IDX_I" or instr == "INDEX":
                 up_sym = t_sym.upper().replace(" ", "")
-                if "INDIAVIX" in up_sym:
+                if up_sym in ("INDIAVIX", "INDIAVIXINDEX"):
                     cid = "IDX_I:INDIAVIX:SPOT"
                 else:
-                    sym = _parse_underlying(t_sym, c_sym)
+                    sym = _parse_exact_index(t_sym, c_sym)
                     if sym is None:
                         continue
                     cid = build_spot_contract_id(sym)
@@ -166,42 +195,52 @@ class DhanScripMaster:
         http_client: httpx.AsyncClient | None = None,
     ) -> int:
         """Load cached CSV if fresh today; otherwise download from Dhan and cache locally."""
-        today_ist = datetime.now(IST).date()
-        if (
-            not force_refresh
-            and self.loaded_at is not None
-            and self.loaded_at.date() == today_ist
-            and len(self.contract_to_dhan) > len(DEFAULT_INDEX_SECURITY_IDS)
-        ):
-            return len(self.contract_to_dhan)
+        async with self._load_lock:
+            today_ist = datetime.now(IST).date()
+            if (
+                not force_refresh
+                and self.loaded_at is not None
+                and self.loaded_at.date() == today_ist
+                and len(self.contract_to_dhan) > len(DEFAULT_INDEX_SECURITY_IDS)
+            ):
+                return len(self.contract_to_dhan)
 
-        if not force_refresh and self.cache_path.exists():
-            mtime_ist = to_ist(datetime.fromtimestamp(self.cache_path.stat().st_mtime, tz=IST))
-            if mtime_ist.date() == today_ist:
-                if len(self.contract_to_dhan) > len(DEFAULT_INDEX_SECURITY_IDS):
-                    return len(self.contract_to_dhan)
-                text = self.cache_path.read_text(encoding="utf-8", errors="ignore")
-                return self.load_from_csv_text(text)
+            if not force_refresh and self.cache_path.exists():
+                mtime_ist = to_ist(datetime.fromtimestamp(self.cache_path.stat().st_mtime, tz=IST))
+                if mtime_ist.date() == today_ist:
+                    if len(self.contract_to_dhan) > len(DEFAULT_INDEX_SECURITY_IDS):
+                        return len(self.contract_to_dhan)
+                    text = await asyncio.to_thread(
+                        self.cache_path.read_text, encoding="utf-8", errors="ignore"
+                    )
+                    return await asyncio.to_thread(self.load_from_csv_text, text)
 
-        try:
-            if http_client is not None:
-                resp = await http_client.get(DHAN_SCRIP_MASTER_URL)
-                resp.raise_for_status()
-                csv_text = resp.text
-            else:
-                async with create_dhan_httpx_client(timeout=45.0, follow_redirects=True) as client:
-                    resp = await client.get(DHAN_SCRIP_MASTER_URL)
+            try:
+                if http_client is not None:
+                    resp = await http_client.get(DHAN_SCRIP_MASTER_URL)
                     resp.raise_for_status()
                     csv_text = resp.text
+                else:
+                    async with create_dhan_httpx_client(timeout=45.0, follow_redirects=True) as client:
+                        resp = await client.get(DHAN_SCRIP_MASTER_URL)
+                        resp.raise_for_status()
+                        csv_text = resp.text
 
-            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            self.cache_path.write_text(csv_text, encoding="utf-8")
-            return self.load_from_csv_text(csv_text)
-        except (httpx.HTTPError, OSError, ValueError):
-            if self.cache_path.exists():
-                text = self.cache_path.read_text(encoding="utf-8", errors="ignore")
-                return self.load_from_csv_text(text)
-            return len(self.contract_to_dhan)
+                def _write_and_parse(txt: str) -> int:
+                    self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    tmp_path = self.cache_path.with_suffix(".tmp")
+                    tmp_path.write_text(txt, encoding="utf-8")
+                    tmp_path.replace(self.cache_path)
+                    return self.load_from_csv_text(txt)
+
+                return await asyncio.to_thread(_write_and_parse, csv_text)
+            except (httpx.HTTPError, OSError, ValueError):
+                if self.cache_path.exists():
+                    text = await asyncio.to_thread(
+                        self.cache_path.read_text, encoding="utf-8", errors="ignore"
+                    )
+                    return await asyncio.to_thread(self.load_from_csv_text, text)
+                return len(self.contract_to_dhan)
 
     def to_dhan(self, contract_id: str) -> tuple[str, str] | None:
         return self.contract_to_dhan.get(contract_id)

@@ -14,9 +14,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.calendar import IST, get_instrument_spec, round_to_tick, to_ist
+from app.core.calendar import IST, get_instrument_spec, round_to_tick
 from app.core.contracts import parse_contract_id
 from app.core.network import create_dhan_httpx_client
+from app.core.security import redact_secrets
 from app.db.models import LiveOrderModel
 from app.providers.base import MarketDataProvider
 from app.providers.virtual_broker import KillSwitchEngagedError
@@ -122,15 +123,25 @@ class DhanExecutionProvider:
             async with create_dhan_httpx_client(timeout=15.0) as client:
                 return await client.request(method, url, headers=headers, json=json_body)
         except httpx.HTTPError as exc:
-            raise DhanBrokerError(f"Dhan API transport error ({method} {url}): {exc}") from exc
+            raise DhanBrokerError(f"Dhan API transport error ({method}): {redact_secrets(str(exc))}") from exc
+
+    def _parse_json_response(self, resp: httpx.Response, context: str) -> Any:
+        if resp.status_code in (401, 403):
+            self._tokens.mark_token_expired(f"Dhan {context} rejected auth (HTTP {resp.status_code}).")
+        if resp.status_code >= 400:
+            raise DhanBrokerError(f"Dhan {context} HTTP {resp.status_code}: {redact_secrets(resp.text[:250])}")
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise DhanBrokerError(f"Dhan {context} returned invalid JSON payload.") from exc
 
     async def fetch_fund_limits(self, env: Literal["SANDBOX", "LIVE"]) -> FundLimitResponse:
         _, headers = self._auth_headers()
         base = base_url_for_env(env)
         resp = await self._request("GET", f"{base}/fundlimit", headers)
-        if resp.status_code >= 400:
-            raise DhanBrokerError(f"Dhan /v2/fundlimit HTTP {resp.status_code}: {resp.text}")
-        data = resp.json()
+        data = self._parse_json_response(resp, "/v2/fundlimit")
+        if not isinstance(data, dict):
+            raise DhanBrokerError("Dhan /v2/fundlimit returned unexpected format.")
         # Dhan API historically uses spelling 'availabelBalance' as well as 'availableBalance'
         avail = float(data.get("availabelBalance") or data.get("availableBalance") or 0.0)
         utilized = float(data.get("utilizedAmount") or 0.0)
@@ -149,14 +160,17 @@ class DhanExecutionProvider:
         orders: list[BrokerOrderRecordSchema] = []
 
         for endpoint, is_super in ((f"{base}/orders", False), (f"{base}/super/orders", True)):
-            try:
-                resp = await self._request("GET", endpoint, headers)
-            except (httpx.HTTPError, DhanBrokerError):
-                continue
+            resp = await self._request("GET", endpoint, headers)
+            if resp.status_code in (401, 403):
+                self._tokens.mark_token_expired(f"Dhan {endpoint} rejected auth (HTTP {resp.status_code}).")
+                raise DhanAuthError(f"Dhan orderbook auth failed (HTTP {resp.status_code}). Reconnect token.")
             if resp.status_code >= 400:
                 continue
-            payload = resp.json()
-            items = payload if isinstance(payload, list) else payload.get("data", [])
+            try:
+                payload = resp.json()
+            except ValueError:
+                continue
+            items = payload if isinstance(payload, list) else payload.get("data", []) if isinstance(payload, dict) else []
             if not isinstance(items, list):
                 continue
             for item in items:
@@ -192,10 +206,8 @@ class DhanExecutionProvider:
         _, headers = self._auth_headers()
         base = base_url_for_env(env)
         resp = await self._request("GET", f"{base}/positions", headers)
-        if resp.status_code >= 400:
-            raise DhanBrokerError(f"Dhan /v2/positions HTTP {resp.status_code}: {resp.text}")
-        payload = resp.json()
-        items = payload if isinstance(payload, list) else payload.get("data", [])
+        payload = self._parse_json_response(resp, "/v2/positions")
+        items = payload if isinstance(payload, list) else payload.get("data", []) if isinstance(payload, dict) else []
         positions: list[BrokerPositionRecordSchema] = []
         if not isinstance(items, list):
             return positions
@@ -208,7 +220,7 @@ class DhanExecutionProvider:
                     exchange_segment=str(item.get("exchangeSegment") or "NSE_FNO"),
                     security_id=str(item.get("securityId") or ""),
                     product_type=str(item.get("productType") or "MARGIN"),
-                    net_qty=int(item.get("netQty") or 0),
+                    net_qty=int(float(item.get("netQty") or 0)),
                     buy_avg=float(item.get("buyAvg") or 0.0),
                     sell_avg=float(item.get("sellAvg") or 0.0),
                     realized_profit=float(item.get("realizedProfit") or 0.0),
@@ -313,6 +325,7 @@ class DhanExecutionProvider:
         product_type: str,
         correlation_id: str,
         await_traded: bool,
+        tick_size: float = 0.05,
     ) -> tuple[str, str | None, Decimal, str | None, bool]:
         """Dispatch either POST /v2/orders or POST /v2/super/orders for a slice."""
         is_super = instr.target_price is not None or instr.stop_loss_price is not None
@@ -333,21 +346,28 @@ class DhanExecutionProvider:
         }
         if is_super:
             if instr.target_price is not None:
-                payload["targetPrice"] = float(instr.target_price)
+                payload["targetPrice"] = round_to_tick(max(tick_size, float(instr.target_price)), tick_size)
             if instr.stop_loss_price is not None:
-                payload["stopLossPrice"] = float(instr.stop_loss_price)
+                payload["stopLossPrice"] = round_to_tick(max(tick_size, float(instr.stop_loss_price)), tick_size)
             if instr.trailing_jump is not None:
-                payload["trailingJump"] = float(instr.trailing_jump)
+                payload["trailingJump"] = round_to_tick(max(tick_size, float(instr.trailing_jump)), tick_size)
             endpoint = f"{base}/super/orders"
         else:
             endpoint = f"{base}/orders"
 
         resp = await self._request("POST", endpoint, headers, json_body=payload)
+        if resp.status_code in (401, 403):
+            self._tokens.mark_token_expired(f"Dhan order API rejected auth (HTTP {resp.status_code}).")
         if resp.status_code >= 400:
-            detail = resp.text
+            detail = redact_secrets(resp.text[:250])
             return "REJECTED", None, snapped_px, f"Dhan HTTP {resp.status_code}: {detail}", is_super
 
-        data = resp.json()
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise DhanBrokerError("Dhan order API returned invalid JSON payload.") from exc
+        if not isinstance(data, dict):
+            raise DhanBrokerError("Dhan order API returned unexpected payload structure.")
         broker_order_id = str(data.get("orderId") or "") or None
         raw_status = str(data.get("orderStatus") or "PENDING")
         oms_err = data.get("omsErrorDescription")
@@ -390,6 +410,9 @@ class DhanExecutionProvider:
         )
         existing_root = (await session.execute(existing_stmt)).scalar_one_or_none()
         if existing_root is not None:
+            aborted_detail = existing_root.metadata_json.get("aborted_detail")
+            if aborted_detail:
+                raise HedgeExecutionAbortedError(str(aborted_detail))
             cached = existing_root.metadata_json.get("cached_result")
             if cached is not None:
                 parsed = ExecutionResultSchema.model_validate(cached)
@@ -409,37 +432,33 @@ class DhanExecutionProvider:
             )
 
         await self._scrip.ensure_loaded()
-        eval_dt = to_ist(req.as_of) if req.as_of is not None else datetime.now(IST)
+        eval_dt = datetime.now(IST)
         contract_ids = [leg.contract_id for leg in req.legs]
         quotes = await self._market.get_contract_quotes(contract_ids, as_of=eval_dt)
 
-        # 3. Margin-Safe Basket Ordering: BUY (hedge) legs strictly execute before SELL (short) legs
+        # Pre-validate scrip mappings and lot sizes for all legs BEFORE dispatching any HTTP order
         buy_indexed = [(i, leg) for i, leg in enumerate(req.legs) if leg.side == "BUY"]
         sell_indexed = [(i, leg) for i, leg in enumerate(req.legs) if leg.side == "SELL"]
         ordered_pairs = buy_indexed + sell_indexed
         has_buy_hedges = len(buy_indexed) > 0
 
-        fills: list[OrderFillSchema] = []
-        root_row: LiveOrderModel | None = None
-        first_root_assigned = False
-
+        prevalidated: list[tuple[int, OrderLegInstruction, Any, str, str, Decimal, int]] = []
         for instr_idx, instr in ordered_pairs:
             parsed_cid = parse_contract_id(instr.contract_id)
             spec = get_instrument_spec(parsed_cid.symbol, parsed_cid.expiry or eval_dt)
-            lot_size = instr.lot_size or spec.lot_size
-            total_qty = instr.lots * lot_size
-
+            if instr.lot_size is not None and instr.lot_size != spec.lot_size:
+                raise DhanBrokerError(
+                    f"Invalid lot_size={instr.lot_size} for {instr.contract_id} (expected {spec.lot_size})."
+                )
+            lot_size = spec.lot_size
             mapped = self._scrip.to_dhan(instr.contract_id)
             if mapped is None:
                 raise DhanBrokerError(
                     f"Contract {instr.contract_id} not found in Dhan Scrip Master."
                 )
             exchange_segment, security_id = mapped
-
             effective_order_type = instr.order_type or req.order_type or "LIMIT"
-            effective_product = instr.product_type or req.product_type or "MARGIN"
             buffer_ticks = req.limit_buffer_ticks if req.limit_buffer_ticks is not None else 2
-
             if instr.limit_price is not None:
                 raw_px = float(instr.limit_price)
             elif instr.contract_id in quotes:
@@ -451,10 +470,21 @@ class DhanExecutionProvider:
                 )
                 buf = buffer_ticks * spec.tick_size
                 raw_px = base_px + buf if instr.side == "BUY" else max(spec.tick_size, base_px - buf)
+            elif effective_order_type == "MARKET":
+                raw_px = float(instr.entry_price or 1.0)
             else:
                 raise DhanBrokerError(f"Unable to resolve live quote for {instr.contract_id}")
-
             snapped_px = Decimal(f"{round_to_tick(max(spec.tick_size, raw_px), spec.tick_size):.2f}")
+            prevalidated.append((instr_idx, instr, spec, exchange_segment, security_id, snapped_px, lot_size))
+
+        fills: list[OrderFillSchema] = []
+        root_row: LiveOrderModel | None = None
+        first_root_assigned = False
+
+        for instr_idx, instr, spec, exchange_segment, security_id, snapped_px, lot_size in prevalidated:
+            total_qty = instr.lots * lot_size
+            effective_order_type = instr.order_type or req.order_type or "LIMIT"
+            effective_product = instr.product_type or req.product_type or "MARGIN"
             max_lots_per_slice = max(1, spec.freeze_qty // lot_size)
             needs_slicing = req.slice_if_frozen and total_qty > spec.freeze_qty
             chunks: list[int] = []
@@ -539,6 +569,7 @@ class DhanExecutionProvider:
                         product_type=effective_product,
                         correlation_id=corr_id,
                         await_traded=(is_buy_hedge and len(sell_indexed) > 0),
+                        tick_size=spec.tick_size,
                     )
                 )
                 slice_statuses.append(status_str)
@@ -610,11 +641,16 @@ class DhanExecutionProvider:
                     and len(sell_indexed) > 0
                     and status_str != "TRADED"
                 ):
-                    await session.commit()
-                    raise HedgeExecutionAbortedError(
+                    abort_msg = (
                         f"BUY hedge {instr.contract_id} did not fill (status={status_str}"
                         f"{f', oms={oms_err}' if oms_err else ''}); SELL legs aborted for margin safety."
                     )
+                    if root_row is not None:
+                        meta = dict(root_row.metadata_json)
+                        meta["aborted_detail"] = abort_msg
+                        root_row.metadata_json = meta
+                    await session.commit()
+                    raise HedgeExecutionAbortedError(abort_msg)
 
             if parent_id is not None:
                 p_row = await session.get(LiveOrderModel, parent_id)

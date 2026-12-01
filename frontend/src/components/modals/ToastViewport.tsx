@@ -15,15 +15,17 @@ let nextToastId = 1;
 
 export function ToastViewport() {
   const notice = useStrategyStore((s) => s.lastExecutionNotice);
+  const noticeSeq = useStrategyStore((s) => s.noticeSeq);
   const riskError = useRiskStore((s) => s.lastRiskError);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useEffect(() => {
     if (!notice) return;
+    const low = notice.toLowerCase();
     const tone: ToastItem["tone"] =
-      notice.includes("failed") || notice.includes("error") || notice.includes("BREACHED")
+      low.includes("failed") || low.includes("error") || low.includes("breached") || low.includes("rejected")
         ? "err"
-        : notice.includes("Saved") || notice.includes("Executed") || notice.includes("Rolled")
+        : low.includes("saved") || low.includes("executed") || low.includes("rolled") || low.includes("submitted") || low.includes("squared") || low.includes("exited")
           ? "ok"
           : "info";
     const id = nextToastId++;
@@ -32,7 +34,7 @@ export function ToastViewport() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3400);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, noticeSeq]);
 
   useEffect(() => {
     if (!riskError) return;

@@ -39,7 +39,12 @@ class _ActivePosition:
 
 def _hhmm_to_minutes(hhmm: str) -> int:
     parts = hhmm.strip().split(":")
-    return int(parts[0]) * 60 + int(parts[1])
+    if len(parts) != 2:
+        raise ValueError(f"Invalid HH:MM time format: {hhmm}")
+    hh, mm = int(parts[0]), int(parts[1])
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ValueError(f"Time out of range: {hhmm}")
+    return hh * 60 + mm
 
 
 def _select_strike_for_rule(
@@ -84,7 +89,7 @@ def run_parquet_backtest(parquet_dir: str | Path, req: BacktestRunRequest) -> Ba
     """Execute a 1-minute resolution historical backtest over ingested Dhan Parquet files."""
     base_dir = Path(parquet_dir)
     sym_dir = base_dir / f"symbol={req.symbol.upper()}"
-    if not sym_dir.exists() or not any(sym_dir.rglob("*.parquet")):
+    if not sym_dir.exists() or not any(sym_dir.rglob("data.parquet")):
         return BacktestRunResponse(
             symbol=req.symbol,
             from_date=req.from_date,
@@ -106,8 +111,9 @@ def run_parquet_backtest(parquet_dir: str | Path, req: BacktestRunRequest) -> Ba
             trades=[],
         )
 
-    glob_sql = str(sym_dir / "year=*" / "month=*" / "*.parquet").replace("'", "''")
+    glob_sql = str(sym_dir / "year=*" / "month=*" / "data.parquet").replace("'", "''")
     with duckdb.connect(":memory:") as con:
+        con.execute("SET memory_limit='192MB'; SET threads=2;")
         raw_rows = con.execute(
             f"""
             SELECT
@@ -352,10 +358,10 @@ def run_parquet_backtest(parquet_dir: str | Path, req: BacktestRunRequest) -> Ba
             if req.include_charges:
                 total_charges += estimate_leg_charges(
                     pos.entry_price, qty, pos.side, pos.option_type, spec.exchange  # type: ignore[arg-type]
-                )
+                ).total
                 total_charges += estimate_leg_charges(
                     ex_px, qty, "SELL" if pos.side == "BUY" else "BUY", pos.option_type, spec.exchange  # type: ignore[arg-type]
-                )
+                ).total
             leg_parts.append(
                 f"{'B' if pos.side == 'BUY' else 'S'} {int(pos.strike)}{pos.option_type} ({pos.entry_price:.1f}->{ex_px:.1f})"
             )

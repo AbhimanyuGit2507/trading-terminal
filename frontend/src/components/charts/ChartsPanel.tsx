@@ -14,6 +14,17 @@ import { formatCompactOi } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
 import { type ChartsSubTab, useUiStore } from "@/stores/uiStore";
 
+function toIstDateStr(iso?: string | null): string {
+  const ms = iso ? Date.parse(iso) : Date.now();
+  const safeDate = Number.isNaN(ms) ? new Date() : new Date(ms);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(safeDate);
+}
+
 export function ChartsPanel() {
   const symbol = useMarketStore((s) => s.symbol);
   const selectedChainExpiry = useMarketStore((s) => s.selectedChainExpiry);
@@ -24,9 +35,8 @@ export function ChartsPanel() {
   const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
   const openIngestPrompt = useUiStore((s) => s.openIngestPrompt);
 
-  const [tradeDate, setTradeDate] = useState(
-    () => (asOfIso ? asOfIso.slice(0, 10) : new Date().toISOString().slice(0, 10))
-  );
+  const [tradeDate, setTradeDate] = useState(() => toIstDateStr(asOfIso));
+  const tradeDateSeededRef = useRef<boolean>(Boolean(asOfIso));
   const [oiMetricMode, setOiMetricMode] = useState<"oi" | "oi_change">("oi");
   const [straddle, setStraddle] = useState<RollingStraddleResponse | null>(null);
   const [oiProfile, setOiProfile] = useState<OiProfileResponse | null>(null);
@@ -37,7 +47,10 @@ export function ChartsPanel() {
   const chartRef = useRef<echarts.ECharts | null>(null);
 
   useEffect(() => {
-    if (asOfIso) setTradeDate(asOfIso.slice(0, 10));
+    if (asOfIso && !tradeDateSeededRef.current) {
+      tradeDateSeededRef.current = true;
+      setTradeDate(toIstDateStr(asOfIso));
+    }
   }, [asOfIso]);
 
   const loadData = useCallback(async () => {
@@ -82,6 +95,10 @@ export function ChartsPanel() {
     return () => {
       window.removeEventListener("resize", onResize);
       ro?.disconnect();
+      if (chartRef.current) {
+        chartRef.current.dispose();
+        chartRef.current = null;
+      }
     };
   }, []);
 

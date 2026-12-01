@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, datetime
 from pathlib import Path
 
 import duckdb
 from fastapi import APIRouter, Depends
+
+
+def _query_parquet_rows(part_path: Path, sql: str, params: list[object]) -> list[tuple[object, ...]]:
+    with duckdb.connect(":memory:") as con:
+        con.execute("SET memory_limit='192MB'; SET threads=2;")
+        return con.execute(sql, params).fetchall()
 
 from app.api.deps import get_historical_provider, get_market_provider
 from app.core.calendar import IST, get_instrument_spec, time_to_expiry_years, to_ist
@@ -38,7 +45,7 @@ async def get_rolling_straddle(
     """Compute minute-by-minute ATM Combined Straddle Premium + Spot + VWAP from real Parquet."""
     settings = get_settings()
     sym = symbol.upper()
-    avail = hist_provider.get_available_dates(symbol)
+    avail = await asyncio.to_thread(hist_provider.get_available_dates, symbol)
     target_date = trade_date or (avail[-1] if avail else datetime.now(IST).date())
 
     part_path = (
@@ -58,16 +65,17 @@ async def get_rolling_straddle(
         )
 
     p_sql = str(part_path).replace("'", "''")
-    with duckdb.connect(":memory:") as con:
-        rows = con.execute(
-            f"""
-            SELECT timestamp_ist, expiry, strike, option_type, close, volume, spot_close
-            FROM read_parquet('{p_sql}')
-            WHERE CAST(timestamp_ist AS DATE) = ? AND expiry >= ?
-            ORDER BY timestamp_ist ASC, expiry ASC
-            """,
-            [target_date, target_date],
-        ).fetchall()
+    rows = await asyncio.to_thread(
+        _query_parquet_rows,
+        part_path,
+        f"""
+        SELECT timestamp_ist, expiry, strike, option_type, close, volume, spot_close
+        FROM read_parquet('{p_sql}')
+        WHERE CAST(timestamp_ist AS DATE) = ? AND expiry >= ?
+        ORDER BY timestamp_ist ASC, expiry ASC
+        """,
+        [target_date, target_date],
+    )
 
     if not rows:
         return RollingStraddleResponse(
@@ -191,16 +199,17 @@ async def get_intraday_mtm(
         )
 
     p_sql = str(part_path).replace("'", "''")
-    with duckdb.connect(":memory:") as con:
-        rows = con.execute(
-            f"""
-            SELECT timestamp_ist, expiry, strike, option_type, close, spot_close, futures_close
-            FROM read_parquet('{p_sql}')
-            WHERE CAST(timestamp_ist AS DATE) = ?
-            ORDER BY timestamp_ist ASC
-            """,
-            [req.trade_date],
-        ).fetchall()
+    rows = await asyncio.to_thread(
+        _query_parquet_rows,
+        part_path,
+        f"""
+        SELECT timestamp_ist, expiry, strike, option_type, close, spot_close, futures_close
+        FROM read_parquet('{p_sql}')
+        WHERE CAST(timestamp_ist AS DATE) = ?
+        ORDER BY timestamp_ist ASC
+        """,
+        [req.trade_date],
+    )
 
     if not rows:
         return IntradayMtmResponse(

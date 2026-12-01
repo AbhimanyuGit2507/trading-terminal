@@ -59,6 +59,7 @@ export function StrategyBuilderPanel() {
   const getCurrentSnapshot = useMarketStore((s) => s.getCurrentSnapshot);
 
   const strategyId = useStrategyStore((s) => s.strategyId);
+  const workspaceMode = useStrategyStore((s) => s.workspaceMode);
   const strategyName = useStrategyStore((s) => s.strategyName);
   const legs = useStrategyStore((s) => s.legs);
   const closedLegs = useStrategyStore((s) => s.closedLegs);
@@ -112,16 +113,18 @@ export function StrategyBuilderPanel() {
   const [showClosed, setShowClosed] = useState(false);
   const [legMenu, setLegMenu] = useState<LegContextMenuState | null>(null);
 
+  const isSim = workspaceMode === "simulator" || navMode === "simulator";
   const isRealBrokerMode =
-    executionMode === "DHAN_SANDBOX" || executionMode === "DHAN_LIVE";
-  const tradingMode =
-    executionMode === "DHAN_LIVE"
+    !isSim && (executionMode === "DHAN_SANDBOX" || executionMode === "DHAN_LIVE");
+  const tradingMode = isSim
+    ? "SIMULATOR"
+    : executionMode === "DHAN_LIVE"
       ? "DHAN_LIVE"
       : executionMode === "DHAN_SANDBOX"
-      ? "DHAN_SANDBOX"
-      : feedStatus === "LIVE_DHAN"
-      ? "PAPER_LIVE"
-      : "SIMULATOR";
+        ? "DHAN_SANDBOX"
+        : feedStatus === "LIVE_DHAN"
+          ? "PAPER_LIVE"
+          : "SIMULATOR";
 
   const effectiveLegs = useMemo(
     () => getEffectiveLegs(legs, lotMultiplier),
@@ -213,10 +216,10 @@ export function StrategyBuilderPanel() {
         mode: (navMode === "simulator" ? "simulator" : "builder") as
           | "builder"
           | "simulator",
-        legs: effectiveLegs,
+        legs,
         closed_legs: closedLegs,
         realized_pnl: realizedPnl,
-        metadata: { saved_from: navMode },
+        metadata: { saved_from: navMode, lot_multiplier: lotMultiplier },
       };
       const saved = strategyId
         ? await updateStrategy(strategyId, payload)
@@ -234,13 +237,14 @@ export function StrategyBuilderPanel() {
 
   const handlePlacePaperOrders = async () => {
     const active = openLegs.filter((l) => l.enabled);
-    if (active.length === 0) return;
+    if (active.length === 0 || isExecuting) return;
 
     if (isRealBrokerMode) {
       setLiveOrderTicketOpen(true);
       return;
     }
 
+    useStrategyStore.setState({ isExecuting: true });
     try {
       const res = await executeOrders({
         strategy_id: strategyId,
@@ -267,6 +271,8 @@ export function StrategyBuilderPanel() {
       setLastExecutionNotice(
         err instanceof Error ? `Execution error: ${err.message}` : "Execution failed"
       );
+    } finally {
+      useStrategyStore.setState({ isExecuting: false });
     }
   };
 
@@ -701,30 +707,36 @@ export function StrategyBuilderPanel() {
                       <div className="inline-flex items-center gap-1">
                         <input
                           type="number"
+                          min="0.05"
+                          step="0.05"
                           placeholder="SL"
                           aria-label="Leg Stop Loss Price"
                           value={leg.stop_loss_price ?? ""}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const num = Number(raw);
                             updateLegRisk(leg.leg_id, {
-                              stop_loss_price: e.target.value
-                                ? Number(e.target.value)
-                                : null,
-                            })
-                          }
+                              stop_loss_price:
+                                raw !== "" && Number.isFinite(num) && num > 0 ? num : null,
+                            });
+                          }}
                           className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center font-mono text-[10px] text-rose-300 placeholder:text-slate-600 focus:border-rose-500 focus:outline-none"
                         />
                         <input
                           type="number"
+                          min="0.05"
+                          step="0.05"
                           placeholder="Tgt"
                           aria-label="Leg Target Price"
                           value={leg.target_price ?? ""}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const num = Number(raw);
                             updateLegRisk(leg.leg_id, {
-                              target_price: e.target.value
-                                ? Number(e.target.value)
-                                : null,
-                            })
-                          }
+                              target_price:
+                                raw !== "" && Number.isFinite(num) && num > 0 ? num : null,
+                            });
+                          }}
                           className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center font-mono text-[10px] text-emerald-300 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
                         />
                       </div>
@@ -757,8 +769,8 @@ export function StrategyBuilderPanel() {
                             const r = e.currentTarget.getBoundingClientRect();
                             setLegMenu({
                               legId: leg.leg_id,
-                              x: Math.min(window.innerWidth - 190, r.left - 130),
-                              y: r.bottom + 4,
+                              x: Math.min(window.innerWidth - 220, Math.max(8, r.left - 140)),
+                              y: Math.min(window.innerHeight - 165, Math.max(8, r.bottom + 4)),
                             });
                           }}
                           className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"

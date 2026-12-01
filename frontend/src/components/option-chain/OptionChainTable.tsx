@@ -16,7 +16,7 @@ import type { OptionSide } from "@/lib/api/types";
 import { formatCompactOi, formatShortExpiry, formatSignedCompactOi } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
-import { useStrategyStore } from "@/stores/strategyStore";
+import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
 import { type AtmBasis, type StrikeWindow, useUiStore } from "@/stores/uiStore";
 import { OptionChainRowItem } from "./OptionChainRowItem";
 
@@ -60,6 +60,7 @@ export function OptionChainTable() {
   const jumpToDateTime = useSimulatorStore((s) => s.jumpToDateTime);
 
   const legs = useStrategyStore((s) => s.legs);
+  const lotMultiplier = useStrategyStore((s) => s.lotMultiplier);
   const addLeg = useStrategyStore((s) => s.addLeg);
   const setWhatIf = useStrategyStore((s) => s.setWhatIf);
 
@@ -77,9 +78,35 @@ export function OptionChainTable() {
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const expiryRailRef = useRef<HTMLDivElement>(null);
+  const addonsBtnRef = useRef<HTMLButtonElement>(null);
+  const addonsMenuRef = useRef<HTMLDivElement>(null);
   const [addonsOpen, setAddonsOpen] = useState(false);
+  const [addonsPos, setAddonsPos] = useState<{ left: number; top: number }>({ left: 12, top: 80 });
   const [hoveredStrike, setHoveredStrike] = useState<number | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+
+  useEffect(() => {
+    if (!addonsOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        addonsMenuRef.current?.contains(target) ||
+        addonsBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setAddonsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAddonsOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [addonsOpen]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -120,8 +147,15 @@ export function OptionChainTable() {
 
   const positionsByStrikeType = useMemo(() => {
     const netMap: Record<string, number> = {};
-    for (const leg of legs) {
-      if (leg.status !== "OPEN" || leg.expiry !== selectedChainExpiry || leg.strike == null) continue;
+    for (const leg of getEffectiveLegs(legs, lotMultiplier)) {
+      if (
+        !leg.enabled ||
+        leg.status !== "OPEN" ||
+        leg.expiry !== selectedChainExpiry ||
+        leg.strike == null
+      ) {
+        continue;
+      }
       const key = `${leg.strike}:${leg.option_type}`;
       netMap[key] = (netMap[key] ?? 0) + (leg.side === "BUY" ? leg.lots : -leg.lots);
     }
@@ -134,7 +168,7 @@ export function OptionChainTable() {
       }
     }
     return map;
-  }, [legs, selectedChainExpiry]);
+  }, [legs, lotMultiplier, selectedChainExpiry]);
 
   const handleExpirySwitch = async (nextExpiry: string) => {
     if (nextExpiry === selectedChainExpiry) return;
@@ -205,15 +239,29 @@ export function OptionChainTable() {
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0e1523] px-3 py-1.5">
         <div className="relative">
           <button
+            ref={addonsBtnRef}
             type="button"
-            onClick={() => setAddonsOpen((o) => !o)}
+            onClick={() => {
+              if (!addonsOpen && addonsBtnRef.current) {
+                const rect = addonsBtnRef.current.getBoundingClientRect();
+                setAddonsPos({
+                  left: Math.min(window.innerWidth - 252, Math.max(8, rect.left)),
+                  top: Math.min(window.innerHeight - 220, rect.bottom + 4),
+                });
+              }
+              setAddonsOpen((o) => !o);
+            }}
             className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-teal-400" />
             <span>Add ons</span>
           </button>
           {addonsOpen && (
-            <div className="pop-enter absolute left-0 top-full z-40 mt-1 w-60 space-y-2 rounded-lg border border-slate-700 bg-[#111827] p-3 text-xs shadow-2xl">
+            <div
+              ref={addonsMenuRef}
+              style={{ left: addonsPos.left, top: addonsPos.top }}
+              className="pop-enter fixed z-50 w-60 space-y-2 rounded-lg border border-slate-700 bg-[#111827] p-3 text-xs shadow-2xl"
+            >
               <div className="font-semibold text-slate-300">Option Chain Columns</div>
               {(
                 [

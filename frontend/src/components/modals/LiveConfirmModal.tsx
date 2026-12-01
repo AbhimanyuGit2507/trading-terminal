@@ -32,13 +32,14 @@ export function LiveConfirmModal() {
   const margin = useStrategyStore((s) => s.margin);
   const strategyId = useStrategyStore((s) => s.strategyId);
   const setLastExecutionNotice = useStrategyStore((s) => s.setLastExecutionNotice);
+  const updateOpenLegEntriesFromFills = useStrategyStore((s) => s.updateOpenLegEntriesFromFills);
 
-  const symbol = useMarketStore((s) => s.symbol);
   const asOfIso = useMarketStore((s) => s.asOfIso);
   const activeLegQuotes = useMarketStore((s) => s.activeLegQuotes);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const retryIdempotencyRef = useRef<string | null>(null);
 
   const isLive = executionMode === "DHAN_LIVE";
   const env: "SANDBOX" | "LIVE" = isLive ? "LIVE" : "SANDBOX";
@@ -49,6 +50,7 @@ export function LiveConfirmModal() {
 
     if (isOpen) {
       setErrorMsg(null);
+      retryIdempotencyRef.current = crypto.randomUUID();
       void loadFunds(env);
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
@@ -126,43 +128,60 @@ export function LiveConfirmModal() {
     if (openLegs.length === 0) return;
     setIsSubmitting(true);
     setErrorMsg(null);
+    const key = retryIdempotencyRef.current ?? crypto.randomUUID();
+    retryIdempotencyRef.current = key;
     try {
-      const res = await executeOrders({
-        strategy_id: strategyId,
-        trading_mode: isLive ? "DHAN_LIVE" : "DHAN_SANDBOX",
-        action: "OPEN_LEGS",
-        product_type: productType,
-        order_type: orderType,
-        limit_buffer_ticks: limitBufferTicks,
-        slice_if_frozen: true,
-        as_of: asOfIso || null,
-        legs: openLegs.map((leg) => {
-          const q = activeLegQuotes[leg.contract_id];
-          const basePx = q
-            ? leg.side === "BUY"
-              ? q.ask || q.ltp
-              : q.bid || q.ltp
-            : leg.entry_price;
-          const buf = orderType === "LIMIT" ? limitBufferTicks * 0.05 : 0;
-          const px = leg.side === "BUY" ? basePx + buf : Math.max(0.05, basePx - buf);
-          return {
-            leg_id: leg.leg_id,
-            contract_id: leg.contract_id,
-            side: leg.side as OptionSide,
-            lots: leg.lots,
-            lot_size: leg.lot_size,
-            limit_price: orderType === "MARKET" ? null : px.toFixed(2),
-            product_type: leg.product_type ?? productType,
-            order_type: orderType,
-            target_price: leg.target_price != null ? String(leg.target_price) : null,
-            stop_loss_price: leg.stop_loss_price != null ? String(leg.stop_loss_price) : null,
-            trailing_jump: leg.trailing_jump != null ? String(leg.trailing_jump) : null,
-          };
-        }),
-      });
-      const fillCount = res.fills.length;
+      const res = await executeOrders(
+        {
+          strategy_id: strategyId,
+          trading_mode: isLive ? "DHAN_LIVE" : "DHAN_SANDBOX",
+          action: "OPEN_LEGS",
+          product_type: productType,
+          order_type: orderType,
+          limit_buffer_ticks: limitBufferTicks,
+          slice_if_frozen: true,
+          as_of: asOfIso || null,
+          legs: openLegs.map((leg) => {
+            const q = activeLegQuotes[leg.contract_id];
+            const basePx = q
+              ? leg.side === "BUY"
+                ? q.ask || q.ltp
+                : q.bid || q.ltp
+              : leg.entry_price;
+            const buf = orderType === "LIMIT" ? limitBufferTicks * 0.05 : 0;
+            const px = leg.side === "BUY" ? basePx + buf : Math.max(0.05, basePx - buf);
+            return {
+              leg_id: leg.leg_id,
+              contract_id: leg.contract_id,
+              side: leg.side as OptionSide,
+              lots: leg.lots,
+              lot_size: leg.lot_size,
+              limit_price: orderType === "MARKET" ? null : px.toFixed(2),
+              product_type: productType,
+              order_type: orderType,
+              target_price: leg.target_price != null ? String(leg.target_price) : null,
+              stop_loss_price: leg.stop_loss_price != null ? String(leg.stop_loss_price) : null,
+              trailing_jump: leg.trailing_jump != null ? String(leg.trailing_jump) : null,
+            };
+          }),
+        },
+        key
+      );
+      const rejected = res.fills.filter((f) => f.status === "REJECTED" || f.status === "CANCELLED");
+      const accepted = res.fills.filter((f) => f.status !== "REJECTED" && f.status !== "CANCELLED");
+      if (accepted.length > 0) {
+        updateOpenLegEntriesFromFills(accepted, lotMultiplier);
+      }
+      if (rejected.length > 0 && accepted.length === 0) {
+        retryIdempotencyRef.current = crypto.randomUUID();
+        setErrorMsg(rejected.map((r) => `${r.contract_id}: ${r.oms_error || r.status}`).join("; "));
+        return;
+      }
+      retryIdempotencyRef.current = null;
+      const fillCount = accepted.length || res.fills.length;
+      const suffix = rejected.length > 0 ? ` (${rejected.length} rejected)` : "";
       setLastExecutionNotice(
-        `${isLive ? "DHAN LIVE" : "DHAN SANDBOX"} basket submitted (${fillCount} order fill${fillCount === 1 ? "" : "s"}, id ${res.idempotency_key.slice(0, 8)}…)`
+        `${isLive ? "DHAN LIVE" : "DHAN SANDBOX"} basket submitted (${fillCount} order fill${fillCount === 1 ? "" : "s"}${suffix}, id ${res.idempotency_key.slice(0, 8)}…)`
       );
       handleClose();
     } catch (err) {
@@ -279,7 +298,9 @@ export function LiveConfirmModal() {
             <tbody>
               {openLegs.map((leg) => {
                 const q = activeLegQuotes[leg.contract_id];
-                const px = q ? (leg.side === "BUY" ? q.ask || q.ltp : q.bid || q.ltp) : leg.entry_price;
+                const basePx = q ? (leg.side === "BUY" ? q.ask || q.ltp : q.bid || q.ltp) : leg.entry_price;
+                const buf = orderType === "LIMIT" ? limitBufferTicks * 0.05 : 0;
+                const px = leg.side === "BUY" ? basePx + buf : Math.max(0.05, basePx - buf);
                 const isBuy = leg.side === "BUY";
                 const hasSuper = leg.target_price != null || leg.stop_loss_price != null;
                 return (
@@ -296,7 +317,7 @@ export function LiveConfirmModal() {
                       </span>
                     </td>
                     <td className="px-2.5 py-2 font-mono font-semibold">
-                      {symbol} {leg.strike ?? "FUT"} {leg.option_type} ({leg.expiry})
+                      {leg.symbol} {leg.strike ?? "FUT"} {leg.option_type} ({leg.expiry})
                     </td>
                     <td className="px-2.5 py-2 text-right font-mono">
                       {leg.lots * leg.lot_size} ({leg.lots}L)
@@ -338,10 +359,12 @@ export function LiveConfirmModal() {
               className={`font-mono text-sm font-bold ${
                 insufficientFunds
                   ? "text-rose-600 dark:text-rose-400"
-                  : "text-emerald-700 dark:text-emerald-400"
+                  : availableBal === null
+                    ? "text-amber-600 dark:text-amber-400"
+                    : "text-emerald-700 dark:text-emerald-400"
               }`}
             >
-              {availableBal !== null ? formatInr(availableBal) : "Unable to fetch"}
+              {availableBal !== null ? formatInr(availableBal) : "Unavailable"}
             </div>
           </div>
           <div>
@@ -377,6 +400,7 @@ export function LiveConfirmModal() {
         <div className="flex justify-end gap-2 pt-1">
           <button
             type="button"
+            autoFocus
             onClick={handleClose}
             className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
@@ -384,7 +408,6 @@ export function LiveConfirmModal() {
           </button>
           <button
             type="button"
-            autoFocus
             disabled={isSubmitting || openLegs.length === 0 || killBlocked}
             onClick={() => void handleConfirmExecute()}
             className={`inline-flex items-center gap-1.5 rounded-md px-4 py-1.5 font-semibold text-white disabled:opacity-40 ${

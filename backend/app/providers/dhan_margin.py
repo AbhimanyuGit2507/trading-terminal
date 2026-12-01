@@ -135,7 +135,7 @@ class DhanMarginProvider:
 
             # Apply portfolio hedge awareness against standalone sum using stress model ceiling if multi-leg
             stress = await self.fallback.estimate_margin(active, spot, as_of)
-            if len(active) > 1 and stress.hedge_benefit > 0:
+            if len(active) > 1 and stress.hedge_benefit > 0 and stress.total_margin > 0:
                 effective_total = min(total_margin, stress.total_margin)
                 hedge_benefit = round(max(0.0, total_margin - effective_total), 2)
             else:
@@ -149,6 +149,11 @@ class DhanMarginProvider:
                 hedge_benefit=hedge_benefit,
                 margin_source="dhan_span_api",
             )
+            if len(self._cache) > 128:
+                cutoff = now_ts - self.cache_ttl_seconds
+                stale = [k for k, (ts_v, _) in self._cache.items() if ts_v < cutoff]
+                for k in stale:
+                    self._cache.pop(k, None)
             self._cache[key] = (now_ts, breakdown)
             return breakdown
         except (httpx.HTTPError, ValueError, PermissionError, OSError):

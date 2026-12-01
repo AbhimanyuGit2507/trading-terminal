@@ -42,6 +42,10 @@ export function TerminalWorkspace() {
 
   const legs = useStrategyStore((s) => s.legs);
   const simMode = useSimulatorStore((s) => s.mode);
+  const isPlaying = useSimulatorStore((s) => s.isPlaying);
+  const playbackSpeed = useSimulatorStore((s) => s.playbackSpeed);
+  const autoStepSize = useSimulatorStore((s) => s.autoStepSize);
+  const endOfData = useSimulatorStore((s) => s.endOfData);
   const navMode = useUiStore((s) => s.navMode);
   const optionChainHidden = useUiStore((s) => s.optionChainHidden);
   const setOptionChainHidden = useUiStore((s) => s.setOptionChainHidden);
@@ -176,10 +180,11 @@ export function TerminalWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backendPhase]);
 
-  // Poll Dhan status & Risk state periodically when live or connected
+  // Poll Dhan status & Risk state periodically when live or connected (skip background tabs)
   useEffect(() => {
     if (backendPhase !== "ready") return;
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void getDhanStatus()
         .then((st) => setDhanStatus(st))
         .catch(() => undefined);
@@ -187,6 +192,16 @@ export function TerminalWorkspace() {
     }, 30_000);
     return () => clearInterval(timer);
   }, [backendPhase, setDhanStatus]);
+
+  // Simulator AutoPlay playback loop
+  useEffect(() => {
+    if (simMode !== "simulator" || !isPlaying || endOfData) return;
+    const intervalMs = Math.max(250, Math.round(1200 / playbackSpeed));
+    const timer = window.setInterval(() => {
+      void useSimulatorStore.getState().stepTime(autoStepSize);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [simMode, isPlaying, playbackSpeed, autoStepSize, endOfData]);
 
   // Coalesced WebSocket stream (only outside Simulator historical replay and after ready)
   useEffect(() => {
@@ -211,7 +226,7 @@ export function TerminalWorkspace() {
       client.disconnect();
       wsRef.current = null;
     };
-  }, [simMode, applyTickFrame, setWsStatus]);
+  }, [backendPhase, simMode, applyTickFrame, setWsStatus]);
 
   // Update active WS subscriptions on symbol/expiry/leg change
   useEffect(() => {

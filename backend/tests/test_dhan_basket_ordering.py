@@ -242,6 +242,7 @@ async def test_live_order_with_risk_guard_validates_contract_and_funds(tmp_path:
             http_client=client,
         )
         await guard.load_or_init(session)
+        guard.active_execution_mode = "DHAN_LIVE"
         broker = DhanExecutionProvider(
             token_manager=tokens,
             scrip_master=scrip,

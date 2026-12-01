@@ -57,14 +57,15 @@ class ParquetHistoricalProvider:
         )
 
     def _symbol_glob(self, symbol: str) -> str:
-        return str(self.parquet_dir / f"symbol={symbol.upper()}" / "year=*" / "month=*" / "*.parquet")
+        return str(self.parquet_dir / f"symbol={symbol.upper()}" / "year=*" / "month=*" / "data.parquet")
 
     def get_available_dates(self, symbol: str) -> list[date]:
         sym_dir = self.parquet_dir / f"symbol={symbol.upper()}"
-        if not sym_dir.exists() or not any(sym_dir.rglob("*.parquet")):
+        if not sym_dir.exists() or not any(sym_dir.rglob("data.parquet")):
             return []
         glob_sql = self._symbol_glob(symbol).replace("'", "''")
         with duckdb.connect(":memory:") as con:
+            con.execute("SET memory_limit='192MB'; SET threads=2;")
             rows = con.execute(
                 f"""
                 SELECT DISTINCT CAST(timestamp_ist AS DATE) AS d
@@ -282,7 +283,7 @@ class ParquetHistoricalProvider:
             if k in ce_map:
                 px, oi_v, iv_v = ce_map[k]
                 if iv_v <= 0.0 and px > 0.0 and t_years > 0.0:
-                    iv_v = implied_volatility_black76(px, fwd_price, k, t_eff, "CE", r=0.0)
+                    iv_v = implied_volatility_black76(px, fwd_price, k, t_years, "CE", r=0.0)
                 ce_ltps[i] = px
                 ce_ivs[i] = iv_v if iv_v > 0.0 else fb_iv
                 ce_ois[i] = oi_v
@@ -294,7 +295,7 @@ class ParquetHistoricalProvider:
             if k in pe_map:
                 px, oi_v, iv_v = pe_map[k]
                 if iv_v <= 0.0 and px > 0.0 and t_years > 0.0:
-                    iv_v = implied_volatility_black76(px, fwd_price, k, t_eff, "PE", r=0.0)
+                    iv_v = implied_volatility_black76(px, fwd_price, k, t_years, "PE", r=0.0)
                 pe_ltps[i] = px
                 pe_ivs[i] = iv_v if iv_v > 0.0 else fb_iv
                 pe_ois[i] = oi_v

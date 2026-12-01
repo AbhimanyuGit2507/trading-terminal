@@ -99,3 +99,84 @@ async def test_terminal_access_key_enforces_401_and_allows_verified_requests(
     finally:
         get_settings.cache_clear()
 
+
+def test_production_mode_fails_closed_without_terminal_access_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.security import is_auth_required, verify_terminal_key
+
+    get_settings.cache_clear()
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("TERMINAL_ACCESS_KEY", "")
+    get_settings.cache_clear()
+    try:
+        assert is_auth_required() is True
+        assert verify_terminal_key("") is False
+        assert verify_terminal_key("any-key") is False
+        with pytest.raises(ValueError):
+            encrypt_secret("dhan-secret")
+    finally:
+        get_settings.cache_clear()
+
+
+def test_masked_egress_proxy_url_redacts_credentials_and_malformed_urls() -> None:
+    assert (
+        Settings(static_egress_proxy_url="http://user:pass@1.2.3.4:8080").masked_egress_proxy_url()
+        == "http://user:***@1.2.3.4:8080"
+    )
+    assert (
+        Settings(static_egress_proxy_url="http://secret_token@1.2.3.4:8080").masked_egress_proxy_url()
+        == "http://***:***@1.2.3.4:8080"
+    )
+    assert (
+        Settings(static_egress_proxy_url="not a valid ://[url").masked_egress_proxy_url()
+        == "[redacted-proxy-url]"
+    )
+
+
+def test_websocket_auth_frame_and_origin_enforcement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+
+    get_settings.cache_clear()
+    monkeypatch.setenv("TERMINAL_ACCESS_KEY", "ws-secret-42")
+    monkeypatch.setenv("CORS_ORIGINS", "https://tradefastly.vercel.app")
+    get_settings.cache_clear()
+    try:
+        with TestClient(app) as client:
+            # Disallowed Origin is rejected
+            with (
+                pytest.raises(WebSocketDisconnect),
+                client.websocket_connect(
+                    "/api/v1/ws/stream",
+                    headers={"origin": "https://evil.example.com"},
+                ),
+            ):
+                pass
+
+            # Missing/bad auth frame sends error frame then closes with 4401
+            with client.websocket_connect(
+                "/api/v1/ws/stream",
+                headers={"origin": "https://tradefastly.vercel.app"},
+            ) as ws:
+                ws.send_json({"action": "auth", "token": "wrong"})
+                msg = ws.receive()
+                if msg["type"] == "websocket.send":
+                    msg = ws.receive()
+                assert msg["type"] == "websocket.close"
+                assert msg["code"] == 4401
+
+            # Valid auth frame stays open and responds to ping
+            with client.websocket_connect(
+                "/api/v1/ws/stream",
+                headers={"origin": "https://tradefastly.vercel.app"},
+            ) as ws:
+                ws.send_json({"action": "auth", "token": "ws-secret-42"})
+                ws.send_json({"action": "ping"})
+                pong = ws.receive_json()
+                assert pong["type"] == "pong"
+    finally:
+        get_settings.cache_clear()
+

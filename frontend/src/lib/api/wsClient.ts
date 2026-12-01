@@ -1,4 +1,4 @@
-import { getTerminalKey } from "@/lib/auth";
+import { clearTerminalKey, getTerminalKey } from "@/lib/auth";
 import { logUiEvent } from "@/lib/devLogger";
 import type { IndexSymbol, WsSubscribeMessage, WsTickFrame } from "./types";
 
@@ -6,10 +6,7 @@ const DEFAULT_WS_URL =
   process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/api/v1/ws/stream";
 
 function buildWsUrl(): string {
-  const token = getTerminalKey();
-  if (!token) return DEFAULT_WS_URL;
-  const sep = DEFAULT_WS_URL.includes("?") ? "&" : "?";
-  return `${DEFAULT_WS_URL}${sep}token=${encodeURIComponent(token)}`;
+  return DEFAULT_WS_URL;
 }
 
 export type WsConnectionStatus = "disconnected" | "connecting" | "connected";
@@ -17,6 +14,7 @@ export type WsConnectionStatus = "disconnected" | "connecting" | "connected";
 interface MarketWsOptions {
   onFrame: (frame: WsTickFrame) => void;
   onStatusChange: (status: WsConnectionStatus) => void;
+  onError?: (message: string) => void;
   flushIntervalMs?: number;
 }
 
@@ -31,6 +29,8 @@ export class MarketStreamClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private currentSub: WsSubscribeMessage | null = null;
   private closedByCaller = false;
+  private reconnectAttempts = 0;
+  private loggedDisconnect = false;
   private readonly opts: MarketWsOptions;
 
   constructor(opts: MarketWsOptions) {
@@ -40,6 +40,10 @@ export class MarketStreamClient {
   connect(): void {
     if (typeof window === "undefined") return;
     this.closedByCaller = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -49,6 +53,12 @@ export class MarketStreamClient {
     this.ws = ws;
 
     ws.onopen = () => {
+      this.reconnectAttempts = 0;
+      this.loggedDisconnect = false;
+      const token = getTerminalKey();
+      if (token) {
+        this.sendRaw({ action: "auth", token });
+      }
       this.opts.onStatusChange("connected");
       logUiEvent("WS", `Stream connected (${DEFAULT_WS_URL})`, "info");
       this.startFlushLoop();
@@ -62,6 +72,8 @@ export class MarketStreamClient {
         const frame = JSON.parse(String(evt.data)) as WsTickFrame;
         if (frame.type === "tick") {
           this.latestFrame = frame;
+        } else if (frame.type === "error" && frame.message) {
+          this.opts.onError?.(frame.message);
         }
       } catch {
         // ignore malformed packets
@@ -72,9 +84,29 @@ export class MarketStreamClient {
       this.stopFlushLoop();
       this.ws = null;
       this.opts.onStatusChange("disconnected");
-      if (!this.closedByCaller && evt.code !== 4401) {
-        logUiEvent("WS", "Stream disconnected — retrying in 1.5s", "warn");
-        this.reconnectTimer = setTimeout(() => this.connect(), 1500);
+      if (evt.code === 4401) {
+        clearTerminalKey();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("tradefastly-auth-required"));
+        }
+        return;
+      }
+      if (!this.closedByCaller) {
+        const baseDelay = Math.min(30_000, 1500 * Math.pow(2, this.reconnectAttempts));
+        const jitter = Math.round(Math.random() * 400);
+        const delayMs = baseDelay + jitter;
+        this.reconnectAttempts += 1;
+        if (!this.loggedDisconnect) {
+          this.loggedDisconnect = true;
+          logUiEvent("WS", `Stream disconnected (code=${evt.code}) — retrying with backoff`, "warn");
+        }
+        this.reconnectTimer = setTimeout(() => {
+          if (!this.closedByCaller && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+            this.connect();
+          } else if (!this.closedByCaller) {
+            this.reconnectTimer = setTimeout(() => this.connect(), 5000);
+          }
+        }, delayMs);
       }
     };
 

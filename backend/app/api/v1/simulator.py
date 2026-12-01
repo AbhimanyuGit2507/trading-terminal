@@ -26,7 +26,7 @@ from app.core.config import get_settings
 from app.db.session import AsyncSessionLocal, get_db_session
 from app.providers.base import MarketDataProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
-from app.providers.virtual_broker import VirtualSimulatorBroker
+from app.providers.virtual_broker import KillSwitchEngagedError, VirtualSimulatorBroker
 from app.quant.mock_chain import compute_chain_analytics
 from app.schemas.domain import (
     AvailableDatesResponse,
@@ -184,11 +184,15 @@ async def _settle_expired_legs(
                     exp_chain, _ = await mock_provider.get_option_chain(
                         leg.symbol, expiry=leg.expiry, as_of=close_bar_dt
                     )
-                    spot_cache[leg.expiry] = exp_chain.spot
+                    spot_cache[leg.expiry] = exp_chain.spot if exp_chain.spot > 0 else fallback_spot
             except (FileNotFoundError, ValueError):
                 spot_cache[leg.expiry] = fallback_spot
 
         settle_spot = spot_cache[leg.expiry]
+        if settle_spot <= 0.0:
+            settle_spot = fallback_spot
+        if settle_spot <= 0.0:
+            continue
         if leg.option_type == "CE":
             intrinsic = max(settle_spot - float(leg.strike or settle_spot), 0.0)
         elif leg.option_type == "PE":
@@ -203,28 +207,33 @@ async def _settle_expired_legs(
             uuid.NAMESPACE_URL,
             f"sim-settle:{symbol}:{leg.leg_id}:{leg.contract_id}:{leg.expiry.isoformat()}",
         )
-        exec_res = await broker.execute_orders(
-            session=session,
-            req=BatchOrderRequest(
+        try:
+            exec_res = await broker.execute_orders(
+                session=session,
+                req=BatchOrderRequest(
+                    idempotency_key=idem_key,
+                    trading_mode="SIMULATOR",
+                    action="SETTLED_AT_EXPIRY",
+                    slice_if_frozen=False,
+                    as_of=settle_dt,
+                    legs=[
+                        OrderLegInstruction(
+                            leg_id=leg.leg_id,
+                            contract_id=leg.contract_id,
+                            side=closing_side,
+                            lots=leg.lots,
+                            lot_size=leg.lot_size,
+                            limit_price=Decimal(f"{settle_px:.2f}"),
+                            entry_price=Decimal(f"{leg.entry_price:.2f}"),
+                        )
+                    ],
+                ),
                 idempotency_key=idem_key,
-                trading_mode="SIMULATOR",
-                action="SETTLED_AT_EXPIRY",
-                slice_if_frozen=False,
-                as_of=settle_dt,
-                legs=[
-                    OrderLegInstruction(
-                        leg_id=leg.leg_id,
-                        contract_id=leg.contract_id,
-                        side=closing_side,
-                        lots=leg.lots,
-                        lot_size=leg.lot_size,
-                        limit_price=Decimal(f"{settle_px:.2f}"),
-                        entry_price=Decimal(f"{leg.entry_price:.2f}"),
-                    )
-                ],
-            ),
-            idempotency_key=idem_key,
-        )
+            )
+        except KillSwitchEngagedError:
+            continue
+        if exec_res.deduplicated:
+            continue
         leg_delta = exec_res.realized_pnl_delta
         total_delta += leg_delta
         settled_events.append(
@@ -348,7 +357,7 @@ async def get_available_dates(
     symbol: IndexSymbol = "NIFTY",
     hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
 ) -> AvailableDatesResponse:
-    dates = hist_provider.get_available_dates(symbol)
+    dates = await asyncio.to_thread(hist_provider.get_available_dates, symbol)
     if not dates:
         return AvailableDatesResponse(
             symbol=symbol,

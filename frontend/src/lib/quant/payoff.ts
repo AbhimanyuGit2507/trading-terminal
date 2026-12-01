@@ -571,7 +571,7 @@ export function buildPayoffTableRows(
       : new Float64Array(grid.length);
   const targetVals =
     activeLegs.length > 0
-      ? evaluateLegsAtDatetime(grid, activeLegs, spot, baseDtIso, targetDtIso, ivShiftPct, r)
+      ? evaluateLegsAtDatetime(grid, activeLegs, spot, baseDtIso, targetDtIso, ivShiftPct, r, true)
       : new Float64Array(grid.length);
 
   const ivDelta = ivShiftPct / 100.0;

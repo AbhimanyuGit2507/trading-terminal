@@ -157,13 +157,19 @@ class Settings(BaseSettings):
         url = self.resolved_egress_proxy_url()
         if not url:
             return None
-        parsed = urlsplit(url)
-        if parsed.username is not None:
-            host_port = parsed.hostname or ""
-            if parsed.port:
-                host_port = f"{host_port}:{parsed.port}"
-            return f"{parsed.scheme}://{parsed.username}:***@{host_port}"
-        return url
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            return "[redacted-proxy-url]"
+        host_port = parsed.hostname or ""
+        if not host_port:
+            return "[redacted-proxy-url]"
+        if parsed.port:
+            host_port = f"{host_port}:{parsed.port}"
+        if parsed.username is not None or parsed.password is not None:
+            user_label = parsed.username if parsed.password is not None else "***"
+            return f"{parsed.scheme or 'http'}://{user_label}:***@{host_port}"
+        return f"{parsed.scheme or 'http'}://{host_port}"
 
 
 @lru_cache

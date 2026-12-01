@@ -49,3 +49,40 @@ def test_backtest_short_straddle_with_sl_and_equity_curve(tmp_path: Path) -> Non
     assert res.win_rate_pct == 100.0
     assert ParquetHistoricalProvider(parquet_dir).has_data_for_date("NIFTY", d1)
 
+
+def test_backtest_include_charges_true_and_zero_spot_payoff_guard(tmp_path: Path) -> None:
+    from app.quant.payoff import evaluate_payoff
+
+    parquet_dir = tmp_path / "parquet_charges"
+    d1 = date(2026, 11, 17)
+    exp1 = date(2026, 11, 23)
+
+    bars = [
+        HistoricalOptionBar(datetime(2026, 11, 17, 9, 20), "NIFTY", exp1, 24350.0, "CE", 150.0, 151.0, 149.0, 150.0, 1000, 100000, 0.14, 24350.0, 24360.0),
+        HistoricalOptionBar(datetime(2026, 11, 17, 15, 20), "NIFTY", exp1, 24350.0, "CE", 100.0, 101.0, 99.0, 100.0, 900, 98000, 0.13, 24350.0, 24360.0),
+    ]
+    write_parquet_partitions(parquet_dir, bars)
+
+    req = BacktestRunRequest(
+        symbol="NIFTY",
+        from_date=d1,
+        to_date=d1,
+        entry_time="09:20",
+        exit_time="15:20",
+        include_charges=True,
+        legs=[BacktestLegRule(option_type="CE", side="SELL", lots=1)],
+    )
+    res = run_parquet_backtest(parquet_dir, req)
+    assert res.total_trades == 1
+    # Gross = (150 - 100) * 65 = 3250; charges > 0 so net < 3250
+    assert res.total_pnl < 3250.0
+    assert res.total_pnl > 3000.0
+
+    # Zero spot guard must not raise ZeroDivisionError
+    curve = evaluate_payoff(
+        spot=0.0,
+        legs=[],
+        base_dt=datetime(2026, 11, 17, 9, 20),
+    )
+    assert curve.points == []
+

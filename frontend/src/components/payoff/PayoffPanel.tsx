@@ -142,10 +142,15 @@ export function PayoffPanel() {
   // Main Payoff ECharts instance
   const chartElRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const prevZoomKeyRef = useRef<string>("");
+  const userZoomedRef = useRef<boolean>(false);
+  const applyingZoomOptionRef = useRef<boolean>(false);
+  const [zoomResetSeq, setZoomResetSeq] = useState(0);
 
   // Secondary chart instances (Strategy MTM, OI Profile, Rolling Straddle)
   const subChartElRef = useRef<HTMLDivElement | null>(null);
   const subChartRef = useRef<echarts.ECharts | null>(null);
+  const subReqIdRef = useRef<number>(0);
 
   const [chartMenu, setChartMenu] = useState<ChartContextMenuState | null>(null);
   const [strategyMtm, setStrategyMtm] = useState<IntradayMtmResponse | null>(null);
@@ -254,7 +259,13 @@ export function PayoffPanel() {
   );
 
   const payoffTableRows = useMemo(() => {
-    if (rightTab !== "table" || activeOpenLegs.length === 0 || spot <= 0) return [];
+    if (
+      rightTab !== "table" ||
+      (activeOpenLegs.length === 0 && realizedPnl === 0) ||
+      spot <= 0
+    ) {
+      return [];
+    }
     return buildPayoffTableRows({
       spot: effectiveSpot,
       legs: quantLegs,
@@ -306,7 +317,7 @@ export function PayoffPanel() {
     lotMultiplier,
   ]);
 
-  // Margin hydration from backend analytics engine
+  // Margin hydration from backend analytics engine (bucketed against 100ms WS tick starvation)
   const legStructureKey = useMemo(
     () =>
       activeOpenLegs
@@ -318,25 +329,49 @@ export function PayoffPanel() {
     [activeOpenLegs]
   );
 
+  const activeOpenLegsRef = useRef(activeOpenLegs);
+  activeOpenLegsRef.current = activeOpenLegs;
+  const effectiveSpotRef = useRef(effectiveSpot);
+  effectiveSpotRef.current = effectiveSpot;
+  const baseDtIsoRef = useRef(baseDtIso);
+  baseDtIsoRef.current = baseDtIso;
+  const asOfIsoRef = useRef(asOfIso);
+  asOfIsoRef.current = asOfIso;
+  const lastMarginStructureRef = useRef<string>("");
+
+  const hasLiveSpot = spot > 0;
+  const marginSpotBucket = Math.round(effectiveSpot / 25) * 25;
+  const marginMinuteKey = baseDtIso.slice(0, 16);
+  const marginIvBucket = marketAtmIv > 0 ? Math.round(marketAtmIv * 2) : 0;
+
   useEffect(() => {
-    if (activeOpenLegs.length === 0 || spot <= 0) {
+    if (activeOpenLegsRef.current.length === 0 || !hasLiveSpot) {
+      lastMarginStructureRef.current = "";
       setMargin(null);
+      setIsLoadingMargin(false);
       return;
     }
     let cancelled = false;
-    setIsLoadingMargin(true);
+    const structureChanged = lastMarginStructureRef.current !== legStructureKey;
+    if (structureChanged) {
+      setIsLoadingMargin(true);
+    }
     const timer = setTimeout(() => {
+      if (cancelled) return;
       evaluateAnalytics({
         symbol,
-        spot: effectiveSpot,
-        as_of: baseDtIso,
-        legs: activeOpenLegs,
+        spot: effectiveSpotRef.current,
+        as_of: baseDtIsoRef.current,
+        legs: activeOpenLegsRef.current,
         realized_pnl: realizedPnl,
         include_charges: includeCharges,
         atm_iv: marketAtmIv > 0 ? marketAtmIv / 100 : 0.14,
       })
         .then((res) => {
-          if (!cancelled) setMargin(res.margin);
+          if (!cancelled) {
+            lastMarginStructureRef.current = legStructureKey;
+            setMargin(res.margin);
+          }
         })
         .catch(() => {
           // retain previous margin if offline
@@ -344,7 +379,7 @@ export function PayoffPanel() {
         .finally(() => {
           if (!cancelled) setIsLoadingMargin(false);
         });
-    }, 180);
+    }, 220);
 
     return () => {
       cancelled = true;
@@ -353,18 +388,20 @@ export function PayoffPanel() {
   }, [
     legStructureKey,
     symbol,
-    spot,
-    effectiveSpot,
-    baseDtIso,
-    activeOpenLegs,
+    hasLiveSpot,
+    marginSpotBucket,
+    marginMinuteKey,
+    marginIvBucket,
     realizedPnl,
     includeCharges,
+    marketAtmIv,
     setMargin,
     setIsLoadingMargin,
   ]);
 
   // Fetch data when switching to Strategy / OI / Rolling Straddle right tabs
   const loadSubTabData = useCallback(async () => {
+    const reqId = ++subReqIdRef.current;
     if (rightTab === "strategy") {
       setSubLoading(true);
       setSubError(null);
@@ -372,14 +409,22 @@ export function PayoffPanel() {
         const res = await getIntradayMtm({
           symbol,
           trade_date: tradeDateStr,
-          legs: activeOpenLegs,
+          legs: activeOpenLegsRef.current,
           realized_pnl: realizedPnl,
         });
-        setStrategyMtm(res);
+        if (subReqIdRef.current === reqId) {
+          setStrategyMtm(res);
+        }
       } catch (e) {
-        setSubError(e instanceof Error ? e.message : "Failed to load Strategy MTM");
+        if (subReqIdRef.current === reqId) {
+          setSubError(
+            e instanceof Error ? e.message : "Failed to load Strategy MTM"
+          );
+        }
       } finally {
-        setSubLoading(false);
+        if (subReqIdRef.current === reqId) {
+          setSubLoading(false);
+        }
       }
     } else if (rightTab === "oi") {
       setSubLoading(true);
@@ -388,37 +433,43 @@ export function PayoffPanel() {
         const res = await getOiProfile(
           symbol,
           selectedChainExpiry || undefined,
-          asOfIso || undefined
+          asOfIsoRef.current || undefined
         );
-        setOiProfile(res);
+        if (subReqIdRef.current === reqId) {
+          setOiProfile(res);
+        }
       } catch (e) {
-        setSubError(e instanceof Error ? e.message : "Failed to load OI profile");
+        if (subReqIdRef.current === reqId) {
+          setSubError(
+            e instanceof Error ? e.message : "Failed to load OI profile"
+          );
+        }
       } finally {
-        setSubLoading(false);
+        if (subReqIdRef.current === reqId) {
+          setSubLoading(false);
+        }
       }
     } else if (rightTab === "rolling_straddle") {
       setSubLoading(true);
       setSubError(null);
       try {
         const res = await getRollingStraddle(symbol, tradeDateStr);
-        setRollingStraddle(res);
+        if (subReqIdRef.current === reqId) {
+          setRollingStraddle(res);
+        }
       } catch (e) {
-        setSubError(
-          e instanceof Error ? e.message : "Failed to load Rolling Straddle"
-        );
+        if (subReqIdRef.current === reqId) {
+          setSubError(
+            e instanceof Error ? e.message : "Failed to load Rolling Straddle"
+          );
+        }
       } finally {
-        setSubLoading(false);
+        if (subReqIdRef.current === reqId) {
+          setSubLoading(false);
+        }
       }
     }
-  }, [
-    rightTab,
-    symbol,
-    tradeDateStr,
-    activeOpenLegs,
-    realizedPnl,
-    selectedChainExpiry,
-    asOfIso,
-  ]);
+  }, [rightTab, symbol, tradeDateStr, realizedPnl, selectedChainExpiry]);
 
   useEffect(() => {
     if (
@@ -428,7 +479,18 @@ export function PayoffPanel() {
     ) {
       void loadSubTabData();
     }
-  }, [rightTab, symbol, tradeDateStr, selectedChainExpiry, legStructureKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      subReqIdRef.current += 1;
+    };
+  }, [
+    rightTab,
+    symbol,
+    tradeDateStr,
+    selectedChainExpiry,
+    legStructureKey,
+    realizedPnl,
+    loadSubTabData,
+  ]);
 
   // Dismiss chart context menu on click or Escape
   useEffect(() => {
@@ -445,6 +507,20 @@ export function PayoffPanel() {
     };
   }, [chartMenu]);
 
+  // Dispose ECharts instances cleanly if PayoffPanel itself unmounts
+  useEffect(() => {
+    return () => {
+      if (chartRef.current) {
+        chartRef.current.dispose();
+        chartRef.current = null;
+      }
+      if (subChartRef.current) {
+        subChartRef.current.dispose();
+        subChartRef.current = null;
+      }
+    };
+  }, []);
+
   // Payoff Chart lifecycle & options
   useEffect(() => {
     if (rightTab !== "graph") {
@@ -456,16 +532,27 @@ export function PayoffPanel() {
     }
     if (!chartElRef.current) return;
 
-    const chart =
-      chartRef.current ??
-      echarts.init(chartElRef.current, undefined, { renderer: "canvas" });
-    chartRef.current = chart;
+    let chart = chartRef.current;
+    if (!chart) {
+      chart = echarts.init(chartElRef.current, undefined, { renderer: "canvas" });
+      chartRef.current = chart;
+      chart.on("datazoom", () => {
+        if (!applyingZoomOptionRef.current) {
+          userZoomedRef.current = true;
+        }
+      });
+      chart.on("restore", () => {
+        userZoomedRef.current = false;
+        prevZoomKeyRef.current = "";
+        setZoomResetSeq((n) => n + 1);
+      });
+    }
 
-    const handleResize = () => chart.resize();
+    const handleResize = () => chart?.resize();
     window.addEventListener("resize", handleResize);
     const ro =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => chart.resize())
+        ? new ResizeObserver(() => chart?.resize())
         : null;
     ro?.observe(chartElRef.current);
     return () => {
@@ -476,7 +563,7 @@ export function PayoffPanel() {
 
   useEffect(() => {
     if (rightTab !== "graph" || !chartRef.current) return;
-    if (activeOpenLegs.length === 0 || spot <= 0) {
+    if ((activeOpenLegs.length === 0 && realizedPnl === 0) || spot <= 0) {
       chartRef.current.clear();
       return;
     }
@@ -672,69 +759,129 @@ export function PayoffPanel() {
       });
     }
 
-    chartRef.current.setOption(
-      {
-        backgroundColor: "#0b0f17",
-        animation: false,
-        grid: { left: 64, right: chartOverlays.oiOverlay ? 58 : 24, top: 34, bottom: 44 },
-        toolbox: {
-          right: chartOverlays.oiOverlay ? 62 : 12,
-          top: 4,
-          itemSize: 13,
-          iconStyle: { borderColor: "#94a3b8" },
-          emphasis: { iconStyle: { borderColor: "#2dd4bf" } },
-          feature: {
-            dataZoom: {
-              yAxisIndex: "all",
-              title: { zoom: "2D Box Zoom", back: "Undo Zoom" },
+    const currentZoomKey = `${symbol}:${legStructureKey}:${pnlUnit}`;
+    const shouldAutoFit =
+      !userZoomedRef.current || prevZoomKeyRef.current !== currentZoomKey;
+
+    let dzXStartVal: number | undefined = viewXMin;
+    let dzXEndVal: number | undefined = viewXMax;
+    let dzXStartPct: number | undefined;
+    let dzXEndPct: number | undefined;
+    let dzYStartVal: number | undefined = viewYMin;
+    let dzYEndVal: number | undefined = viewYMax;
+    let dzYStartPct: number | undefined;
+    let dzYEndPct: number | undefined;
+
+    if (!shouldAutoFit) {
+      const existing = chartRef.current.getOption() as
+        | {
+            dataZoom?: Array<{
+              id?: string;
+              startValue?: number;
+              endValue?: number;
+              start?: number;
+              end?: number;
+            }>;
+          }
+        | undefined;
+      const dzList = existing?.dataZoom ?? [];
+      const xDz = dzList.find((d) => d.id === "payoff-x-inside") ?? dzList[0];
+      const yDz = dzList.find((d) => d.id === "payoff-y-inside") ?? dzList[2];
+      if (xDz) {
+        if (xDz.startValue != null && xDz.endValue != null) {
+          dzXStartVal = Number(xDz.startValue);
+          dzXEndVal = Number(xDz.endValue);
+        } else if (xDz.start != null && xDz.end != null) {
+          dzXStartVal = undefined;
+          dzXEndVal = undefined;
+          dzXStartPct = Number(xDz.start);
+          dzXEndPct = Number(xDz.end);
+        }
+      }
+      if (yDz) {
+        if (yDz.startValue != null && yDz.endValue != null) {
+          dzYStartVal = Number(yDz.startValue);
+          dzYEndVal = Number(yDz.endValue);
+        } else if (yDz.start != null && yDz.end != null) {
+          dzYStartVal = undefined;
+          dzYEndVal = undefined;
+          dzYStartPct = Number(yDz.start);
+          dzYEndPct = Number(yDz.end);
+        }
+      }
+    } else {
+      prevZoomKeyRef.current = currentZoomKey;
+      userZoomedRef.current = false;
+    }
+
+    applyingZoomOptionRef.current = true;
+    try {
+      chartRef.current.setOption(
+        {
+          backgroundColor: "#0b0f17",
+          animation: false,
+          grid: { left: 64, right: chartOverlays.oiOverlay ? 58 : 24, top: 34, bottom: 44 },
+          toolbox: {
+            right: chartOverlays.oiOverlay ? 62 : 12,
+            top: 4,
+            itemSize: 13,
+            iconStyle: { borderColor: "#94a3b8" },
+            emphasis: { iconStyle: { borderColor: "#2dd4bf" } },
+            feature: {
+              dataZoom: {
+                yAxisIndex: "all",
+                title: { zoom: "2D Box Zoom", back: "Undo Zoom" },
+              },
+              restore: { title: "Reset View" },
             },
-            restore: { title: "Reset View" },
           },
-        },
-        dataZoom: [
-          {
-            type: "inside",
-            id: "payoff-x-inside",
-            xAxisIndex: 0,
-            filterMode: "none",
-            startValue: viewXMin,
-            endValue: viewXMax,
-            zoomOnMouseWheel: true,
-            moveOnMouseMove: true,
-            moveOnMouseWheel: false,
-          },
-          {
-            type: "slider",
-            id: "payoff-x-slider",
-            xAxisIndex: 0,
-            filterMode: "none",
-            startValue: viewXMin,
-            endValue: viewXMax,
-            height: 14,
-            bottom: 4,
-            borderColor: "#1e293b",
-            backgroundColor: "#0f172a",
-            fillerColor: "rgba(56, 189, 248, 0.16)",
-            handleStyle: { color: "#38bdf8", borderColor: "#38bdf8" },
-            moveHandleStyle: { color: "#38bdf8" },
-            dataBackground: {
-              lineStyle: { color: "#334155" },
-              areaStyle: { color: "rgba(51, 65, 85, 0.25)" },
+          dataZoom: [
+            {
+              type: "inside",
+              id: "payoff-x-inside",
+              xAxisIndex: 0,
+              filterMode: "none",
+              ...(dzXStartVal != null && dzXEndVal != null
+                ? { startValue: dzXStartVal, endValue: dzXEndVal }
+                : { start: dzXStartPct ?? 0, end: dzXEndPct ?? 100 }),
+              zoomOnMouseWheel: true,
+              moveOnMouseMove: true,
+              moveOnMouseWheel: false,
             },
-            showDetail: false,
-          },
-          {
-            type: "inside",
-            id: "payoff-y-inside",
-            yAxisIndex: 0,
-            filterMode: "none",
-            startValue: viewYMin,
-            endValue: viewYMax,
-            zoomOnMouseWheel: "shift",
-            moveOnMouseMove: true,
-            moveOnMouseWheel: false,
-          },
-        ],
+            {
+              type: "slider",
+              id: "payoff-x-slider",
+              xAxisIndex: 0,
+              filterMode: "none",
+              ...(dzXStartVal != null && dzXEndVal != null
+                ? { startValue: dzXStartVal, endValue: dzXEndVal }
+                : { start: dzXStartPct ?? 0, end: dzXEndPct ?? 100 }),
+              height: 14,
+              bottom: 4,
+              borderColor: "#1e293b",
+              backgroundColor: "#0f172a",
+              fillerColor: "rgba(56, 189, 248, 0.16)",
+              handleStyle: { color: "#38bdf8", borderColor: "#38bdf8" },
+              moveHandleStyle: { color: "#38bdf8" },
+              dataBackground: {
+                lineStyle: { color: "#334155" },
+                areaStyle: { color: "rgba(51, 65, 85, 0.25)" },
+              },
+              showDetail: false,
+            },
+            {
+              type: "inside",
+              id: "payoff-y-inside",
+              yAxisIndex: 0,
+              filterMode: "none",
+              ...(dzYStartVal != null && dzYEndVal != null
+                ? { startValue: dzYStartVal, endValue: dzYEndVal }
+                : { start: dzYStartPct ?? 0, end: dzYEndPct ?? 100 }),
+              zoomOnMouseWheel: "shift",
+              moveOnMouseMove: true,
+              moveOnMouseWheel: false,
+            },
+          ],
         tooltip: {
           ...DARK_TOOLTIP_STYLE,
           trigger: "axis",
@@ -852,13 +999,19 @@ export function PayoffPanel() {
             },
           },
         ],
-        series: seriesList,
-      },
-      true
-    );
+          series: seriesList,
+        },
+        true
+      );
+    } finally {
+      applyingZoomOptionRef.current = false;
+    }
   }, [
     rightTab,
+    symbol,
+    legStructureKey,
     activeOpenLegs.length,
+    realizedPnl,
     spot,
     effectiveSpot,
     evaluation,
@@ -872,6 +1025,8 @@ export function PayoffPanel() {
     rowsByStrike,
     quantLegs,
     baseDtIso,
+    clampedTargetDtIso,
+    zoomResetSeq,
   ]);
 
   // Sub-tab ECharts lifecycle & rendering (Strategy MTM, OI Profile, Rolling Straddle)
@@ -915,6 +1070,8 @@ export function PayoffPanel() {
         return;
       }
       const xTimes = pts.map((p) => p.timestamp_ist.slice(11, 16));
+      const unitScale =
+        pnlUnit === "POINTS" && primaryLotSize > 0 ? 1 / primaryLotSize : 1;
       subChartRef.current.setOption(
         {
           backgroundColor: "#0b0f17",
@@ -934,7 +1091,7 @@ export function PayoffPanel() {
           yAxis: [
             {
               type: "value",
-              name: "MTM ₹",
+              name: pnlUnit === "POINTS" ? "MTM (Pts)" : "MTM ₹",
               nameTextStyle: { color: "#94a3b8", fontSize: 10 },
               axisLabel: { color: "#94a3b8", fontSize: 10 },
               splitLine: { lineStyle: { color: "#1e293b" } },
@@ -950,12 +1107,12 @@ export function PayoffPanel() {
           ],
           series: [
             {
-              name: "Intraday MTM",
+              name: pnlUnit === "POINTS" ? "Intraday MTM (Pts)" : "Intraday MTM",
               type: "line",
               showSymbol: false,
               lineStyle: { color: "#22c55e", width: 2 },
               areaStyle: { color: "rgba(34, 197, 94, 0.16)" },
-              data: pts.map((p) => p.mtm_pnl),
+              data: pts.map((p) => Math.round(p.mtm_pnl * unitScale * 100) / 100),
             },
             {
               name: `${symbol} Spot`,
@@ -1089,7 +1246,16 @@ export function PayoffPanel() {
         true
       );
     }
-  }, [rightTab, strategyMtm, oiProfile, oiMetricMode, rollingStraddle, symbol]);
+  }, [
+    rightTab,
+    strategyMtm,
+    oiProfile,
+    oiMetricMode,
+    rollingStraddle,
+    symbol,
+    pnlUnit,
+    primaryLotSize,
+  ]);
 
   const handleChartContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!chartRef.current || !chartElRef.current || spot <= 0) return;
@@ -1144,7 +1310,6 @@ export function PayoffPanel() {
       target_price: null,
       stop_loss_price: null,
       trailing_jump: null,
-      product_type: "MARGIN",
     });
     setChartMenu(null);
   };
@@ -1269,7 +1434,7 @@ export function PayoffPanel() {
             onContextMenu={handleChartContextMenu}
           >
             <div ref={chartElRef} className="h-full w-full" />
-            {(activeOpenLegs.length === 0 || spot <= 0) && (
+            {((activeOpenLegs.length === 0 && realizedPnl === 0) || spot <= 0) && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#0b0f17]/90 px-6 text-center">
                 <LineChart className="h-7 w-7 text-slate-600" />
                 <p className="max-w-md text-xs text-slate-300">

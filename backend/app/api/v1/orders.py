@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_execution_provider
@@ -45,6 +46,10 @@ async def execute_orders(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (HedgeExecutionAbortedError, DhanBrokerError, DhanAuthError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Order conflict / duplicate idempotency key.") from exc
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail=f"Order database unavailable: {exc}") from exc
 
 
 @router.get("", response_model=list[OrderAuditLogSchema])
@@ -52,7 +57,7 @@ async def list_orders(
     strategy_id: UUID | None = None,
     source: Literal["all", "virtual", "live"] = "all",
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=10000),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[OrderAuditLogSchema]:
     logs: list[OrderAuditLogSchema] = []
