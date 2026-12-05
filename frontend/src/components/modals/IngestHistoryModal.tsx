@@ -81,12 +81,22 @@ export function IngestHistoryModal() {
           setJob(st);
           if (st.status === "completed") {
             await loadAvailableDates(st.symbol);
-            setNotice({
-              kind: "ok",
-              msg: `Saved ${st.bars_written.toLocaleString("en-IN")} 1m bars (${st.files_written} partitions, ${st.available_dates.length} trading days)${
-                st.skipped_windows > 0 ? ` · skipped ${st.skipped_windows} empty/unsupported day(s)` : ""
-              }.`,
-            });
+            window.dispatchEvent(new CustomEvent("tradefastly-history-ingested", { detail: { symbol: st.symbol } }));
+            if (st.bars_written === 0) {
+              setNotice({
+                kind: "err",
+                msg: `DhanHQ returned 0 1-minute bars for this date range${
+                  st.skipped_windows > 0 ? ` (${st.skipped_windows} unsupported/empty day(s) skipped)` : ""
+                }. Note: Dhan rolling-option API may not serve today's or holiday bars.`,
+              });
+            } else {
+              setNotice({
+                kind: "ok",
+                msg: `Saved ${st.bars_written.toLocaleString("en-IN")} 1m bars (${st.files_written} partitions, ${st.available_dates.length} trading days)${
+                  st.skipped_windows > 0 ? ` · skipped ${st.skipped_windows} empty/unsupported day(s)` : ""
+                }.`,
+              });
+            }
           } else if (st.status === "failed") {
             setNotice({
               kind: "err",

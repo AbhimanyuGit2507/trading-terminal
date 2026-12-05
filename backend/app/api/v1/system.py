@@ -7,7 +7,9 @@ import logging
 from datetime import UTC, datetime
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.network import create_dhan_httpx_client
@@ -18,6 +20,7 @@ from app.core.security import (
     redact_secrets,
     verify_terminal_key,
 )
+from app.db.session import get_db_session
 from app.schemas.domain import (
     AuthStatusResponse,
     AuthVerifyRequest,
@@ -26,6 +29,7 @@ from app.schemas.domain import (
     ClientLogEventResponse,
     EgressIpResponse,
 )
+from app.services.market_schedule import get_market_schedule, run_daily_auto_ingest
 
 router = APIRouter(prefix="/system", tags=["system"])
 ui_logger = logging.getLogger("app.ui")
@@ -115,4 +119,35 @@ async def ingest_client_log(req: ClientLogEventRequest) -> ClientLogEventRespons
     else:
         ui_logger.info(text)
     return ClientLogEventResponse(accepted=True)
+
+
+class MarketScheduleUpdatePayload(BaseModel):
+    market_open_ist: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    market_close_ist: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    trading_weekdays: list[int] | None = None
+    holidays: list[str] | None = None
+    freeze_off_market_hours: bool | None = None
+    auto_ingest_enabled: bool | None = None
+    auto_ingest_time_ist: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+
+
+@router.get("/market-schedule")
+async def get_market_schedule_endpoint() -> dict[str, object]:
+    return get_market_schedule().to_dict()
+
+
+@router.put("/market-schedule")
+async def update_market_schedule_endpoint(
+    req: MarketScheduleUpdatePayload,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    sched = get_market_schedule()
+    sched.apply_payload(req.model_dump(exclude_none=True))
+    await sched.save_to_db(session)
+    return sched.to_dict()
+
+
+@router.post("/auto-ingest-now")
+async def trigger_auto_ingest_now() -> dict[str, object]:
+    return await run_daily_auto_ingest(force=True)
 

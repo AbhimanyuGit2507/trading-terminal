@@ -10,6 +10,7 @@ import {
   LockOpen,
   OctagonAlert,
   Radio,
+  Sliders,
 } from "lucide-react";
 import type { ExecutionMode, IndexSymbol } from "@/lib/api/types";
 import { formatDhanPill } from "@/lib/dhanStatus";
@@ -353,6 +354,16 @@ export function TopBar() {
           >
             <History className="h-3.5 w-3.5 text-slate-400" />
             <span>Orders</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveDrawer("admin")}
+            title="Admin: Market Hours, Holidays & Daily Auto-Download"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
+          >
+            <Sliders className="h-3.5 w-3.5 text-teal-400" />
+            <span>Admin</span>
           </button>
 
           <button

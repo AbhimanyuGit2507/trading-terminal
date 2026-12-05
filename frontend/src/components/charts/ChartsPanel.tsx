@@ -8,7 +8,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getOiProfile, getRollingStraddle } from "@/lib/api/client";
+import { getAvailableSimulatorDates, getOiProfile, getRollingStraddle } from "@/lib/api/client";
 import type { OiProfileResponse, RollingStraddleResponse } from "@/lib/api/types";
 import { formatCompactOi } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
@@ -42,6 +42,7 @@ export function ChartsPanel() {
   const [oiProfile, setOiProfile] = useState<OiProfileResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [latestCachedDate, setLatestCachedDate] = useState<string | null>(null);
 
   const chartElRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
@@ -78,6 +79,23 @@ export function ChartsPanel() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    void getAvailableSimulatorDates(symbol)
+      .then((res) => setLatestCachedDate(res.max_date ?? (res.dates[res.dates.length - 1] ?? null)))
+      .catch(() => setLatestCachedDate(null));
+  }, [symbol]);
+
+  useEffect(() => {
+    const onIngested = () => {
+      void getAvailableSimulatorDates(symbol)
+        .then((res) => setLatestCachedDate(res.max_date ?? (res.dates[res.dates.length - 1] ?? null)))
+        .catch(() => undefined);
+      void loadData();
+    };
+    window.addEventListener("tradefastly-history-ingested", onIngested);
+    return () => window.removeEventListener("tradefastly-history-ingested", onIngested);
+  }, [symbol, loadData]);
 
   useEffect(() => {
     if (!chartElRef.current) return;
@@ -498,20 +516,31 @@ export function ChartsPanel() {
                     Connect Dhan API
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openIngestPrompt({
-                        symbol,
-                        fromDate: tradeDate,
-                        toDate: tradeDate,
-                        reason: `Date ${tradeDate} for ${symbol} is outside the local Parquet cache. Download from DhanHQ?`,
-                      })
-                    }
-                    className="rounded border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200"
-                  >
-                    Download Historical Data for {tradeDate}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openIngestPrompt({
+                          symbol,
+                          fromDate: tradeDate,
+                          toDate: tradeDate,
+                          reason: `Date ${tradeDate} for ${symbol} is outside the local Parquet cache. Download from DhanHQ?`,
+                        })
+                      }
+                      className="rounded border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200"
+                    >
+                      Download Historical Data for {tradeDate}
+                    </button>
+                    {latestCachedDate && latestCachedDate !== tradeDate && (
+                      <button
+                        type="button"
+                        onClick={() => setTradeDate(latestCachedDate)}
+                        className="rounded border border-teal-500/40 bg-teal-600/20 px-3 py-1 text-xs font-semibold text-teal-200 hover:bg-teal-600/30"
+                      >
+                        Load Latest Cached ({latestCachedDate})
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             )}

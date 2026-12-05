@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from bisect import bisect_right
+from collections import OrderedDict, defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -37,15 +39,28 @@ from app.quant.mock_chain import DEFAULT_VIX, MockChainData, MockOptionRow, svi_
 from app.schemas.domain import IndexSymbol, LegQuoteSchema, OptionChainRowSchema, WsTickFrameSchema
 
 
+@dataclass(slots=True)
+class _CachedDayBars:
+    mtime_ns: int
+    timestamps: list[datetime]
+    spot_fut_by_ts: dict[datetime, tuple[float, float]]
+    expiries_present: list[date]
+    # expiry -> sorted list of (ts, strike, option_type, close, oi, iv)
+    bars_by_exp_ts: dict[date, dict[datetime, list[tuple[float, str, float, int, float]]]]
+
+
 class ParquetHistoricalProvider:
     """MarketDataProvider reading 1-minute historical bars from Hive-partitioned Parquet.
 
-    Uses stateless `:memory:` DuckDB connections per query for zero write/read lock contention.
+    Uses stateless `:memory:` DuckDB connections per partition load plus an in-memory
+    LRU cache of decoded trading days so simulator stepping is sub-10ms.
     """
 
     def __init__(self, parquet_dir: str | Path, forward_fill_minutes: int = 15) -> None:
         self.parquet_dir = Path(parquet_dir)
         self.forward_fill_minutes = forward_fill_minutes
+        self._day_cache: OrderedDict[tuple[str, date], _CachedDayBars] = OrderedDict()
+        self._avail_dates_cache: dict[str, tuple[tuple[tuple[str, int], ...], list[date]]] = {}
 
     def _partition_path(self, symbol: str, d: date) -> Path:
         return (
@@ -59,10 +74,71 @@ class ParquetHistoricalProvider:
     def _symbol_glob(self, symbol: str) -> str:
         return str(self.parquet_dir / f"symbol={symbol.upper()}" / "year=*" / "month=*" / "data.parquet")
 
+    def _load_day_cached(self, sym: str, bar_date: date) -> _CachedDayBars:
+        part_path = self._partition_path(sym, bar_date)
+        if not part_path.exists():
+            raise FileNotFoundError(f"No Parquet partition for {sym} on {bar_date.isoformat()}")
+
+        mtime_ns = part_path.stat().st_mtime_ns
+        key = (sym, bar_date)
+        cached = self._day_cache.get(key)
+        if cached is not None and cached.mtime_ns == mtime_ns:
+            self._day_cache.move_to_end(key)
+            return cached
+
+        session_open = datetime(bar_date.year, bar_date.month, bar_date.day, 9, 15, 0)
+        session_last = datetime(bar_date.year, bar_date.month, bar_date.day, 15, 29, 0)
+        p_sql = str(part_path).replace("'", "''")
+        with duckdb.connect(":memory:") as con:
+            con.execute("SET memory_limit='192MB'; SET threads=2;")
+            rows = con.execute(
+                f"""
+                SELECT timestamp_ist, expiry, strike, option_type, close, oi, iv, spot_close, futures_close
+                FROM read_parquet('{p_sql}')
+                WHERE timestamp_ist >= ? AND timestamp_ist <= ?
+                ORDER BY timestamp_ist ASC
+                """,
+                [session_open, session_last],
+            ).fetchall()
+
+        spot_fut_by_ts: dict[datetime, tuple[float, float]] = {}
+        bars_by_exp_ts: dict[date, dict[datetime, list[tuple[float, str, float, int, float]]]] = defaultdict(
+            lambda: defaultdict(list)
+        )
+        expiries_set: set[date] = set()
+        for ts, exp_d, k_raw, opt_type, close_px, oi_val, iv_raw, spot_c, fut_c in rows:
+            spot_fut_by_ts[ts] = (float(spot_c), float(fut_c))
+            if exp_d >= bar_date:
+                expiries_set.add(exp_d)
+            bars_by_exp_ts[exp_d][ts].append(
+                (float(k_raw), str(opt_type), float(close_px), int(oi_val), float(iv_raw))
+            )
+
+        day_obj = _CachedDayBars(
+            mtime_ns=mtime_ns,
+            timestamps=sorted(spot_fut_by_ts.keys()),
+            spot_fut_by_ts=spot_fut_by_ts,
+            expiries_present=sorted(expiries_set),
+            bars_by_exp_ts=dict(bars_by_exp_ts),
+        )
+        self._day_cache[key] = day_obj
+        self._day_cache.move_to_end(key)
+        while len(self._day_cache) > 4:
+            self._day_cache.popitem(last=False)
+        return day_obj
+
     def get_available_dates(self, symbol: str) -> list[date]:
-        sym_dir = self.parquet_dir / f"symbol={symbol.upper()}"
-        if not sym_dir.exists() or not any(sym_dir.rglob("data.parquet")):
+        sym = symbol.upper()
+        sym_dir = self.parquet_dir / f"symbol={sym}"
+        if not sym_dir.exists():
             return []
+        files = sorted(sym_dir.rglob("data.parquet"))
+        if not files:
+            return []
+        sig = tuple((str(f), f.stat().st_mtime_ns) for f in files)
+        cached = self._avail_dates_cache.get(sym)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
         glob_sql = self._symbol_glob(symbol).replace("'", "''")
         with duckdb.connect(":memory:") as con:
             con.execute("SET memory_limit='192MB'; SET threads=2;")
@@ -73,7 +149,9 @@ class ParquetHistoricalProvider:
                 ORDER BY d ASC
                 """
             ).fetchall()
-        return [r[0] for r in rows]
+        dates = [r[0] for r in rows]
+        self._avail_dates_cache[sym] = (sig, dates)
+        return dates
 
     def has_data_for_date(self, symbol: str, d: date) -> bool:
         part_path = self._partition_path(symbol, d)
@@ -107,25 +185,15 @@ class ParquetHistoricalProvider:
         if not part_path.exists():
             return cal_expiries
 
-        p_sql = str(part_path).replace("'", "''")
-        with duckdb.connect(":memory:") as con:
-            rows = con.execute(
-                f"""
-                SELECT DISTINCT expiry
-                FROM read_parquet('{p_sql}')
-                WHERE CAST(timestamp_ist AS DATE) = ? AND expiry >= ?
-                ORDER BY expiry ASC
-                """,
-                [today, today],
-            ).fetchall()
-
-        if not rows:
+        day_bars = self._load_day_cached(symbol.upper(), today)
+        exp_rows = day_bars.expiries_present
+        if not exp_rows:
             return cal_expiries
 
         cal_by_date = {e.expiry_date: e for e in cal_expiries}
         merged: list[ExpiryInfo] = []
         seen: set[date] = set()
-        for (exp_d,) in rows:
+        for exp_d in exp_rows:
             seen.add(exp_d)
             if exp_d in cal_by_date:
                 merged.append(cal_by_date[exp_d])
@@ -169,58 +237,30 @@ class ParquetHistoricalProvider:
         bar_naive = max(session_open, min(session_last, bar_naive))
         ff_start = max(session_open, bar_naive - timedelta(minutes=self.forward_fill_minutes))
 
-        p_sql = str(part_path).replace("'", "''")
-        with duckdb.connect(":memory:") as con:
-            spot_row = con.execute(
-                f"""
-                SELECT spot_close, futures_close, timestamp_ist
-                FROM read_parquet('{p_sql}')
-                WHERE timestamp_ist >= ? AND timestamp_ist <= ?
-                ORDER BY timestamp_ist DESC
-                LIMIT 1
-                """,
-                [session_open, bar_naive],
-            ).fetchone()
+        day_bars = self._load_day_cached(sym, bar_date)
+        idx = bisect_right(day_bars.timestamps, bar_naive) - 1
+        if idx < 0:
+            raise FileNotFoundError(f"No Parquet bars for {sym} on {bar_date.isoformat()}")
 
-            if spot_row is None:
-                raise FileNotFoundError(f"No Parquet bars for {sym} on {bar_date.isoformat()}")
+        spot_val, fut_val = day_bars.spot_fut_by_ts[day_bars.timestamps[idx]]
+        exp_ts_map = day_bars.bars_by_exp_ts.get(chosen_expiry, {})
 
-            spot_val = float(spot_row[0])
-            fut_val = float(spot_row[1])
+        latest_by_key: dict[tuple[float, str], tuple[float, int, float]] = {}
+        for ts_key in sorted(exp_ts_map.keys()):
+            if ts_key > bar_naive:
+                break
+            if ts_key < ff_start:
+                continue
+            for k_f, opt_type, close_px, oi_val, iv_raw in exp_ts_map[ts_key]:
+                latest_by_key[(k_f, opt_type)] = (close_px, oi_val, iv_raw)
 
-            opt_rows = con.execute(
-                f"""
-                SELECT strike, option_type, close, oi, iv, timestamp_ist
-                FROM read_parquet('{p_sql}')
-                WHERE expiry = ?
-                  AND timestamp_ist >= ?
-                  AND timestamp_ist <= ?
-                QUALIFY ROW_NUMBER() OVER (
-                    PARTITION BY strike, option_type
-                    ORDER BY timestamp_ist DESC
-                ) = 1
-                ORDER BY strike ASC
-                """,
-                [chosen_expiry, ff_start, bar_naive],
-            ).fetchall()
-
-            if not opt_rows:
-                # Sparse session fallback: use latest print in the same trading session up to bar_naive
-                opt_rows = con.execute(
-                    f"""
-                    SELECT strike, option_type, close, oi, iv, timestamp_ist
-                    FROM read_parquet('{p_sql}')
-                    WHERE expiry = ?
-                      AND timestamp_ist >= ?
-                      AND timestamp_ist <= ?
-                    QUALIFY ROW_NUMBER() OVER (
-                        PARTITION BY strike, option_type
-                        ORDER BY timestamp_ist DESC
-                    ) = 1
-                    ORDER BY strike ASC
-                    """,
-                    [chosen_expiry, session_open, bar_naive],
-                ).fetchall()
+        if not latest_by_key:
+            # Sparse session fallback: use latest print in the same trading session up to bar_naive
+            for ts_key in sorted(exp_ts_map.keys()):
+                if ts_key > bar_naive:
+                    break
+                for k_f, opt_type, close_px, oi_val, iv_raw in exp_ts_map[ts_key]:
+                    latest_by_key[(k_f, opt_type)] = (close_px, oi_val, iv_raw)
 
         spec = get_instrument_spec(sym, chosen_expiry)
         t_years = time_to_expiry_years(now_ist, chosen_expiry)
@@ -230,10 +270,8 @@ class ParquetHistoricalProvider:
         ce_map: dict[float, tuple[float, int, float]] = {}
         pe_map: dict[float, tuple[float, int, float]] = {}
         strike_set: set[float] = set()
-        for k_raw, opt_type, close_px, oi_val, iv_raw, _ts in opt_rows:
-            k_f = float(k_raw)
+        for (k_f, opt_type), tup in latest_by_key.items():
             strike_set.add(k_f)
-            tup = (float(close_px), int(oi_val), float(iv_raw))
             if opt_type == "CE":
                 ce_map[k_f] = tup
             elif opt_type == "PE":

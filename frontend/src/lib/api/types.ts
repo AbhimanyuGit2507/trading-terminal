@@ -86,3 +86,27 @@ export type WsSubscribeMessage =
   | ApiSchemas["WsSubscribeMessage"]
   | { action: "auth"; token: string };
 export type WsTickFrame = ApiSchemas["WsTickFrameSchema"];
+
+export interface MarketScheduleResponse {
+  market_open_ist: string;
+  market_close_ist: string;
+  trading_weekdays: number[];
+  holidays: string[];
+  freeze_off_market_hours: boolean;
+  auto_ingest_enabled: boolean;
+  auto_ingest_time_ist: string;
+  last_auto_ingest_date: string | null;
+  last_auto_ingest_status: string | null;
+  is_market_open_now: boolean;
+  market_status_reason: string;
+}
+
+export interface MarketScheduleUpdateRequest {
+  market_open_ist?: string;
+  market_close_ist?: string;
+  trading_weekdays?: number[];
+  holidays?: string[];
+  freeze_off_market_hours?: boolean;
+  auto_ingest_enabled?: boolean;
+  auto_ingest_time_ist?: string;
+}

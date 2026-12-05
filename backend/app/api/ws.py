@@ -93,21 +93,38 @@ async def websocket_stream(
         await websocket.send_json(frame.model_dump(mode="json"))
 
     async def _sender_loop() -> None:
+        from datetime import datetime
+
+        from app.core.calendar import IST
+        from app.services.market_schedule import get_market_schedule
+
+        last_closed_sub_key: tuple[object, object, tuple[str, ...]] | None = None
         try:
             while True:
                 await sub_event.wait()
                 while state["subscribed"]:
-                    try:
-                        await _push_once()
-                    except (WebSocketDisconnect, RuntimeError):
-                        return
-                    except (ValueError, KeyError, TypeError, OSError) as exc:
-                        logger.warning("WS tick build error (%s): %s", client_host, exc)
-                        with suppress(WebSocketDisconnect, RuntimeError):
-                            await websocket.send_json(
-                                WsTickFrameSchema(type="error", message="Live feed tick error").model_dump(mode="json")
-                            )
-                    await asyncio.sleep(cadence_sec)
+                    sched = get_market_schedule()
+                    is_open, _ = sched.is_market_open_at(datetime.now(IST))
+                    frozen = sched.freeze_off_market_hours and not is_open
+                    cur_key = (
+                        state["symbol"],
+                        state["chain_expiry"],
+                        tuple(state["active_contracts"]),  # type: ignore[arg-type]
+                    )
+                    if not frozen or last_closed_sub_key != cur_key:
+                        try:
+                            await _push_once()
+                            last_closed_sub_key = cur_key if frozen else None
+                        except (WebSocketDisconnect, RuntimeError):
+                            return
+                        except (ValueError, KeyError, TypeError, OSError) as exc:
+                            logger.warning("WS tick build error (%s): %s", client_host, exc)
+                            with suppress(WebSocketDisconnect, RuntimeError):
+                                await websocket.send_json(
+                                    WsTickFrameSchema(type="error", message="Live feed tick error").model_dump(mode="json")
+                                )
+                    await asyncio.sleep(5.0 if frozen else cadence_sec)
+                last_closed_sub_key = None
         except (WebSocketDisconnect, RuntimeError, asyncio.CancelledError):
             return
 

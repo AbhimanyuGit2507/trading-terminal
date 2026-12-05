@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -42,11 +42,10 @@ class RiskLimitError(RuntimeError):
 
 
 def is_market_hours_ist(now_ist: datetime | None = None) -> bool:
+    from app.services.market_schedule import get_market_schedule
+
     dt = (now_ist or datetime.now(IST)).astimezone(IST)
-    if dt.weekday() >= 5:
-        return False
-    t = dt.time()
-    return time(9, 15) <= t <= time(15, 30)
+    return get_market_schedule().is_market_open_at(dt)[0]
 
 
 class RiskGuardService:

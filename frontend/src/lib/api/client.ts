@@ -409,3 +409,28 @@ export function verifyTerminalPasscode(key: string): Promise<{ authenticated: bo
   });
 }
 
+export function getMarketSchedule(): Promise<import("./types").MarketScheduleResponse> {
+  return apiFetch("/api/v1/system/market-schedule");
+}
+
+export function updateMarketSchedule(
+  req: import("./types").MarketScheduleUpdateRequest
+): Promise<import("./types").MarketScheduleResponse> {
+  return apiFetch("/api/v1/system/market-schedule", {
+    method: "PUT",
+    body: JSON.stringify(req),
+  });
+}
+
+export function triggerAutoIngestNow(): Promise<{
+  ran: boolean;
+  date: string;
+  total_bars?: number;
+  status?: string;
+  reason?: string;
+}> {
+  return apiFetch("/api/v1/system/auto-ingest-now", {
+    method: "POST",
+  });
+}
+

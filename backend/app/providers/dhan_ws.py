@@ -999,7 +999,15 @@ class DhanLiveMarketProvider:
         active_contracts: list[str],
         as_of: datetime | None = None,
     ) -> WsTickFrameSchema:
-        now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
+        from app.services.market_schedule import get_market_schedule
+
+        if as_of is not None:
+            now_ist = to_ist(as_of)
+        else:
+            now_ist = datetime.now(IST)
+            sched = get_market_schedule()
+            if sched.freeze_off_market_hours and not sched.is_market_open_at(now_ist)[0]:
+                now_ist = sched.last_session_close_at(now_ist)
         chain, _ = await self.get_option_chain(symbol, expiry=chain_expiry, as_of=now_ist)
         if self.token_manager.has_live_credentials() and chain.rows:
             self._update_desired_subscriptions(

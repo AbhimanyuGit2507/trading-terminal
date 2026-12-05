@@ -10,6 +10,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -47,6 +48,7 @@ from app.core.security import (
 from app.db.session import AsyncSessionLocal, engine, get_db_session
 from app.providers.dhan_broker import DhanBrokerError, resolve_dhan_env
 from app.services.dhan_auth import DhanAuthError
+from app.services.market_schedule import IST, get_market_schedule, run_daily_auto_ingest
 from app.services.parquet_persistence import restore_parquet_from_db
 from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
 from app.services.risk_guard import is_market_hours_ist
@@ -89,12 +91,36 @@ async def _mtm_circuit_breaker_loop() -> None:
             logger.debug("MTM breaker poll skipped: %s", exc)
 
 
+async def _daily_auto_ingest_loop() -> None:
+    """Auto-download daily 1m historical bars after market close (default 17:00 IST)."""
+    while True:
+        await asyncio.sleep(60.0)
+        try:
+            sched = get_market_schedule()
+            if not sched.auto_ingest_enabled:
+                continue
+            now_ist = datetime.now(IST)
+            today = now_ist.date()
+            if not sched.is_trading_day(today):
+                continue
+            if now_ist.time() < sched.auto_ingest_time():
+                continue
+            if sched.last_auto_ingest_date == today.isoformat():
+                continue
+            await run_daily_auto_ingest(today)
+        except asyncio.CancelledError:
+            raise
+        except (httpx.HTTPError, SQLAlchemyError, OSError, ValueError, RuntimeError) as exc:  # pragma: no cover - defensive loop guard
+            logger.warning("Daily auto-ingest check failed: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     token_mgr = get_token_manager()
     market_provider = get_market_provider()
     risk_guard = get_risk_guard()
     monitor_task: asyncio.Task[None] | None = None
+    auto_ingest_task: asyncio.Task[None] | None = None
 
     if get_db_session not in app_instance.dependency_overrides:
         from pathlib import Path
@@ -105,6 +131,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             async with AsyncSessionLocal() as session:
                 await token_mgr.load_on_startup(session)
                 await risk_guard.load_or_init(session)
+                await get_market_schedule().load_from_db(session)
                 await restore_parquet_from_db(session, settings.parquet_data_dir)
         except (OSError, SQLAlchemyError) as exc:
             logger.warning("Skipping startup DB state load: %s", exc)
@@ -112,6 +139,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                 risk_guard.daily_kill_switch_active = True
                 risk_guard.kill_switch_reason = "Startup PostgreSQL state unavailable; fail-safe engaged"
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
+        auto_ingest_task = asyncio.create_task(_daily_auto_ingest_loop())
         asyncio.create_task(
             ensure_recent_nifty_parquet(
                 parquet_dir=settings.parquet_data_dir,
@@ -143,6 +171,10 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         monitor_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await monitor_task
+    if auto_ingest_task is not None:
+        auto_ingest_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await auto_ingest_task
     await market_provider.stop()
     if get_db_session not in app_instance.dependency_overrides:
         await engine.dispose()

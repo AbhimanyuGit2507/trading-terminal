@@ -118,7 +118,9 @@ def to_ist(dt: datetime) -> datetime:
 
 
 def is_trading_day(d: date) -> bool:
-    return d.weekday() < 5 and d not in TRADING_HOLIDAYS
+    from app.services.market_schedule import get_market_schedule
+
+    return get_market_schedule().is_trading_day(d)
 
 
 def shift_to_previous_trading_day(d: date) -> date:

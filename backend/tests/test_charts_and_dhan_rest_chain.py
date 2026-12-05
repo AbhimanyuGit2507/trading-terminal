@@ -25,7 +25,7 @@ async def test_dhan_rest_option_chain_and_stockmock_summary(tmp_path: Path) -> N
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v2/optionchain/expirylist":
-            return httpx.Response(200, json={"data": ["2026-12-01", "2026-12-08"]})
+            return httpx.Response(200, json={"data": ["2026-12-08", "2026-12-15"]})
         if request.url.path == "/v2/optionchain":
             return httpx.Response(
                 200,
@@ -61,8 +61,8 @@ async def test_dhan_rest_option_chain_and_stockmock_summary(tmp_path: Path) -> N
             parquet_provider=None,
             http_client=client,
         )
-        chain, expiries = await provider.get_option_chain("NIFTY", expiry=date(2026, 12, 1))
-        assert expiries[0].expiry_date == date(2026, 12, 1)
+        chain, expiries = await provider.get_option_chain("NIFTY", expiry=date(2026, 12, 8))
+        assert expiries[0].expiry_date == date(2026, 12, 8)
         assert chain.spot == 24360.0
         assert chain.day_open == 24310.0
         assert len(chain.rows) == 3

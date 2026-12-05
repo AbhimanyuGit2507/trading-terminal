@@ -5,6 +5,7 @@ import { type CSSProperties, type PointerEvent as ReactPointerEvent, useCallback
 import { BacktestPanel } from "@/components/backtest/BacktestPanel";
 import { StrategyBuilderPanel } from "@/components/builder/StrategyBuilderPanel";
 import { ChartsPanel } from "@/components/charts/ChartsPanel";
+import { AdminMarketModal } from "@/components/modals/AdminMarketModal";
 import { DhanConnectModal } from "@/components/modals/DhanConnectModal";
 import { IngestHistoryModal } from "@/components/modals/IngestHistoryModal";
 import { LiveConfirmModal } from "@/components/modals/LiveConfirmModal";
@@ -374,6 +375,7 @@ export function TerminalWorkspace() {
       <StrategiesDrawer />
       <OrdersDrawer />
       <DhanConnectModal />
+      <AdminMarketModal />
       <IngestHistoryModal />
       <LiveConfirmModal />
       <SafetyGuardModals />

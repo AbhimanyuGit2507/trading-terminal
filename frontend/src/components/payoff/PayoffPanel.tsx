@@ -479,8 +479,15 @@ export function PayoffPanel() {
     ) {
       void loadSubTabData();
     }
+    const onIngested = () => {
+      if (rightTab === "strategy" || rightTab === "rolling_straddle") {
+        void loadSubTabData();
+      }
+    };
+    window.addEventListener("tradefastly-history-ingested", onIngested);
     return () => {
       subReqIdRef.current += 1;
+      window.removeEventListener("tradefastly-history-ingested", onIngested);
     };
   }, [
     rightTab,

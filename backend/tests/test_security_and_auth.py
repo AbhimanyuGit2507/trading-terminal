@@ -180,3 +180,41 @@ def test_websocket_auth_frame_and_origin_enforcement(
     finally:
         get_settings.cache_clear()
 
+
+def test_market_schedule_hours_holidays_and_off_hours_freeze() -> None:
+    from datetime import date, datetime
+
+    from app.core.calendar import IST
+    from app.services.market_schedule import MarketScheduleService
+
+    svc = MarketScheduleService()
+    svc.apply_payload(
+        {
+            "market_open_ist": "09:15",
+            "market_close_ist": "15:30",
+            "trading_weekdays": [0, 1, 2, 3, 4],
+            "holidays": ["2026-12-03"],
+            "freeze_off_market_hours": True,
+        }
+    )
+
+    # 8:18 AM IST is OFF_HOURS
+    open_818, reason_818 = svc.is_market_open_at(datetime(2026, 12, 2, 8, 18, tzinfo=IST))
+    assert open_818 is False
+    assert reason_818 == "OFF_HOURS"
+
+    # 10:00 AM IST on trading day is OPEN
+    open_1000, reason_1000 = svc.is_market_open_at(datetime(2026, 12, 2, 10, 0, tzinfo=IST))
+    assert open_1000 is True
+    assert reason_1000 == "OPEN"
+
+    # Custom holiday 2026-12-03 is HOLIDAY even at 11:00 AM IST
+    open_hol, reason_hol = svc.is_market_open_at(datetime(2026, 12, 3, 11, 0, tzinfo=IST))
+    assert open_hol is False
+    assert reason_hol == "HOLIDAY"
+
+    # Freezing off-hours at 8:18 AM clamps to prior trading day's 15:30 IST close
+    frozen = svc.last_session_close_at(datetime(2026, 12, 2, 8, 18, tzinfo=IST))
+    assert frozen.date() == date(2026, 12, 1)
+    assert frozen.hour == 15 and frozen.minute == 30
+
