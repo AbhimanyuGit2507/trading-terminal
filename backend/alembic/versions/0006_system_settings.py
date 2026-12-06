@@ -18,15 +18,19 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.create_table(
-        "system_settings",
-        sa.Column("key", sa.String(length=64), nullable=False),
-        sa.Column("value_json", sa.Text(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.PrimaryKeyConstraint("key"),
-    )
+    bind = op.get_bind()
+    if not sa.inspect(bind).has_table("system_settings"):
+        op.create_table(
+            "system_settings",
+            sa.Column("key", sa.String(length=64), nullable=False),
+            sa.Column("value_json", sa.Text(), nullable=False),
+            sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+            sa.PrimaryKeyConstraint("key"),
+        )
 
 
 def downgrade() -> None:
-    op.drop_table("system_settings")
+    bind = op.get_bind()
+    if sa.inspect(bind).has_table("system_settings"):
+        op.drop_table("system_settings")
 
