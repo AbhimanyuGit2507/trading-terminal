@@ -55,15 +55,9 @@ class MockStaticProvider:
     async def get_option_chain(
         self, symbol: str, expiry: date | None = None, as_of: datetime | None = None
     ) -> tuple[MockChainData, list[ExpiryInfo]]:
-        from app.services.market_schedule import get_market_schedule
+        from app.services.market_schedule import resolve_effective_as_of
 
-        if as_of is not None:
-            now_ist = to_ist(as_of)
-        else:
-            now_ist = datetime.now(IST)
-            sched = get_market_schedule()
-            if sched.freeze_off_market_hours and not sched.is_market_open_at(now_ist)[0]:
-                now_ist = sched.last_session_close_at(now_ist)
+        now_ist, _ = resolve_effective_as_of(as_of)
         expiries = get_expiries(symbol, now_ist)
         if not expiries:
             raise ValueError(f"No active expiries found for {symbol}")
@@ -82,7 +76,9 @@ class MockStaticProvider:
         self, contract_ids: list[str], as_of: datetime | None = None
     ) -> dict[str, LegQuoteSchema]:
         """Batch-fetch quotes across multiple expiries/symbols for activeLegQuotes."""
-        now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
+        from app.services.market_schedule import resolve_effective_as_of
+
+        now_ist, _ = resolve_effective_as_of(as_of)
         grouped: dict[tuple[str, date], list[tuple[str, str, float | None]]] = defaultdict(list)
 
         for cid in contract_ids:
@@ -187,7 +183,9 @@ class MockStaticProvider:
         active_contracts: list[str],
         as_of: datetime | None = None,
     ) -> WsTickFrameSchema:
-        now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
+        from app.services.market_schedule import resolve_effective_as_of
+
+        now_ist, _ = resolve_effective_as_of(as_of)
         chain, _ = await self.get_option_chain(symbol, expiry=chain_expiry, as_of=now_ist)
         leg_quotes = (
             await self.get_contract_quotes(active_contracts, as_of=now_ist)

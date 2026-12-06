@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
-import { getBatchQuotes, getOptionChain } from "@/lib/api/client";
+import { getBatchQuotes, getMarketSchedule, getOptionChain } from "@/lib/api/client";
 import type { WsConnectionStatus } from "@/lib/api/wsClient";
 import type {
   DhanStatusResponse,
@@ -10,6 +10,7 @@ import type {
   IndexSymbol,
   InstrumentSpec,
   LegQuote,
+  MarketScheduleResponse,
   OptionChainRow,
   OptionChainSnapshot,
   WsTickFrame,
@@ -50,6 +51,7 @@ export interface MarketState {
   activeLegQuotes: Record<string, LegQuote>;
   feedStatus: FeedStatus;
   dhanStatus: DhanStatusResponse | null;
+  marketSchedule: MarketScheduleResponse | null;
   wsStatus: WsConnectionStatus;
   isLoadingChain: boolean;
   error: string | null;
@@ -57,6 +59,8 @@ export interface MarketState {
   setInstruments: (specs: InstrumentSpec[]) => void;
   setWsStatus: (status: WsConnectionStatus) => void;
   setDhanStatus: (status: DhanStatusResponse) => void;
+  setMarketSchedule: (sched: MarketScheduleResponse) => void;
+  loadMarketSchedule: () => Promise<void>;
   setSnapshot: (snapshot: OptionChainSnapshot) => void;
   applyTickFrame: (frame: WsTickFrame) => void;
   mergeActiveLegQuotes: (quotes: Record<string, LegQuote>) => void;
@@ -120,6 +124,7 @@ export const useMarketStore = create<MarketState>()(
     activeLegQuotes: {},
     feedStatus: "MOCK_FALLBACK",
     dhanStatus: null,
+    marketSchedule: null,
     wsStatus: "disconnected",
     isLoadingChain: false,
     error: null,
@@ -127,6 +132,15 @@ export const useMarketStore = create<MarketState>()(
     setInstruments: (instruments) => set({ instruments }),
     setWsStatus: (wsStatus) => set({ wsStatus }),
     setDhanStatus: (dhanStatus) => set({ dhanStatus, feedStatus: dhanStatus.mode }),
+    setMarketSchedule: (marketSchedule) => set({ marketSchedule }),
+    loadMarketSchedule: async () => {
+      try {
+        const sched = await getMarketSchedule();
+        set({ marketSchedule: sched });
+      } catch {
+        // non-fatal background sync
+      }
+    },
 
     setSnapshot: (snapshot) => {
       const { strikes, rowsByStrike, maxOi } = buildRowMap(snapshot.rows);

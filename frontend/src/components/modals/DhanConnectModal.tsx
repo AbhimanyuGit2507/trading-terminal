@@ -237,7 +237,7 @@ export function DhanConnectModal() {
             </h1>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Zero-latency live ticks for Paper Trading. Real-money orders remain disabled.
+            Zero-latency live ticks for Paper, Sandbox, &amp; Dhan Live execution.
           </p>
         </div>
         <button

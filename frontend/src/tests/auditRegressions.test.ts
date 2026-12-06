@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiClient from "@/lib/api/client";
+import { getIstDateStr, shiftIstMonthsStr } from "@/lib/format";
+import { evaluateStrategyPortfolio } from "@/lib/portfolio/portfolioCalc";
 import { buildPayoffTableRows } from "@/lib/quant/payoff";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
@@ -206,6 +208,7 @@ describe("Audit Regression Fixes", () => {
     const next = useStrategyStore.getState();
     expect(next.strategyId).toBe("saved-xyz");
     expect(next.strategyName).toBe("xyz");
+    expect(next.savedOriginName).toBe("xyz");
     expect(next.lotMultiplier).toBe(3);
     expect(next.realizedPnl).toBe(450);
     expect(next.noticeSeq).toBe(1);
@@ -214,5 +217,64 @@ describe("Audit Regression Fixes", () => {
     expect(refreshQuotesSpy).toHaveBeenCalledWith([
       "NSE_FNO:BANKNIFTY:2026-12-24:52000:CE",
     ]);
+  });
+
+  it("evaluateStrategyPortfolio applies metadata.lot_multiplier and shiftIstMonthsStr clamps month-end", () => {
+    const metrics = evaluateStrategyPortfolio(
+      {
+        id: "s-mult",
+        name: "Multiplied",
+        symbol: "NIFTY",
+        mode: "builder",
+        legs: [
+          {
+            leg_id: "l1",
+            contract_id: "NSE_FNO:NIFTY:2026-12-08:25000:CE",
+            symbol: "NIFTY",
+            exchange: "NSE_FNO",
+            expiry: "2026-12-08",
+            strike: 25000,
+            option_type: "CE",
+            side: "BUY",
+            lots: 1,
+            lot_size: 65,
+            entry_price: 100,
+            entry_iv: 0.14,
+            enabled: true,
+            status: "OPEN",
+          },
+        ],
+        closed_legs: [],
+        realized_pnl: "0",
+        metadata: { lot_multiplier: 3 },
+        created_at: "2026-12-01T10:00:00Z",
+        updated_at: "2026-12-01T10:00:00Z",
+      },
+      {
+        "NSE_FNO:NIFTY:2026-12-08:25000:CE": {
+          contract_id: "NSE_FNO:NIFTY:2026-12-08:25000:CE",
+          expiry: "2026-12-08",
+          strike: 25000,
+          option_type: "CE",
+          ltp: 120,
+          bid: 119.5,
+          ask: 120.5,
+          iv: 14,
+          delta: 0.5,
+          gamma: 0.001,
+          theta: -10,
+          vega: 12,
+          forward_price: 25050,
+          updated_at: "2026-12-01T10:01:00Z",
+        },
+      }
+    );
+
+    // (120 - 100) * 1 * 3 * 65 = +3900
+    expect(metrics.unrealizedPnl).toBe(3900);
+    // Clamping Mar 31 back 1 month gives Feb 28 instead of Mar 3
+    expect(shiftIstMonthsStr("2026-03-31", -1)).toBe("2026-02-28");
+    // Midnight IST (18:35 UTC previous day) formats to next IST calendar date
+    expect(getIstDateStr("2026-12-05T18:35:00.000Z")).toBe("2026-12-06");
   });
 });

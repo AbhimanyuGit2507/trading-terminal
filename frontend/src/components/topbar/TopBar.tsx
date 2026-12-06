@@ -52,6 +52,7 @@ export function TopBar() {
   const wsStatus = useMarketStore((s) => s.wsStatus);
   const feedStatus = useMarketStore((s) => s.feedStatus);
   const dhanStatus = useMarketStore((s) => s.dhanStatus);
+  const marketSchedule = useMarketStore((s) => s.marketSchedule);
   const loadChain = useMarketStore((s) => s.loadChain);
 
   const simMode = useSimulatorStore((s) => s.mode);
@@ -366,6 +367,19 @@ export function TopBar() {
             <span>Admin</span>
           </button>
 
+          {marketSchedule && marketSchedule.freeze_off_market_hours && !marketSchedule.is_market_open_now && (
+            <span
+              title={`Feed frozen (${marketSchedule.market_status_reason}) · Open ${marketSchedule.market_open_ist}–${marketSchedule.market_close_ist} IST`}
+              className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300"
+            >
+              {marketSchedule.market_status_reason === "HOLIDAY"
+                ? "HOLIDAY"
+                : marketSchedule.market_status_reason === "WEEKEND"
+                  ? "WEEKEND"
+                  : "OFF HRS"}
+            </span>
+          )}
+
           <button
             type="button"
             onClick={() => setActiveDrawer("dhan")}
@@ -373,7 +387,7 @@ export function TopBar() {
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${pillToneClass}`}
           >
             <Radio className="h-3 w-3 shrink-0" />
-            <span className="hidden md:inline">{pill.label}</span>
+            <span>{pill.label}</span>
           </button>
         </div>
       </div>

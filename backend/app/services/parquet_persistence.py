@@ -76,10 +76,10 @@ async def save_parquet_dir_to_db(
 
         current_total += delta
         saved += 1
-
-    if saved > 0:
+        # Commit & release each partition blob individually to stay well under 512MB RAM
         await session.commit()
         session.expunge_all()
+
     return saved
 
 

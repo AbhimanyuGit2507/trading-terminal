@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import uuid
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -28,6 +29,8 @@ from app.providers.base import MarketDataProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.providers.virtual_broker import KillSwitchEngagedError, VirtualSimulatorBroker
 from app.quant.mock_chain import compute_chain_analytics
+
+logger = logging.getLogger(__name__)
 from app.schemas.domain import (
     AvailableDatesResponse,
     BatchOrderRequest,
@@ -266,7 +269,7 @@ async def _load_snapshot_and_quotes(
     hist_provider: ParquetHistoricalProvider,
     mock_provider: MarketDataProvider,
 ) -> tuple[OptionChainSnapshotSchema, dict, str]:
-    use_parquet = hist_provider.has_data_for_date(symbol, target_ist.date())
+    use_parquet = await asyncio.to_thread(hist_provider.has_data_for_date, symbol, target_ist.date())
     active_provider: MarketDataProvider = hist_provider if use_parquet else mock_provider
     data_source = "parquet" if use_parquet else "mock_fallback"
 
@@ -294,11 +297,17 @@ async def _load_snapshot_and_quotes(
             active_provider = mock_provider
             data_source = "mock_fallback"
 
-    leg_quotes = (
-        await active_provider.get_contract_quotes(active_contracts, as_of=target_ist)
-        if active_contracts
-        else {}
-    )
+    if active_contracts:
+        if isinstance(active_provider, ParquetHistoricalProvider):
+            leg_quotes = await active_provider.get_contract_quotes(
+                active_contracts, as_of=target_ist, preloaded_chain=chain
+            )
+        else:
+            leg_quotes = await active_provider.get_contract_quotes(
+                active_contracts, as_of=target_ist
+            )
+    else:
+        leg_quotes = {}
 
     summary = compute_chain_analytics(
         rows=chain.rows,
@@ -393,7 +402,7 @@ async def jump_simulator(
 ) -> SimulatorStepResponse:
     req_ist = _clamp_session_bar(to_ist(req.target_dt))
     req_date = req_ist.date()
-    avail_dates = hist_provider.get_available_dates(req.symbol)
+    avail_dates = await asyncio.to_thread(hist_provider.get_available_dates, req.symbol)
     today_ist = datetime.now(IST).date()
 
     requires_download = (
@@ -447,7 +456,7 @@ async def step_simulator(
     raw_new_ist = advance_sim_clock(prev_ist, req.step)
     direction = -1 if req.step.startswith("-") else 1
 
-    avail_dates = hist_provider.get_available_dates(req.symbol)
+    avail_dates = await asyncio.to_thread(hist_provider.get_available_dates, req.symbol)
     today_ist = datetime.now(IST).date()
     end_of_data = False
     new_ist = raw_new_ist
@@ -526,8 +535,8 @@ async def _persist_symbol_partitions(symbol: str, parquet_dir: str) -> None:
     try:
         async with AsyncSessionLocal() as db:
             await save_parquet_dir_to_db(db, parquet_dir, symbol_filter=symbol)
-    except (OSError, SQLAlchemyError):
-        pass
+    except (OSError, SQLAlchemyError) as exc:
+        logger.warning("Failed to persist Parquet partitions for %s: %s", symbol, exc)
 
 
 @router.post("/ingest", response_model=HistoryIngestResponse)

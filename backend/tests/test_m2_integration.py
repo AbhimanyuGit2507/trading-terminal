@@ -286,6 +286,11 @@ def test_partial_exit_realized_pnl_and_multi_expiry_quotes(isolated_client: Test
 
 
 def test_websocket_multi_expiry_tick_stream() -> None:
+    from app.services.market_schedule import get_market_schedule
+
+    sched = get_market_schedule()
+    prev_freeze = sched.freeze_off_market_hours
+    sched.freeze_off_market_hours = False
     stream_provider = MockStaticProvider(deterministic=True)
     app.dependency_overrides[get_market_provider] = lambda: stream_provider
 
@@ -325,4 +330,5 @@ def test_websocket_multi_expiry_tick_stream() -> None:
             assert frame2["spot"] == frame1["spot"]
             assert far_contract in frame2["leg_quotes"]
     finally:
+        sched.freeze_off_market_hours = prev_freeze
         app.dependency_overrides.clear()

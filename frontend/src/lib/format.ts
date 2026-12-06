@@ -65,6 +65,46 @@ export function formatIstDateTime(iso: string): string {
   }).format(d) + " IST";
 }
 
+export function getIstDateStr(dateOrIso?: Date | string | null): string {
+  const dt =
+    dateOrIso == null
+      ? new Date()
+      : typeof dateOrIso === "string"
+        ? new Date(dateOrIso)
+        : dateOrIso;
+  const safe = Number.isNaN(dt.getTime()) ? new Date() : dt;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(safe);
+}
+
+export function shiftIstDateStr(dateStr: string, deltaDays: number): string {
+  const parts = dateStr.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return getIstDateStr();
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function shiftIstMonthsStr(dateStr: string, deltaMonths: number): string {
+  const parts = dateStr.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return getIstDateStr();
+  const targetYear = parts[0];
+  const targetMonthIdx = parts[1] - 1 + deltaMonths;
+  const normalized = new Date(Date.UTC(targetYear, targetMonthIdx, 1));
+  const daysInTargetMonth = new Date(
+    Date.UTC(normalized.getUTCFullYear(), normalized.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  const clampedDay = Math.min(parts[2], daysInTargetMonth);
+  return new Date(
+    Date.UTC(normalized.getUTCFullYear(), normalized.getUTCMonth(), clampedDay)
+  )
+    .toISOString()
+    .slice(0, 10);
+}
+
 export function formatShortExpiry(expiryIso: string): string {
   const parts = expiryIso.split("-");
   if (parts.length !== 3) return expiryIso;

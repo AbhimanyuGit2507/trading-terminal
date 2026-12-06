@@ -101,18 +101,16 @@ export function SimulatorBar() {
             <button
               key={step}
               type="button"
-              disabled={isStepping}
               onClick={() => void stepTime(step)}
-              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-300 hover:bg-slate-800"
             >
               {stepLabel(step)}
             </button>
           ))}
           <button
             type="button"
-            disabled={isStepping}
             onClick={() => void stepTime("SOD")}
-            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300 hover:bg-slate-800 disabled:opacity-40"
+            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300 hover:bg-slate-800"
           >
             SOD
           </button>
@@ -273,9 +271,8 @@ export function SimulatorBar() {
 
           <button
             type="button"
-            disabled={isStepping}
             onClick={() => void stepTime("EOD")}
-            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300 hover:bg-slate-800 disabled:opacity-40"
+            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300 hover:bg-slate-800"
           >
             EOD
           </button>
@@ -283,9 +280,8 @@ export function SimulatorBar() {
             <button
               key={step}
               type="button"
-              disabled={isStepping}
               onClick={() => void stepTime(step)}
-              className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+              className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20"
             >
               {stepLabel(step)}
             </button>

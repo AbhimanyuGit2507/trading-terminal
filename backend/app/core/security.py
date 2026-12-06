@@ -28,14 +28,14 @@ def redact_secrets(text: str) -> str:
 
 
 def get_client_ip(request: Request | object) -> str:
-    """Extract peer IP cleanly, trusting X-Forwarded-For left-most client if behind reverse proxy."""
+    """Extract peer IP cleanly, preferring right-most X-Forwarded-For entry to prevent spoofing."""
     headers = getattr(request, "headers", None)
     if headers:
         xff = headers.get("x-forwarded-for") or headers.get("X-Forwarded-For")
         if xff:
-            first = xff.split(",")[0].strip()
-            if first:
-                return first[:64]
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                return parts[-1][:64]
     client = getattr(request, "client", None)
     host = getattr(client, "host", None)
     return str(host or "unknown")[:64]

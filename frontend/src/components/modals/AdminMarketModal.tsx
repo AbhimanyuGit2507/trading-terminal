@@ -8,6 +8,8 @@ import {
   updateMarketSchedule,
 } from "@/lib/api/client";
 import type { MarketScheduleResponse } from "@/lib/api/types";
+import { useMarketStore } from "@/stores/marketStore";
+import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const WEEKDAYS: Array<{ id: number; label: string }> = [
@@ -119,6 +121,8 @@ export function AdminMarketModal() {
         auto_ingest_time_ist: autoIngestTimeIst,
       });
       applyResponse(updated);
+      useMarketStore.getState().setMarketSchedule(updated);
+      void useMarketStore.getState().loadChain(useMarketStore.getState().symbol);
       setNotice("Market hours, holidays & auto-ingest settings saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save settings");
@@ -140,6 +144,10 @@ export function AdminMarketModal() {
       );
       const refreshed = await getMarketSchedule();
       applyResponse(refreshed);
+      useMarketStore.getState().setMarketSchedule(refreshed);
+      const sym = useMarketStore.getState().symbol;
+      void useSimulatorStore.getState().loadAvailableDates(sym);
+      window.dispatchEvent(new CustomEvent("tradefastly-history-ingested", { detail: { symbol: sym } }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Daily download failed");
     } finally {

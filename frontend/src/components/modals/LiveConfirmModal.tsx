@@ -170,7 +170,7 @@ export function LiveConfirmModal() {
       const rejected = res.fills.filter((f) => f.status === "REJECTED" || f.status === "CANCELLED");
       const accepted = res.fills.filter((f) => f.status !== "REJECTED" && f.status !== "CANCELLED");
       if (accepted.length > 0) {
-        updateOpenLegEntriesFromFills(accepted, lotMultiplier);
+        updateOpenLegEntriesFromFills(accepted, lotMultiplier, rejected.length > 0);
       }
       if (rejected.length > 0 && accepted.length === 0) {
         retryIdempotencyRef.current = crypto.randomUUID();
@@ -178,10 +178,16 @@ export function LiveConfirmModal() {
         return;
       }
       retryIdempotencyRef.current = null;
+      if (rejected.length > 0) {
+        retryIdempotencyRef.current = crypto.randomUUID();
+        setErrorMsg(
+          `Partial execution: ${accepted.length} leg(s) filled, ${rejected.length} rejected (${rejected.map((r) => `${r.contract_id}: ${r.oms_error || r.status}`).join("; ")})`
+        );
+        return;
+      }
       const fillCount = accepted.length || res.fills.length;
-      const suffix = rejected.length > 0 ? ` (${rejected.length} rejected)` : "";
       setLastExecutionNotice(
-        `${isLive ? "DHAN LIVE" : "DHAN SANDBOX"} basket submitted (${fillCount} order fill${fillCount === 1 ? "" : "s"}${suffix}, id ${res.idempotency_key.slice(0, 8)}…)`
+        `${isLive ? "DHAN LIVE" : "DHAN SANDBOX"} basket submitted (${fillCount} order fill${fillCount === 1 ? "" : "s"}, id ${res.idempotency_key.slice(0, 8)}…)`
       );
       handleClose();
     } catch (err) {

@@ -8,6 +8,7 @@ import {
   startDhanHistoryIngest,
 } from "@/lib/api/client";
 import type { HistoryIngestFlag, IndexSymbol, IngestJobStatus } from "@/lib/api/types";
+import { getIstDateStr, shiftIstDateStr, shiftIstMonthsStr } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -15,19 +16,15 @@ import { useUiStore } from "@/stores/uiStore";
 const SYMBOLS: IndexSymbol[] = ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"];
 
 function isoYearsAgo(years: number): string {
-  const d = new Date();
-  d.setFullYear(d.getFullYear() - years);
-  return d.toISOString().slice(0, 10);
+  return shiftIstDateStr(getIstDateStr(), -365 * years);
 }
 
 function isoMonthsAgo(months: number): string {
-  const d = new Date();
-  d.setMonth(d.getMonth() - months);
-  return d.toISOString().slice(0, 10);
+  return shiftIstMonthsStr(getIstDateStr(), -months);
 }
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return getIstDateStr();
 }
 
 export function IngestHistoryModal() {

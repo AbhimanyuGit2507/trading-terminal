@@ -48,8 +48,13 @@ from app.core.security import (
 from app.db.session import AsyncSessionLocal, engine, get_db_session
 from app.providers.dhan_broker import DhanBrokerError, resolve_dhan_env
 from app.services.dhan_auth import DhanAuthError
-from app.services.market_schedule import IST, get_market_schedule, run_daily_auto_ingest
-from app.services.parquet_persistence import restore_parquet_from_db
+from app.services.market_schedule import (
+    IST,
+    get_market_schedule,
+    run_daily_auto_ingest,
+    run_missed_days_catchup,
+)
+from app.services.parquet_persistence import restore_parquet_from_db, save_parquet_dir_to_db
 from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
 from app.services.risk_guard import is_market_hours_ist
 
@@ -140,13 +145,23 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                 risk_guard.kill_switch_reason = "Startup PostgreSQL state unavailable; fail-safe engaged"
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
         auto_ingest_task = asyncio.create_task(_daily_auto_ingest_loop())
-        asyncio.create_task(
-            ensure_recent_nifty_parquet(
+
+        async def _startup_sync_and_catchup() -> None:
+            written = await ensure_recent_nifty_parquet(
                 parquet_dir=settings.parquet_data_dir,
                 client_id=str(token_mgr.client_id or ""),
                 access_token=str(token_mgr.access_token or ""),
             )
-        )
+            if written > 0:
+                with contextlib.suppress(OSError, SQLAlchemyError):
+                    async with AsyncSessionLocal() as db:
+                        await save_parquet_dir_to_db(
+                            db, settings.parquet_data_dir, symbol_filter="NIFTY"
+                        )
+            with contextlib.suppress(httpx.HTTPError, SQLAlchemyError, OSError, ValueError, RuntimeError):
+                await run_missed_days_catchup(lookback_trading_days=5)
+
+        asyncio.create_task(_startup_sync_and_catchup())
         masked_proxy = settings.masked_egress_proxy_url()
         _, proxy_err = settings.egress_proxy_status()
         if proxy_err:

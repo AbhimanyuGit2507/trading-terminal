@@ -163,23 +163,14 @@ def _evaluate_legs_at_datetime(
 
 def _detect_unlimited(legs: list[PayoffLeg]) -> tuple[bool, bool]:
     """Analytically determine if Max Profit or Max Loss is unbounded as S -> inf or S -> 0."""
-    # As S -> +inf: CE and FUT have +1 slope per unit qty; PE has 0 slope.
     upside_slope = 0.0
-    # As S -> 0 (dS < 0): PE has -1 slope (increases value as S drops => +qty when S->0), FUT has -1 slope (decreases value as S drops)
-    # Specifically, P&L(S) as S -> 0 changes by (net_fut_qty - net_put_qty) * S + const, so downward move (delta_S < 0) gives (net_put_qty - net_fut_qty) * |drop|.
-    downside_gain_per_drop = 0.0
 
     for leg in legs:
         if not leg.enabled or leg.status != "OPEN":
             continue
         q = float(leg.lots * leg.lot_size * (1 if leg.side == "BUY" else -1))
-        if leg.option_type == "CE":
+        if leg.option_type in ("CE", "FUT"):
             upside_slope += q
-        elif leg.option_type == "PE":
-            downside_gain_per_drop += q
-        elif leg.option_type == "FUT":
-            upside_slope += q
-            downside_gain_per_drop -= q
 
     # Upside is unbounded only in S -> +inf; downside S is floored at 0 (so P&L at S=0 is finite!),
     # however in Indian index F&O convention, naked short PUT or long FUT down to 0 is huge finite loss,
@@ -395,7 +386,8 @@ def evaluate_payoff(
             net_theta += signed_qty * float(res["theta"])
             net_vega += signed_qty * float(res["vega"])
 
-    avg_iv = float(np.mean([leg.entry_iv for leg in active_legs])) if active_legs else atm_iv
+    opt_ivs = [leg.entry_iv for leg in active_legs if leg.option_type != "FUT" and leg.entry_iv > 0]
+    avg_iv = float(np.mean(opt_ivs)) if opt_ivs else atm_iv
     pop = _compute_pop(spot, breakevens, expiry_vals, grid, avg_iv, nearest_t)
 
     vol = spot * max(avg_iv, 0.05) * math.sqrt(nearest_t)

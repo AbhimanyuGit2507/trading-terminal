@@ -5,15 +5,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.calendar import IST, get_instrument_spec
+from app.core.calendar import IST, get_instrument_spec, to_ist
 from app.core.config import get_settings
 from app.core.contracts import parse_contract_id
 from app.core.network import create_dhan_httpx_client
@@ -198,6 +198,25 @@ class RiskGuardService:
             await self._sync_row(session)
             return await self.get_state(session)
 
+    async def validate_paper_trade(self, req: BatchOrderRequest) -> None:
+        """Enforce kill-switch and lot-size / order-lot caps on PAPER_LIVE orders."""
+        if self.daily_kill_switch_active:
+            raise KillSwitchEngagedError(
+                "Execution blocked: Daily Kill Switch is active. Unlock manually to resume."
+            )
+        eval_dt = to_ist(req.as_of) if req.as_of is not None else datetime.now(IST)
+        for leg in req.legs:
+            parsed = parse_contract_id(leg.contract_id)
+            spec = get_instrument_spec(parsed.symbol, parsed.expiry or eval_dt.date())
+            if leg.lot_size is not None and leg.lot_size != spec.lot_size:
+                raise RiskLimitError(
+                    f"Invalid lot_size={leg.lot_size} for {leg.contract_id} (expected {spec.lot_size})."
+                )
+            if leg.lots > self.max_lots_per_order:
+                raise RiskLimitError(
+                    f"Order lot cap exceeded: leg {leg.contract_id} asks {leg.lots} lots > max_lots_per_order={self.max_lots_per_order}."
+                )
+
     async def validate_pre_trade(
         self,
         session: AsyncSession,
@@ -232,11 +251,11 @@ class RiskGuardService:
                 )
             total_order_lots += leg.lots
 
-        # Count today's net open lots across filled broker orders to enforce cumulative open-lot cap
+        # Count today's net open lots across filled leaf/single broker slices to enforce cumulative open-lot cap
         today_start_ist = eval_dt.replace(hour=0, minute=0, second=0, microsecond=0)
         pos_stmt = select(LiveOrderModel).where(
             LiveOrderModel.environment == env,
-            LiveOrderModel.slice_index == 0,
+            or_(LiveOrderModel.slice_index >= 1, LiveOrderModel.total_slices == 1),
             LiveOrderModel.executed_at >= today_start_ist,
             LiveOrderModel.status == "TRADED",
         )
@@ -349,20 +368,32 @@ class RiskGuardService:
         elif self.active_execution_mode == "DHAN_LIVE":
             resolved_env = "LIVE"
         else:
-            today_start_ist = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
+            lookback_ist = datetime.now(IST) - timedelta(days=7)
             live_count = int(
                 (
                     await session.execute(
                         select(func.count(LiveOrderModel.id)).where(
                             LiveOrderModel.environment == "LIVE",
-                            LiveOrderModel.executed_at >= today_start_ist,
+                            LiveOrderModel.executed_at >= lookback_ist,
                             LiveOrderModel.status != "REJECTED",
                         )
                     )
                 ).scalar_one()
                 or 0
             )
-            resolved_env = "LIVE" if live_count > 0 else "SANDBOX"
+            sandbox_count = int(
+                (
+                    await session.execute(
+                        select(func.count(LiveOrderModel.id)).where(
+                            LiveOrderModel.environment == "SANDBOX",
+                            LiveOrderModel.executed_at >= lookback_ist,
+                            LiveOrderModel.status != "REJECTED",
+                        )
+                    )
+                ).scalar_one()
+                or 0
+            )
+            resolved_env = "LIVE" if live_count > 0 and (live_count >= sandbox_count or sandbox_count == 0) else "SANDBOX"
         base = base_url_for_env(resolved_env)
 
         cancelled_orders = 0

@@ -23,6 +23,7 @@ import { SimulatorBar } from "@/components/simulator/SimulatorBar";
 import { MarketContextStrip } from "@/components/topbar/MarketContextStrip";
 import { TopBar } from "@/components/topbar/TopBar";
 import { getDhanStatus, getInstruments } from "@/lib/api/client";
+import { installGlobalUiErrorHooks } from "@/lib/devLogger";
 import { MarketStreamClient } from "@/lib/api/wsClient";
 import { useBackendStore } from "@/stores/backendStore";
 import { useMarketStore } from "@/stores/marketStore";
@@ -148,10 +149,12 @@ export function TerminalWorkspace() {
   useEffect(() => {
     if (backendPhase !== "ready") return;
     let mounted = true;
+    installGlobalUiErrorHooks();
     const risk = useRiskStore.getState();
 
     void risk.loadRiskState();
     void risk.loadEgressIp();
+    void useMarketStore.getState().loadMarketSchedule();
     void getDhanStatus()
       .then((st) => {
         if (mounted) setDhanStatus(st);
@@ -181,18 +184,20 @@ export function TerminalWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backendPhase]);
 
-  // Poll Dhan status & Risk state periodically when live or connected (skip background tabs)
+  // Poll Dhan status & Risk state periodically when live or connected (skip background tabs, simulator, and frozen off-hours)
   useEffect(() => {
-    if (backendPhase !== "ready") return;
+    if (backendPhase !== "ready" || simMode === "simulator") return;
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
+      const sched = useMarketStore.getState().marketSchedule;
+      if (sched?.freeze_off_market_hours && !sched.is_market_open_now) return;
       void getDhanStatus()
         .then((st) => setDhanStatus(st))
         .catch(() => undefined);
       void useRiskStore.getState().loadRiskState();
     }, 30_000);
     return () => clearInterval(timer);
-  }, [backendPhase, setDhanStatus]);
+  }, [backendPhase, simMode, setDhanStatus]);
 
   // Simulator AutoPlay playback loop
   useEffect(() => {

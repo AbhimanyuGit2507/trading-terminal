@@ -144,7 +144,28 @@ export function OrdersDrawer() {
         </div>
 
         <div className="flex items-center gap-2">
-          {tab === "broker" && (
+          {tab === "audit" ? (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                setLoading(true);
+                setBrokerError(null);
+                listOrders(undefined, 100)
+                  .then(setOrders)
+                  .catch((err) => {
+                    setBrokerError(
+                      err instanceof Error ? err.message : "Failed to load order audit log."
+                    );
+                  })
+                  .finally(() => setLoading(false));
+              }}
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>Refresh</span>
+            </button>
+          ) : (
             <button
               type="button"
               disabled={loading}
@@ -170,6 +191,11 @@ export function OrdersDrawer() {
       {syncNotice && (
         <div className="mt-2 rounded border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200">
           {syncNotice}
+        </div>
+      )}
+      {brokerError && (
+        <div className="mt-2 rounded border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/30 dark:text-rose-200">
+          {brokerError}
         </div>
       )}
 

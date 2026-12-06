@@ -49,16 +49,30 @@ export function StrategiesDrawer() {
   };
 
   const handleLoad = async (strat: StrategyResponse) => {
-    if (strat.symbol !== currentSymbol) {
-      await loadChain(strat.symbol);
+    try {
+      if (strat.symbol !== currentSymbol) {
+        await loadChain(strat.symbol);
+      }
+      loadSavedStrategy(strat);
+      handleClose();
+    } catch {
+      // keep drawer open if chain load fails
     }
-    loadSavedStrategy(strat);
-    handleClose();
   };
 
   const handleDelete = async (id: string) => {
-    await deleteStrategy(id);
-    setItems((prev) => prev.filter((item) => item.id !== id));
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm("Delete this saved strategy permanently?")
+    ) {
+      return;
+    }
+    try {
+      await deleteStrategy(id);
+      setItems((prev) => prev.filter((item) => item.id !== id));
+    } catch {
+      // leave item untouched on failure
+    }
   };
 
   return (

@@ -61,21 +61,31 @@ export function OptionChainFullPanel() {
     ivChartRef.current?.dispatchAction({ type: "restore" });
   }, []);
 
+  const asOfIsoRef = useRef(asOfIso);
+  asOfIsoRef.current = asOfIso;
+  const asOfMinuteKey = asOfIso ? asOfIso.slice(0, 16) : "";
+  const profileReqIdRef = useRef(0);
+
   const refreshProfile = useCallback(async () => {
+    const reqId = ++profileReqIdRef.current;
     setLoading(true);
     try {
       const res = await getOiProfile(
         symbol,
         selectedChainExpiry || undefined,
-        asOfIso || undefined
+        asOfIsoRef.current || undefined
       );
-      setProfile(res);
+      if (profileReqIdRef.current === reqId) {
+        setProfile(res);
+      }
     } catch {
       // ignore if offline
     } finally {
-      setLoading(false);
+      if (profileReqIdRef.current === reqId) {
+        setLoading(false);
+      }
     }
-  }, [symbol, selectedChainExpiry, asOfIso]);
+  }, [symbol, selectedChainExpiry, asOfMinuteKey]);
 
   useEffect(() => {
     void refreshProfile();

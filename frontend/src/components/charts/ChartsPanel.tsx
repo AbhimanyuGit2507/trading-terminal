@@ -37,6 +37,11 @@ export function ChartsPanel() {
 
   const [tradeDate, setTradeDate] = useState(() => toIstDateStr(asOfIso));
   const tradeDateSeededRef = useRef<boolean>(Boolean(asOfIso));
+  const userPickedDateRef = useRef<boolean>(false);
+  const loadReqIdRef = useRef<number>(0);
+  const asOfIsoRef = useRef(asOfIso);
+  asOfIsoRef.current = asOfIso;
+  const asOfMinuteKey = asOfIso ? asOfIso.slice(0, 16) : "";
   const [oiMetricMode, setOiMetricMode] = useState<"oi" | "oi_change">("oi");
   const [straddle, setStraddle] = useState<RollingStraddleResponse | null>(null);
   const [oiProfile, setOiProfile] = useState<OiProfileResponse | null>(null);
@@ -48,54 +53,80 @@ export function ChartsPanel() {
   const chartRef = useRef<echarts.ECharts | null>(null);
 
   useEffect(() => {
-    if (asOfIso && !tradeDateSeededRef.current) {
+    if (asOfIso && !tradeDateSeededRef.current && !userPickedDateRef.current) {
       tradeDateSeededRef.current = true;
       setTradeDate(toIstDateStr(asOfIso));
     }
   }, [asOfIso]);
 
   const loadData = useCallback(async () => {
+    const reqId = ++loadReqIdRef.current;
     setLoading(true);
     setError(null);
     try {
       if (chartsSubTab === "rolling_straddle") {
         const res = await getRollingStraddle(symbol, tradeDate);
+        if (loadReqIdRef.current !== reqId) return;
         setStraddle(res);
       } else {
         const res = await getOiProfile(
           symbol,
           selectedChainExpiry || undefined,
-          asOfIso || undefined
+          asOfIsoRef.current || undefined
         );
+        if (loadReqIdRef.current !== reqId) return;
         setOiProfile(res);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load chart data");
+      if (loadReqIdRef.current === reqId) {
+        setError(e instanceof Error ? e.message : "Failed to load chart data");
+      }
     } finally {
-      setLoading(false);
+      if (loadReqIdRef.current === reqId) {
+        setLoading(false);
+      }
     }
-  }, [chartsSubTab, symbol, tradeDate, selectedChainExpiry, asOfIso]);
+  }, [chartsSubTab, symbol, tradeDate, selectedChainExpiry, asOfMinuteKey]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
   useEffect(() => {
+    userPickedDateRef.current = false;
     void getAvailableSimulatorDates(symbol)
-      .then((res) => setLatestCachedDate(res.max_date ?? (res.dates[res.dates.length - 1] ?? null)))
+      .then((res) => {
+        const latest = res.max_date ?? (res.dates[res.dates.length - 1] ?? null);
+        setLatestCachedDate(latest);
+        if (
+          chartsSubTab === "rolling_straddle" &&
+          latest &&
+          !userPickedDateRef.current &&
+          res.dates.length > 0 &&
+          !res.dates.includes(tradeDate)
+        ) {
+          setTradeDate(latest);
+        }
+      })
       .catch(() => setLatestCachedDate(null));
   }, [symbol]);
 
   useEffect(() => {
     const onIngested = () => {
       void getAvailableSimulatorDates(symbol)
-        .then((res) => setLatestCachedDate(res.max_date ?? (res.dates[res.dates.length - 1] ?? null)))
+        .then((res) => {
+          const latest = res.max_date ?? (res.dates[res.dates.length - 1] ?? null);
+          setLatestCachedDate(latest);
+          if (latest && !res.dates.includes(tradeDate)) {
+            setTradeDate(latest);
+          }
+        })
         .catch(() => undefined);
       void loadData();
     };
     window.addEventListener("tradefastly-history-ingested", onIngested);
     return () => window.removeEventListener("tradefastly-history-ingested", onIngested);
-  }, [symbol, loadData]);
+  }, [symbol, tradeDate, loadData]);
 
   useEffect(() => {
     if (!chartElRef.current) return;
@@ -434,7 +465,10 @@ export function ChartsPanel() {
             <input
               type="date"
               value={tradeDate}
-              onChange={(e) => setTradeDate(e.target.value)}
+              onChange={(e) => {
+                userPickedDateRef.current = true;
+                setTradeDate(e.target.value);
+              }}
               className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100"
             />
           )}
@@ -503,7 +537,7 @@ export function ChartsPanel() {
                 ? "Loading chart data…"
                 : chartsSubTab === "rolling_straddle"
                 ? `No cached 1-minute bars found for ${symbol} on ${tradeDate}. Download this date range from DhanHQ to plot Rolling Straddle.`
-                : `No OI/IV chain data loaded for ${symbol}. Connect DhanHQ or select a cached NIFTY date.`}
+                : `No OI/IV chain data loaded for ${symbol}. Connect DhanHQ or select a cached ${symbol} date.`}
             </p>
             {!loading && (
               <div className="flex items-center gap-2">

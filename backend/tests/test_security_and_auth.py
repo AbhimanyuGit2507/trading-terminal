@@ -218,3 +218,15 @@ def test_market_schedule_hours_holidays_and_off_hours_freeze() -> None:
     assert frozen.date() == date(2026, 12, 1)
     assert frozen.hour == 15 and frozen.minute == 30
 
+
+def test_get_client_ip_prefers_rightmost_xff() -> None:
+    from types import SimpleNamespace
+
+    from app.core.security import get_client_ip
+
+    req = SimpleNamespace(
+        headers={"X-Forwarded-For": "1.2.3.4, 10.20.30.40"},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    assert get_client_ip(req) == "10.20.30.40"
+

@@ -56,9 +56,14 @@ export function evaluateStrategyPortfolio(
   let liveQuoteCount = 0;
 
   const openLegs: LegPortfolioMetrics[] = [];
+  const metaMultRaw = Number(
+    (strategy.metadata as Record<string, unknown> | undefined)?.lot_multiplier ?? 1
+  );
+  const metaMult = Number.isFinite(metaMultRaw) && metaMultRaw >= 1 ? Math.floor(metaMultRaw) : 1;
 
-  for (const leg of strategy.legs) {
-    if (!leg.enabled || leg.status !== "OPEN") continue;
+  for (const rawLeg of strategy.legs) {
+    if (!rawLeg.enabled || rawLeg.status !== "OPEN") continue;
+    const leg = metaMult > 1 ? { ...rawLeg, lots: rawLeg.lots * metaMult } : rawLeg;
     const signedQty = leg.lots * leg.lot_size * (leg.side === "BUY" ? 1 : -1);
     const quote = quotesByContract[leg.contract_id];
     const hasLiveQuote = quote?.ltp != null && quote.ltp > 0;

@@ -92,7 +92,10 @@ export function PartialExitDialog() {
   const handleConfirm = async () => {
     if (!leg || !priceValid || lotsToExit < 1) return;
     await partialExitLeg(leg.leg_id, lotsToExit, parsedPx);
-    handleClose();
+    const notice = useStrategyStore.getState().lastExecutionNotice ?? "";
+    if (!notice.startsWith("Exit failed")) {
+      handleClose();
+    }
   };
 
   return (

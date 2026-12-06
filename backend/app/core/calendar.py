@@ -17,43 +17,6 @@ SECONDS_PER_CALENDAR_YEAR = 365.0 * 86400.0
 
 IndexSymbol = Literal["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"]
 
-# Major NSE/BSE trading holidays (2025-2026) — extensible via external calendar file in Phase 2.
-TRADING_HOLIDAYS: frozenset[date] = frozenset(
-    {
-        # 2025
-        date(2025, 2, 26),
-        date(2025, 3, 14),
-        date(2025, 3, 31),
-        date(2025, 4, 10),
-        date(2025, 4, 14),
-        date(2025, 4, 18),
-        date(2025, 5, 1),
-        date(2025, 8, 15),
-        date(2025, 8, 27),
-        date(2025, 10, 2),
-        date(2025, 10, 21),
-        date(2025, 10, 22),
-        date(2025, 11, 5),
-        date(2025, 12, 25),
-        # 2026
-        date(2026, 1, 26),
-        date(2026, 3, 3),
-        date(2026, 3, 26),
-        date(2026, 3, 31),
-        date(2026, 4, 3),
-        date(2026, 4, 14),
-        date(2026, 5, 1),
-        date(2026, 5, 28),
-        date(2026, 6, 26),
-        date(2026, 9, 14),
-        date(2026, 10, 2),
-        date(2026, 10, 20),
-        date(2026, 11, 10),
-        date(2026, 11, 24),
-        date(2026, 12, 25),
-    }
-)
-
 
 @dataclass(frozen=True, slots=True)
 class InstrumentSpec:

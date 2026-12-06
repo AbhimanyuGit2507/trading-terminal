@@ -67,7 +67,10 @@ function toQuantLeg(
         ? quoteIvToDecimal(activeQuote.iv, safeLegIv)
         : safeLegIv,
     strike: leg.strike ?? null,
-    forward_at_base: activeQuote?.forward_price ?? spot,
+    forward_at_base:
+      leg.forward_at_base != null && leg.forward_at_base > 0
+        ? leg.forward_at_base
+        : activeQuote?.forward_price ?? spot,
     current_price:
       activeQuote?.ltp != null && activeQuote.ltp > 0
         ? activeQuote.ltp
@@ -186,11 +189,20 @@ export function PayoffPanel() {
   }, [baseDtIso]);
 
   const forwardPrice = useMarketStore((s) => s.forwardPrice);
+  const futuresPrice = useMarketStore((s) => s.futuresPrice);
 
   const resolveLegQuote = useCallback(
     (l: StrategyLeg) => {
       const cached = activeLegQuotes[l.contract_id];
       if (cached) return cached;
+      if (l.option_type === "FUT") {
+        const fut = futuresPrice > 0 ? futuresPrice : l.forward_at_base ?? spot;
+        return {
+          iv: 0,
+          ltp: l.entry_price,
+          forward_price: fut,
+        };
+      }
       if (l.strike != null && l.expiry === selectedChainExpiry) {
         const row = rowsByStrike[l.strike];
         if (row) {
@@ -203,7 +215,7 @@ export function PayoffPanel() {
       }
       return undefined;
     },
-    [activeLegQuotes, selectedChainExpiry, rowsByStrike, forwardPrice, spot]
+    [activeLegQuotes, selectedChainExpiry, rowsByStrike, forwardPrice, futuresPrice, spot]
   );
 
   const quantLegs = useMemo(
@@ -496,6 +508,7 @@ export function PayoffPanel() {
     selectedChainExpiry,
     legStructureKey,
     realizedPnl,
+    marginMinuteKey,
     loadSubTabData,
   ]);
 
@@ -1655,9 +1668,13 @@ export function PayoffPanel() {
                       ? "Loading chart data…"
                       : rightTab === "oi"
                       ? "No OI data available yet — connect DhanHQ or select a downloaded historical date."
+                      : rightTab === "strategy" && activeOpenLegs.length === 0
+                      ? "Add active legs in Strategy Builder to view intraday MTM curve."
                       : "No 1-minute historical data found for this date. Download expired options history from DhanHQ to plot intraday curves."}
                   </p>
-                  {!subLoading && rightTab !== "oi" && (
+                  {!subLoading &&
+                    rightTab !== "oi" &&
+                    !(rightTab === "strategy" && activeOpenLegs.length === 0) && (
                     <button
                       type="button"
                       onClick={() =>

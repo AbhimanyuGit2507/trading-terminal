@@ -583,7 +583,7 @@
         "max_profit_unlimited": true,
         "max_loss_unlimited": false,
         "risk_reward": null,
-        "pop": 21.87,
+        "pop": 34.63,
         "net_greeks": {
           "delta": 14.63,
           "gamma": 0.012,
@@ -592,8 +592,8 @@
         },
         "current_mtm_pnl": -7500.31,
         "estimated_charges": 0.0,
-        "sd_1_low": 51740.78,
-        "sd_1_high": 52739.22,
+        "sd_1_low": 51241.55,
+        "sd_1_high": 53238.45,
         "sample_points": [
           {
             "spot": 47820.8,

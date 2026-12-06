@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from bisect import bisect_right
 from collections import OrderedDict, defaultdict
@@ -90,7 +91,7 @@ class ParquetHistoricalProvider:
         session_last = datetime(bar_date.year, bar_date.month, bar_date.day, 15, 29, 0)
         p_sql = str(part_path).replace("'", "''")
         with duckdb.connect(":memory:") as con:
-            con.execute("SET memory_limit='192MB'; SET threads=2;")
+            con.execute("SET memory_limit='96MB'; SET threads=1;")
             rows = con.execute(
                 f"""
                 SELECT timestamp_ist, expiry, strike, option_type, close, oi, iv, spot_close, futures_close
@@ -123,7 +124,7 @@ class ParquetHistoricalProvider:
         )
         self._day_cache[key] = day_obj
         self._day_cache.move_to_end(key)
-        while len(self._day_cache) > 4:
+        while len(self._day_cache) > 8:
             self._day_cache.popitem(last=False)
         return day_obj
 
@@ -141,7 +142,7 @@ class ParquetHistoricalProvider:
             return cached[1]
         glob_sql = self._symbol_glob(symbol).replace("'", "''")
         with duckdb.connect(":memory:") as con:
-            con.execute("SET memory_limit='192MB'; SET threads=2;")
+            con.execute("SET memory_limit='96MB'; SET threads=1;")
             rows = con.execute(
                 f"""
                 SELECT DISTINCT CAST(timestamp_ist AS DATE) AS d
@@ -157,18 +158,7 @@ class ParquetHistoricalProvider:
         part_path = self._partition_path(symbol, d)
         if not part_path.exists():
             return False
-        p_sql = str(part_path).replace("'", "''")
-        with duckdb.connect(":memory:") as con:
-            row = con.execute(
-                f"""
-                SELECT 1
-                FROM read_parquet('{p_sql}')
-                WHERE CAST(timestamp_ist AS DATE) = ?
-                LIMIT 1
-                """,
-                [d],
-            ).fetchone()
-        return row is not None
+        return d in set(self.get_available_dates(symbol))
 
     async def get_instrument_spec(
         self, symbol: str, as_of: datetime | date | None = None
@@ -185,7 +175,7 @@ class ParquetHistoricalProvider:
         if not part_path.exists():
             return cal_expiries
 
-        day_bars = self._load_day_cached(symbol.upper(), today)
+        day_bars = await asyncio.to_thread(self._load_day_cached, symbol.upper(), today)
         exp_rows = day_bars.expiries_present
         if not exp_rows:
             return cal_expiries
@@ -237,7 +227,7 @@ class ParquetHistoricalProvider:
         bar_naive = max(session_open, min(session_last, bar_naive))
         ff_start = max(session_open, bar_naive - timedelta(minutes=self.forward_fill_minutes))
 
-        day_bars = self._load_day_cached(sym, bar_date)
+        day_bars = await asyncio.to_thread(self._load_day_cached, sym, bar_date)
         idx = bisect_right(day_bars.timestamps, bar_naive) - 1
         if idx < 0:
             raise FileNotFoundError(f"No Parquet bars for {sym} on {bar_date.isoformat()}")
@@ -399,7 +389,10 @@ class ParquetHistoricalProvider:
         )
 
     async def get_contract_quotes(
-        self, contract_ids: list[str], as_of: datetime | None = None
+        self,
+        contract_ids: list[str],
+        as_of: datetime | None = None,
+        preloaded_chain: MockChainData | None = None,
     ) -> dict[str, LegQuoteSchema]:
         now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
         grouped: dict[tuple[str, date], list[tuple[str, str, float | None]]] = defaultdict(list)
@@ -411,12 +404,22 @@ class ParquetHistoricalProvider:
 
         quotes: dict[str, LegQuoteSchema] = {}
         for (sym, exp_date), items in grouped.items():
-            try:
-                chain, _ = await self.get_option_chain(sym, expiry=exp_date, as_of=now_ist)
-            except FileNotFoundError:
-                # If far-expiry (e.g., Calendar far leg) doesn't have its own bars at this minute,
-                # derive spot/VIX from primary chain and price theoretically via Black-76
-                chain, _ = await self.get_option_chain(sym, expiry=None, as_of=now_ist)
+            if (
+                preloaded_chain is not None
+                and preloaded_chain.symbol == sym
+                and preloaded_chain.expiry == exp_date
+            ):
+                chain = preloaded_chain
+            else:
+                try:
+                    chain, _ = await self.get_option_chain(sym, expiry=exp_date, as_of=now_ist)
+                except FileNotFoundError:
+                    # If far-expiry (e.g., Calendar far leg) doesn't have its own bars at this minute,
+                    # derive spot/VIX from primary chain and price theoretically via Black-76
+                    if preloaded_chain is not None and preloaded_chain.symbol == sym:
+                        chain = preloaded_chain
+                    else:
+                        chain, _ = await self.get_option_chain(sym, expiry=None, as_of=now_ist)
 
             by_strike = {r.strike: r for r in chain.rows}
             spec = get_instrument_spec(sym, exp_date)

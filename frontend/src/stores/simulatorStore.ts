@@ -4,7 +4,8 @@ import {
   jumpSimulator,
   stepSimulator,
 } from "@/lib/api/client";
-import type { IndexSymbol, SimulatorStepSize } from "@/lib/api/types";
+import type { IndexSymbol, SimulatorStepResponse, SimulatorStepSize } from "@/lib/api/types";
+import { getIstDateStr, shiftIstDateStr } from "@/lib/format";
 import { useMarketStore } from "./marketStore";
 import { getEffectiveLegs, useStrategyStore } from "./strategyStore";
 import { useUiStore } from "./uiStore";
@@ -12,11 +13,67 @@ import { useUiStore } from "./uiStore";
 export type AppMode = "builder" | "simulator";
 export type PlaybackSpeed = 1 | 2 | 5 | 10;
 
+const _stepPrefetchCache = new Map<string, SimulatorStepResponse>();
+const _stepInflight = new Map<string, Promise<SimulatorStepResponse>>();
+let _queuedStep: SimulatorStepSize | null = null;
+
+function buildStepCacheKey(
+  symbol: IndexSymbol,
+  chainExpiry: string,
+  curIso: string,
+  step: SimulatorStepSize,
+  activeContracts: string[]
+): string {
+  return `${symbol}|${chainExpiry}|${curIso}|${step}|${activeContracts.join(",")}`;
+}
+
+export function clearSimulatorPrefetchCache(): void {
+  _stepPrefetchCache.clear();
+  _stepInflight.clear();
+}
+
+function prefetchAdjacentSteps(
+  symbol: IndexSymbol,
+  chainExpiry: string,
+  fromIso: string,
+  stepsToPrefetch: SimulatorStepSize[]
+): void {
+  const strategy = useStrategyStore.getState();
+  const effectiveLegs = getEffectiveLegs(strategy.legs, strategy.lotMultiplier);
+  const activeContracts = effectiveLegs
+    .filter((l) => l.status === "OPEN")
+    .map((l) => l.contract_id);
+
+  for (const nextStep of stepsToPrefetch) {
+    const key = buildStepCacheKey(symbol, chainExpiry, fromIso, nextStep, activeContracts);
+    if (_stepPrefetchCache.has(key) || _stepInflight.has(key)) continue;
+    const p = stepSimulator({
+      symbol,
+      current_as_of: fromIso,
+      step: nextStep,
+      chain_expiry: chainExpiry || null,
+      active_contracts: activeContracts,
+      open_legs: effectiveLegs,
+    })
+      .then((res) => {
+        if (!res.settled_legs || res.settled_legs.length === 0) {
+          _stepPrefetchCache.set(key, res);
+          if (_stepPrefetchCache.size > 36) {
+            const oldestKey = _stepPrefetchCache.keys().next().value;
+            if (oldestKey !== undefined) _stepPrefetchCache.delete(oldestKey);
+          }
+        }
+        return res;
+      })
+      .finally(() => {
+        _stepInflight.delete(key);
+      });
+    _stepInflight.set(key, p);
+  }
+}
+
 function shiftIsoDate(dateStr: string, deltaDays: number): string {
-  const parts = dateStr.split("-").map(Number);
-  if (parts.length !== 3) return dateStr;
-  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
-  return dt.toISOString().slice(0, 10);
+  return shiftIstDateStr(dateStr, deltaDays);
 }
 
 export interface SimulatorState {
@@ -118,7 +175,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
   promptBeyondCache: (requestedDate) => {
     const market = useMarketStore.getState();
     const { minDate, maxDate } = get();
-    const toDate = minDate ? shiftIsoDate(minDate, -1) : new Date().toISOString().slice(0, 10);
+    const toDate = minDate ? shiftIsoDate(minDate, -1) : getIstDateStr();
     const fromDate = requestedDate && requestedDate < toDate
       ? requestedDate
       : shiftIsoDate(toDate, -30);
@@ -141,6 +198,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       .filter((l) => l.status === "OPEN")
       .map((l) => l.contract_id);
 
+    clearSimulatorPrefetchCache();
+    _queuedStep = null;
     set({ isStepping: true, isPlaying: false, error: null });
     try {
       const res = await jumpSimulator({
@@ -167,7 +226,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
         timePinned: false,
       });
       if (res.requires_download) {
-        get().promptBeyondCache(res.requested_date ?? targetIso.slice(0, 10));
+        get().promptBeyondCache(res.requested_date ?? getIstDateStr(targetIso));
+      } else {
+        prefetchAdjacentSteps(market.symbol, res.chain.expiry, res.new_as_of, ["+1m", "+5m"]);
       }
     } catch (err) {
       set({
@@ -178,7 +239,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
   },
 
   stepTime: async (step) => {
-    if (get().isStepping) return;
+    if (get().isStepping) {
+      _queuedStep = step;
+      return;
+    }
     const market = useMarketStore.getState();
     const strategy = useStrategyStore.getState();
     const curIso = get().simDatetimeIso || market.asOfIso || new Date().toISOString();
@@ -186,17 +250,33 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
     const activeContracts = effectiveLegs
       .filter((l) => l.status === "OPEN")
       .map((l) => l.contract_id);
+    const cacheKey = buildStepCacheKey(
+      market.symbol,
+      market.selectedChainExpiry || "",
+      curIso,
+      step,
+      activeContracts
+    );
 
-    set({ isStepping: true, error: null });
+    const cachedRes = _stepPrefetchCache.get(cacheKey);
+    const inflightReq = cachedRes ? null : _stepInflight.get(cacheKey);
+    if (!cachedRes) {
+      set({ isStepping: true, error: null });
+    }
     try {
-      const res = await stepSimulator({
-        symbol: market.symbol,
-        current_as_of: curIso,
-        step,
-        chain_expiry: market.selectedChainExpiry || null,
-        active_contracts: activeContracts,
-        open_legs: effectiveLegs,
-      });
+      const res =
+        cachedRes ??
+        (inflightReq
+          ? await inflightReq
+          : await stepSimulator({
+              symbol: market.symbol,
+              current_as_of: curIso,
+              step,
+              chain_expiry: market.selectedChainExpiry || null,
+              active_contracts: activeContracts,
+              open_legs: effectiveLegs,
+            }));
+      _stepPrefetchCache.delete(cacheKey);
       market.setSnapshot(res.chain);
       if (res.leg_quotes) {
         market.mergeActiveLegQuotes(res.leg_quotes);
@@ -220,9 +300,26 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
         timePinned: false,
       });
       if (res.requires_download) {
-        get().promptBeyondCache(res.requested_date ?? curIso.slice(0, 10));
+        _queuedStep = null;
+        get().promptBeyondCache(res.requested_date ?? getIstDateStr(curIso));
+      } else {
+        const nextPrefetch: SimulatorStepSize[] = step.startsWith("-")
+          ? [step as SimulatorStepSize, "-1m"]
+          : [step as SimulatorStepSize, "+1m"];
+        prefetchAdjacentSteps(
+          market.symbol,
+          res.chain.expiry,
+          res.new_as_of,
+          Array.from(new Set(nextPrefetch))
+        );
+      }
+      if (_queuedStep) {
+        const queued = _queuedStep;
+        _queuedStep = null;
+        void get().stepTime(queued);
       }
     } catch (err) {
+      _queuedStep = null;
       set({
         isStepping: false,
         isPlaying: false,

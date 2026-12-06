@@ -7,6 +7,7 @@ import csv
 import io
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -115,13 +116,13 @@ class DhanScripMaster:
             DEFAULT_INDEX_SECURITY_IDS
         )
 
-    def load_from_csv_text(self, csv_text: str) -> int:
+    def load_from_csv_iter(self, lines: Any) -> int:
         c2d: dict[str, tuple[str, str]] = dict(DEFAULT_INDEX_SECURITY_IDS)
         d2c: dict[tuple[str, str], str] = {
             v: k for k, v in DEFAULT_INDEX_SECURITY_IDS.items()
         }
 
-        reader = csv.DictReader(io.StringIO(csv_text))
+        reader = csv.DictReader(lines)
         count = 0
         for row in reader:
             exch = (row.get("SEM_EXM_EXCH_ID") or row.get("EXCH_ID") or "").strip().upper()
@@ -189,6 +190,13 @@ class DhanScripMaster:
         self.loaded_at = datetime.now(IST)
         return count
 
+    def load_from_csv_text(self, csv_text: str) -> int:
+        return self.load_from_csv_iter(io.StringIO(csv_text))
+
+    def _load_from_file_sync(self) -> int:
+        with self.cache_path.open("r", encoding="utf-8", errors="ignore") as fh:
+            return self.load_from_csv_iter(fh)
+
     async def ensure_loaded(
         self,
         force_refresh: bool = False,
@@ -210,36 +218,32 @@ class DhanScripMaster:
                 if mtime_ist.date() == today_ist:
                     if len(self.contract_to_dhan) > len(DEFAULT_INDEX_SECURITY_IDS):
                         return len(self.contract_to_dhan)
-                    text = await asyncio.to_thread(
-                        self.cache_path.read_text, encoding="utf-8", errors="ignore"
-                    )
-                    return await asyncio.to_thread(self.load_from_csv_text, text)
+                    return await asyncio.to_thread(self._load_from_file_sync)
 
             try:
                 if http_client is not None:
                     resp = await http_client.get(DHAN_SCRIP_MASTER_URL)
                     resp.raise_for_status()
-                    csv_text = resp.text
-                else:
-                    async with create_dhan_httpx_client(timeout=45.0, follow_redirects=True) as client:
-                        resp = await client.get(DHAN_SCRIP_MASTER_URL)
-                        resp.raise_for_status()
-                        csv_text = resp.text
-
-                def _write_and_parse(txt: str) -> int:
+                    def _write_and_parse(txt: str) -> int:
+                        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+                        tmp_path = self.cache_path.with_suffix(".tmp")
+                        tmp_path.write_text(txt, encoding="utf-8")
+                        tmp_path.replace(self.cache_path)
+                        return self._load_from_file_sync()
+                    return await asyncio.to_thread(_write_and_parse, resp.text)
+                async with create_dhan_httpx_client(timeout=45.0, follow_redirects=True) as client:
                     self.cache_path.parent.mkdir(parents=True, exist_ok=True)
                     tmp_path = self.cache_path.with_suffix(".tmp")
-                    tmp_path.write_text(txt, encoding="utf-8")
+                    async with client.stream("GET", DHAN_SCRIP_MASTER_URL) as resp:
+                        resp.raise_for_status()
+                        with tmp_path.open("wb") as out_fh:
+                            async for chunk in resp.aiter_bytes(chunk_size=65536):
+                                out_fh.write(chunk)
                     tmp_path.replace(self.cache_path)
-                    return self.load_from_csv_text(txt)
-
-                return await asyncio.to_thread(_write_and_parse, csv_text)
+                return await asyncio.to_thread(self._load_from_file_sync)
             except (httpx.HTTPError, OSError, ValueError):
                 if self.cache_path.exists():
-                    text = await asyncio.to_thread(
-                        self.cache_path.read_text, encoding="utf-8", errors="ignore"
-                    )
-                    return await asyncio.to_thread(self.load_from_csv_text, text)
+                    return await asyncio.to_thread(self._load_from_file_sync)
                 return len(self.contract_to_dhan)
 
     def to_dhan(self, contract_id: str) -> tuple[str, str] | None:

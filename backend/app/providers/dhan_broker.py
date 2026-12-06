@@ -278,8 +278,9 @@ class DhanExecutionProvider:
         headers: dict[str, str],
         broker_order_id: str,
         initial_status: str,
+        is_super: bool = False,
     ) -> tuple[str, float, str | None]:
-        """Poll Dhan GET /orders/{orderId} up to poll_timeout_s for hedge fill confirmation."""
+        """Poll Dhan GET /orders/{orderId} (or /super/orders/{id}) up to poll_timeout_s for fill confirmation."""
         norm = _normalize_fill_status(initial_status)
         if norm in ("TRADED", "REJECTED", "CANCELLED"):
             return norm, 0.0, None
@@ -288,11 +289,12 @@ class DhanExecutionProvider:
         last_status = norm
         last_avg = 0.0
         last_err: str | None = None
+        poll_path = f"{base}/super/orders/{broker_order_id}" if is_super else f"{base}/orders/{broker_order_id}"
 
         while asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(self._poll_interval_s)
             try:
-                resp = await self._request("GET", f"{base}/orders/{broker_order_id}", headers)
+                resp = await self._request("GET", poll_path, headers)
             except (httpx.HTTPError, DhanBrokerError) as exc:
                 last_err = str(exc)
                 continue
@@ -328,7 +330,11 @@ class DhanExecutionProvider:
         tick_size: float = 0.05,
     ) -> tuple[str, str | None, Decimal, str | None, bool]:
         """Dispatch either POST /v2/orders or POST /v2/super/orders for a slice."""
-        is_super = instr.target_price is not None or instr.stop_loss_price is not None
+        is_super = (
+            instr.target_price is not None
+            or instr.stop_loss_price is not None
+            or instr.trailing_jump is not None
+        )
         payload: dict[str, Any] = {
             "dhanClientId": client_id,
             "correlationId": correlation_id,
@@ -379,7 +385,7 @@ class DhanExecutionProvider:
 
         if await_traded and broker_order_id and norm_status not in ("TRADED", "REJECTED", "CANCELLED"):
             polled_status, polled_avg, polled_err = await self._poll_until_traded(
-                base, headers, broker_order_id, raw_status
+                base, headers, broker_order_id, raw_status, is_super=is_super
             )
             norm_status = polled_status
             if polled_avg > 0:
@@ -498,7 +504,11 @@ class DhanExecutionProvider:
                 chunks = [instr.lots]
 
             is_buy_hedge = instr.side == "BUY"
-            is_super = instr.target_price is not None or instr.stop_loss_price is not None
+            is_super = (
+            instr.target_price is not None
+            or instr.stop_loss_price is not None
+            or instr.trailing_jump is not None
+        )
 
             parent_id: uuid.UUID | None = None
             if len(chunks) > 1:
@@ -612,6 +622,8 @@ class DhanExecutionProvider:
                 await session.flush()
                 if root_row is None:
                     root_row = child_row
+                # Commit each dispatched slice immediately so live exchange fills are never lost on subsequent slice errors
+                await session.commit()
 
                 fills.append(
                     OrderFillSchema(
@@ -706,9 +718,12 @@ class CompositeExecutionProvider:
     ) -> ExecutionResultSchema:
         if req.trading_mode in ("DHAN_SANDBOX", "SANDBOX", "DHAN_LIVE", "LIVE"):
             return await self._dhan.execute_orders(session, req, idempotency_key)
-        if self._risk_guard is not None and self._risk_guard.daily_kill_switch_active:
-            # Also enforce global emergency kill switch on simulator/paper orders when active
-            raise KillSwitchEngagedError(
-                "Execution blocked: Daily Kill Switch is active. Unlock manually to resume."
-            )
+        if self._risk_guard is not None:
+            if req.trading_mode == "PAPER_LIVE":
+                await self._risk_guard.validate_paper_trade(req)
+            elif self._risk_guard.daily_kill_switch_active:
+                # Also enforce global emergency kill switch on simulator orders when active
+                raise KillSwitchEngagedError(
+                    "Execution blocked: Daily Kill Switch is active. Unlock manually to resume."
+                )
         return await self._virtual.execute_orders(session, req, idempotency_key)

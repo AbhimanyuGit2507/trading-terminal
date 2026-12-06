@@ -210,6 +210,48 @@ def get_market_schedule() -> MarketScheduleService:
     return _market_schedule
 
 
+def resolve_effective_as_of(as_of: datetime | None) -> tuple[datetime, bool]:
+    """Return `(effective_ist_datetime, is_frozen_off_hours)` for market providers."""
+    if as_of is not None:
+        local = as_of.astimezone(IST) if as_of.tzinfo else as_of.replace(tzinfo=IST)
+        return local, False
+    now_ist = datetime.now(IST)
+    sched = get_market_schedule()
+    if sched.freeze_off_market_hours and not sched.is_market_open_at(now_ist)[0]:
+        return sched.last_session_close_at(now_ist), True
+    return now_ist, False
+
+
+async def run_missed_days_catchup(lookback_trading_days: int = 5) -> None:
+    """Catch up recent missing trading days when waking on ephemeral/free hosting."""
+    from app.core.config import get_settings
+    from app.providers.parquet_hist import ParquetHistoricalProvider
+    from app.services.dhan_auth import get_token_manager
+
+    sched = get_market_schedule()
+    if not sched.auto_ingest_enabled:
+        return
+    token_mgr = get_token_manager()
+    if not token_mgr.has_live_credentials():
+        return
+
+    settings = get_settings()
+    hist = ParquetHistoricalProvider(settings.parquet_data_dir)
+    avail = set(hist.get_available_dates("NIFTY"))
+    now_ist = datetime.now(IST)
+    cur = now_ist.date()
+    checked = 0
+    for _ in range(21):
+        if checked >= lookback_trading_days:
+            break
+        if sched.is_trading_day(cur):
+            is_today = cur == now_ist.date()
+            if (not is_today or now_ist.time() >= sched.auto_ingest_time()) and cur not in avail:
+                await run_daily_auto_ingest(cur)
+            checked += 1
+        cur -= timedelta(days=1)
+
+
 async def run_daily_auto_ingest(
     target_date: date | None = None,
     *,

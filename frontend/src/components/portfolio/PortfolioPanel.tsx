@@ -157,14 +157,20 @@ export function PortfolioPanel() {
     void loadPortfolio();
   }, [loadPortfolio]);
 
-  // Keep live quotes fresh every 3 seconds when viewing Portfolio
+  // Keep live quotes fresh every 3 seconds when viewing Portfolio during active sessions
   useEffect(() => {
-    if (strategies.length === 0) return;
+    const hasAnyOpen = strategies.some((s) => s.legs.some((l) => l.enabled && l.status === "OPEN"));
+    if (!hasAnyOpen) return;
     const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      const sched = useMarketStore.getState().marketSchedule;
+      if (simMode !== "simulator" && sched?.freeze_off_market_hours && !sched.is_market_open_now) {
+        return;
+      }
       void fetchQuotesForStrategies(strategies);
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [fetchQuotesForStrategies, strategies]);
+  }, [fetchQuotesForStrategies, strategies, simMode]);
 
   const mergedQuotes = useMemo(
     () => ({ ...quotesMap, ...activeLegQuotes }),
@@ -268,6 +274,12 @@ export function PortfolioPanel() {
       return;
     }
 
+    const metaMultRaw = Number(
+      (strat.metadata as Record<string, unknown> | undefined)?.lot_multiplier ?? 1
+    );
+    const metaMult =
+      Number.isFinite(metaMultRaw) && metaMultRaw >= 1 ? Math.floor(metaMultRaw) : 1;
+
     setBusyId(strat.id);
     setError(null);
     try {
@@ -299,11 +311,11 @@ export function PortfolioPanel() {
             leg_id: leg.leg_id,
             contract_id: leg.contract_id,
             side: closingSide,
-            lots: leg.lots,
+            lots: leg.lots * metaMult,
             lot_size: leg.lot_size,
             product_type: leg.product_type ?? risk.productType,
             order_type: risk.orderType,
-            limit_price: String(px),
+            limit_price: risk.orderType === "MARKET" ? null : String(px),
             entry_price: String(leg.entry_price),
           };
         }),
@@ -312,12 +324,18 @@ export function PortfolioPanel() {
       const activeFills = execRes.fills.filter(
         (f) => f.status !== "REJECTED" && f.status !== "CANCELLED"
       );
+      const rejectedFills = execRes.fills.filter(
+        (f) => f.status === "REJECTED" || f.status === "CANCELLED"
+      );
       if (execRes.fills.length > 0 && activeFills.length === 0) {
         const rejErr =
-          execRes.fills[0]?.oms_error || "Square-off order rejected by broker.";
+          rejectedFills[0]?.oms_error || "Square-off order rejected by broker.";
         setError(`Square-off rejected: ${rejErr}`);
         return;
       }
+
+      const rejectedCids = new Set(rejectedFills.map((f) => f.contract_id));
+      const activeCids = new Set(activeFills.map((f) => f.contract_id));
 
       const nowIso = new Date().toISOString();
       let addedRealized = 0;
@@ -325,6 +343,10 @@ export function PortfolioPanel() {
       const exitedIds = new Set<string>();
 
       for (const leg of openLegs) {
+        // Keep rejected legs open if this contract failed and had zero accepted fills
+        if (rejectedCids.has(leg.contract_id) && !activeCids.has(leg.contract_id)) {
+          continue;
+        }
         const legFills = activeFills.filter(
           (f) => f.contract_id === leg.contract_id
         );
@@ -343,12 +365,13 @@ export function PortfolioPanel() {
                   100
               ) / 100
             : fallbackPx;
+        const effectiveLots = leg.lots * metaMult;
         const legRealized =
           Math.round(
             (leg.side === "BUY"
               ? exitPrice - leg.entry_price
               : leg.entry_price - exitPrice) *
-              leg.lots *
+              effectiveLots *
               leg.lot_size *
               100
           ) / 100;
@@ -362,7 +385,7 @@ export function PortfolioPanel() {
           strike: leg.strike ?? null,
           option_type: leg.option_type,
           side: leg.side,
-          lots_closed: leg.lots,
+          lots_closed: effectiveLots,
           lot_size: leg.lot_size,
           entry_price: leg.entry_price,
           exit_price: exitPrice,
@@ -377,9 +400,23 @@ export function PortfolioPanel() {
         closed_legs: [...strat.closed_legs, ...newlyClosed],
         realized_pnl:
           Math.round((Number(strat.realized_pnl ?? 0) + addedRealized) * 100) / 100,
+        ...(remainingLegs.length === 0 && metaMult > 1
+          ? {
+              metadata: {
+                ...(strat.metadata ?? {}),
+                lot_multiplier: 1,
+              },
+            }
+          : {}),
       });
       setStrategies((prev) => prev.map((s) => (s.id === strat.id ? updated : s)));
-      setConfirmSquareOffId(null);
+      if (rejectedFills.length > 0) {
+        setError(
+          `Partial square-off: ${newlyClosed.length} leg(s) closed, ${rejectedFills.length} leg(s) rejected and kept open.`
+        );
+      } else {
+        setConfirmSquareOffId(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to square off strategy");
     } finally {

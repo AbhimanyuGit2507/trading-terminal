@@ -111,57 +111,6 @@ def run_parquet_backtest(parquet_dir: str | Path, req: BacktestRunRequest) -> Ba
             trades=[],
         )
 
-    glob_sql = str(sym_dir / "year=*" / "month=*" / "data.parquet").replace("'", "''")
-    with duckdb.connect(":memory:") as con:
-        con.execute("SET memory_limit='192MB'; SET threads=2;")
-        raw_rows = con.execute(
-            f"""
-            SELECT
-                CAST(timestamp_ist AS DATE) AS trade_date,
-                timestamp_ist,
-                expiry,
-                strike,
-                option_type,
-                close,
-                iv,
-                spot_close,
-                futures_close
-            FROM read_parquet('{glob_sql}', hive_partitioning=true)
-            WHERE CAST(timestamp_ist AS DATE) BETWEEN ? AND ?
-            ORDER BY timestamp_ist ASC, expiry ASC, strike ASC
-            """,
-            [req.from_date, req.to_date],
-        ).fetchall()
-
-    if not raw_rows:
-        return BacktestRunResponse(
-            symbol=req.symbol,
-            from_date=req.from_date,
-            to_date=req.to_date,
-            total_trades=0,
-            winning_trades=0,
-            losing_trades=0,
-            win_rate_pct=0.0,
-            total_pnl=0.0,
-            avg_profit=0.0,
-            avg_loss=0.0,
-            expectancy=0.0,
-            max_drawdown=0.0,
-            max_win_streak=0,
-            max_loss_streak=0,
-            roi_pct=0.0,
-            estimated_capital=0.0,
-            equity_curve=[],
-            trades=[],
-        )
-
-    # Group bars by trade_date -> nearest active expiry -> minute -> list[(strike, option_type, close, iv)]
-    by_day: dict[date, list[tuple[datetime, date, float, str, float, float, float, float]]] = {}
-    for td, ts, exp, strike, opt, close_px, iv, spot_c, fut_c in raw_rows:
-        by_day.setdefault(td, []).append(
-            (ts, exp, float(strike), str(opt), float(close_px), float(iv or 0.14), float(spot_c), float(fut_c))
-        )
-
     entry_mins = _hhmm_to_minutes(req.entry_time)
     exit_mins = _hhmm_to_minutes(req.exit_time)
     allowed_wd = set(req.weekdays)
@@ -169,219 +118,266 @@ def run_parquet_backtest(parquet_dir: str | Path, req: BacktestRunRequest) -> Ba
     trades: list[BacktestTradeRecord] = []
     est_caps: list[float] = []
 
-    for td in sorted(by_day.keys()):
-        if td.weekday() not in allowed_wd:
-            continue
-        day_rows = by_day[td]
-        active_exps = sorted({r[1] for r in day_rows if r[1] >= td})
-        if not active_exps:
-            continue
-        chosen_exp = active_exps[0]
-        if req.expiry_only and chosen_exp != td:
+    from_ym = req.from_date.year * 100 + req.from_date.month
+    to_ym = req.to_date.year * 100 + req.to_date.month
+    part_files: list[Path] = []
+    for p in sorted(sym_dir.rglob("data.parquet")):
+        try:
+            y_val = int(p.parent.parent.name.split("=", 1)[1])
+            m_val = int(p.parent.name.split("=", 1)[1])
+            ym = y_val * 100 + m_val
+            if from_ym <= ym <= to_ym:
+                part_files.append(p)
+        except (IndexError, ValueError):
+            part_files.append(p)
+
+    for part_file in part_files:
+        p_sql = str(part_file).replace("'", "''")
+        with duckdb.connect(":memory:") as con:
+            con.execute("SET memory_limit='96MB'; SET threads=1;")
+            raw_rows = con.execute(
+                f"""
+                SELECT
+                    CAST(timestamp_ist AS DATE) AS trade_date,
+                    timestamp_ist,
+                    expiry,
+                    strike,
+                    option_type,
+                    close,
+                    iv,
+                    spot_close,
+                    futures_close
+                FROM read_parquet('{p_sql}')
+                WHERE CAST(timestamp_ist AS DATE) BETWEEN ? AND ?
+                ORDER BY timestamp_ist ASC, expiry ASC, strike ASC
+                """,
+                [req.from_date, req.to_date],
+            ).fetchall()
+
+        if not raw_rows:
             continue
 
-        spec = get_instrument_spec(req.symbol, chosen_exp)
-        by_minute: dict[datetime, list[tuple[float, str, float, float, float, float]]] = {}
-        for ts, exp, strike, opt, close_px, iv, spot_c, fut_c in day_rows:
-            if exp != chosen_exp:
-                continue
-            by_minute.setdefault(ts, []).append((strike, opt, close_px, iv, spot_c, fut_c))
-
-        sorted_minutes = sorted(by_minute.keys())
-        if not sorted_minutes:
-            continue
-
-        entry_ts = next(
-            (m for m in sorted_minutes if (m.hour * 60 + m.minute) >= entry_mins),
-            None,
-        )
-        if entry_ts is None:
-            continue
-
-        entry_bars = by_minute[entry_ts]
-        spot_entry = entry_bars[0][4]
-        fut_entry = entry_bars[0][5]
-        t_years = max(time_to_expiry_years(entry_ts.replace(tzinfo=IST), chosen_exp), 1.0 / (365.0 * 24.0))
-        entry_lookup = [(r[0], r[1], r[2], r[3]) for r in entry_bars]
-
-        positions: list[_ActivePosition] = []
-        payoff_legs: list[PayoffLeg] = []
-        for idx, rule in enumerate(req.legs):
-            sel = _select_strike_for_rule(
-                rule=rule,
-                minute_rows=entry_lookup,
-                spot=spot_entry,
-                futures_px=fut_entry,
-                t_years=t_years,
-                strike_step=spec.strike_step,
+        # Stream one month partition at a time to stay safely within Render's 512MB limit
+        by_day: dict[date, list[tuple[datetime, date, float, str, float, float, float, float]]] = {}
+        for td, ts, exp, strike, opt, close_px, iv, spot_c, fut_c in raw_rows:
+            by_day.setdefault(td, []).append(
+                (ts, exp, float(strike), str(opt), float(close_px), float(iv or 0.14), float(spot_c), float(fut_c))
             )
-            if sel is None:
+        del raw_rows
+
+        for td in sorted(by_day.keys()):
+            if td.weekday() not in allowed_wd:
                 continue
-            k_sel, entry_px = sel
-            positions.append(
-                _ActivePosition(
-                    rule=rule,
-                    strike=k_sel,
-                    option_type=rule.option_type,
-                    side=rule.side,
-                    lots=rule.lots,
-                    lot_size=spec.lot_size,
-                    entry_price=entry_px,
-                    best_favorable=entry_px,
-                )
-            )
-            payoff_legs.append(
-                PayoffLeg(
-                    leg_id=f"bt-{idx}",
-                    symbol=req.symbol,
-                    expiry=chosen_exp,
-                    option_type=rule.option_type,
-                    side=rule.side,
-                    lots=rule.lots,
-                    lot_size=spec.lot_size,
-                    entry_price=entry_px,
-                    entry_iv=0.14,
-                    strike=k_sel,
-                    forward_at_base=fut_entry,
-                    exchange=spec.exchange,
-                )
-            )
-
-        if not positions:
-            continue
-
-        margin_res = estimate_portfolio_margin(payoff_legs, spot_entry, entry_ts.replace(tzinfo=IST), r=0.0)
-        est_caps.append(margin_res.total_margin)
-
-        last_spot = spot_entry
-        last_ts = entry_ts
-        overall_reason = f"Time Exit ({req.exit_time})"
-        last_prices: dict[tuple[float, str], float] = {
-            (p.strike, p.option_type): p.entry_price for p in positions
-        }
-
-        for m in sorted_minutes:
-            if m <= entry_ts:
+            day_rows = by_day[td]
+            active_exps = sorted({r[1] for r in day_rows if r[1] >= td})
+            if not active_exps:
                 continue
-            m_bars = by_minute[m]
-            last_spot = m_bars[0][4]
-            last_ts = m
-            px_map = {(r[0], r[1]): r[2] for r in m_bars}
-            for k_opt, px in px_map.items():
-                last_prices[k_opt] = px
+            chosen_exp = active_exps[0]
+            if req.expiry_only and chosen_exp != td:
+                continue
 
-            # Check per-leg SL / Target / Trailing SL
-            cur_mtm = 0.0
-            for pos in positions:
-                cur_px = last_prices.get((pos.strike, pos.option_type), pos.entry_price)
-                active_px = pos.exit_price if pos.exit_price is not None else cur_px
-                qty = pos.lots * pos.lot_size
-                cur_mtm += (
-                    (active_px - pos.entry_price) * qty
-                    if pos.side == "BUY"
-                    else (pos.entry_price - active_px) * qty
-                )
-                if pos.exit_price is not None:
+            spec = get_instrument_spec(req.symbol, chosen_exp)
+            by_minute: dict[datetime, list[tuple[float, str, float, float, float, float]]] = {}
+            for ts, exp, strike, opt, close_px, iv, spot_c, fut_c in day_rows:
+                if exp != chosen_exp:
                     continue
+                by_minute.setdefault(ts, []).append((strike, opt, close_px, iv, spot_c, fut_c))
 
-                if pos.side == "SELL":
-                    pos.best_favorable = min(pos.best_favorable, cur_px)
-                    if pos.rule.stop_loss_pct is not None:
-                        sl_lvl = pos.entry_price * (1.0 + pos.rule.stop_loss_pct / 100.0)
-                        if cur_px >= sl_lvl:
-                            pos.exit_price = cur_px
-                            pos.exit_reason = "Leg SL"
-                            continue
-                    if pos.rule.trail_sl_pct is not None:
-                        trl_lvl = pos.best_favorable * (1.0 + pos.rule.trail_sl_pct / 100.0)
-                        if cur_px >= trl_lvl and pos.best_favorable < pos.entry_price:
-                            pos.exit_price = cur_px
-                            pos.exit_reason = "Leg Trail SL"
-                            continue
-                    if pos.rule.target_pct is not None:
-                        tgt_lvl = pos.entry_price * (1.0 - pos.rule.target_pct / 100.0)
-                        if cur_px <= tgt_lvl:
-                            pos.exit_price = cur_px
-                            pos.exit_reason = "Leg Target"
-                            continue
-                else:
-                    pos.best_favorable = max(pos.best_favorable, cur_px)
-                    if pos.rule.stop_loss_pct is not None:
-                        sl_lvl = pos.entry_price * (1.0 - pos.rule.stop_loss_pct / 100.0)
-                        if cur_px <= sl_lvl:
-                            pos.exit_price = cur_px
-                            pos.exit_reason = "Leg SL"
-                            continue
-                    if pos.rule.trail_sl_pct is not None:
-                        trl_lvl = pos.best_favorable * (1.0 - pos.rule.trail_sl_pct / 100.0)
-                        if cur_px <= trl_lvl and pos.best_favorable > pos.entry_price:
-                            pos.exit_price = cur_px
-                            pos.exit_reason = "Leg Trail SL"
-                            continue
-                    if pos.rule.target_pct is not None:
-                        tgt_lvl = pos.entry_price * (1.0 + pos.rule.target_pct / 100.0)
-                        if cur_px >= tgt_lvl:
-                            pos.exit_price = cur_px
-                            pos.exit_reason = "Leg Target"
-                            continue
+            sorted_minutes = sorted(by_minute.keys())
+            if not sorted_minutes:
+                continue
 
-            if req.overall_sl_inr is not None and cur_mtm <= -req.overall_sl_inr:
+            entry_ts = next(
+                (m for m in sorted_minutes if (m.hour * 60 + m.minute) >= entry_mins),
+                None,
+            )
+            if entry_ts is None:
+                continue
+
+            entry_bars = by_minute[entry_ts]
+            spot_entry = entry_bars[0][4]
+            fut_entry = entry_bars[0][5]
+            t_years = max(time_to_expiry_years(entry_ts.replace(tzinfo=IST), chosen_exp), 1.0 / (365.0 * 24.0))
+            entry_lookup = [(r[0], r[1], r[2], r[3]) for r in entry_bars]
+
+            positions: list[_ActivePosition] = []
+            payoff_legs: list[PayoffLeg] = []
+            for idx, rule in enumerate(req.legs):
+                sel = _select_strike_for_rule(
+                    rule=rule,
+                    minute_rows=entry_lookup,
+                    spot=spot_entry,
+                    futures_px=fut_entry,
+                    t_years=t_years,
+                    strike_step=spec.strike_step,
+                )
+                if sel is None:
+                    continue
+                k_sel, entry_px = sel
+                positions.append(
+                    _ActivePosition(
+                        rule=rule,
+                        strike=k_sel,
+                        option_type=rule.option_type,
+                        side=rule.side,
+                        lots=rule.lots,
+                        lot_size=spec.lot_size,
+                        entry_price=entry_px,
+                        best_favorable=entry_px,
+                    )
+                )
+                payoff_legs.append(
+                    PayoffLeg(
+                        leg_id=f"bt-{idx}",
+                        symbol=req.symbol,
+                        expiry=chosen_exp,
+                        option_type=rule.option_type,
+                        side=rule.side,
+                        lots=rule.lots,
+                        lot_size=spec.lot_size,
+                        entry_price=entry_px,
+                        entry_iv=0.14,
+                        strike=k_sel,
+                        forward_at_base=fut_entry,
+                        exchange=spec.exchange,
+                    )
+                )
+
+            if not positions:
+                continue
+
+            margin_res = estimate_portfolio_margin(payoff_legs, spot_entry, entry_ts.replace(tzinfo=IST), r=0.0)
+            est_caps.append(margin_res.total_margin)
+
+            last_spot = spot_entry
+            last_ts = entry_ts
+            overall_reason = f"Time Exit ({req.exit_time})"
+            last_prices: dict[tuple[float, str], float] = {
+                (p.strike, p.option_type): p.entry_price for p in positions
+            }
+
+            for m in sorted_minutes:
+                if m <= entry_ts:
+                    continue
+                m_bars = by_minute[m]
+                last_spot = m_bars[0][4]
+                last_ts = m
+                px_map = {(r[0], r[1]): r[2] for r in m_bars}
+                for k_opt, px in px_map.items():
+                    last_prices[k_opt] = px
+
+                # Check per-leg SL / Target / Trailing SL
+                cur_mtm = 0.0
                 for pos in positions:
-                    if pos.exit_price is None:
-                        pos.exit_price = last_prices.get((pos.strike, pos.option_type), pos.entry_price)
-                overall_reason = "Portfolio Max Loss"
-                break
-            if req.overall_target_inr is not None and cur_mtm >= req.overall_target_inr:
-                for pos in positions:
-                    if pos.exit_price is None:
-                        pos.exit_price = last_prices.get((pos.strike, pos.option_type), pos.entry_price)
-                overall_reason = "Portfolio Target"
-                break
-            if all(pos.exit_price is not None for pos in positions):
-                overall_reason = ", ".join(sorted({p.exit_reason or "Exited" for p in positions}))
-                break
-            if (m.hour * 60 + m.minute) >= exit_mins:
-                break
+                    cur_px = last_prices.get((pos.strike, pos.option_type), pos.entry_price)
+                    active_px = pos.exit_price if pos.exit_price is not None else cur_px
+                    qty = pos.lots * pos.lot_size
+                    cur_mtm += (
+                        (active_px - pos.entry_price) * qty
+                        if pos.side == "BUY"
+                        else (pos.entry_price - active_px) * qty
+                    )
+                    if pos.exit_price is not None:
+                        continue
 
-        gross_pnl = 0.0
-        total_charges = 0.0
-        leg_parts: list[str] = []
-        for pos in positions:
-            ex_px = (
-                pos.exit_price
-                if pos.exit_price is not None
-                else last_prices.get((pos.strike, pos.option_type), pos.entry_price)
-            )
-            qty = pos.lots * pos.lot_size
-            pnl = (ex_px - pos.entry_price) * qty if pos.side == "BUY" else (pos.entry_price - ex_px) * qty
-            gross_pnl += pnl
-            if req.include_charges:
-                total_charges += estimate_leg_charges(
-                    pos.entry_price, qty, pos.side, pos.option_type, spec.exchange  # type: ignore[arg-type]
-                ).total
-                total_charges += estimate_leg_charges(
-                    ex_px, qty, "SELL" if pos.side == "BUY" else "BUY", pos.option_type, spec.exchange  # type: ignore[arg-type]
-                ).total
-            leg_parts.append(
-                f"{'B' if pos.side == 'BUY' else 'S'} {int(pos.strike)}{pos.option_type} ({pos.entry_price:.1f}->{ex_px:.1f})"
-            )
+                    if pos.side == "SELL":
+                        pos.best_favorable = min(pos.best_favorable, cur_px)
+                        if pos.rule.stop_loss_pct is not None:
+                            sl_lvl = pos.entry_price * (1.0 + pos.rule.stop_loss_pct / 100.0)
+                            if cur_px >= sl_lvl:
+                                pos.exit_price = cur_px
+                                pos.exit_reason = "Leg SL"
+                                continue
+                        if pos.rule.trail_sl_pct is not None:
+                            trl_lvl = pos.best_favorable * (1.0 + pos.rule.trail_sl_pct / 100.0)
+                            if cur_px >= trl_lvl and pos.best_favorable < pos.entry_price:
+                                pos.exit_price = cur_px
+                                pos.exit_reason = "Leg Trail SL"
+                                continue
+                        if pos.rule.target_pct is not None:
+                            tgt_lvl = pos.entry_price * (1.0 - pos.rule.target_pct / 100.0)
+                            if cur_px <= tgt_lvl:
+                                pos.exit_price = cur_px
+                                pos.exit_reason = "Leg Target"
+                                continue
+                    else:
+                        pos.best_favorable = max(pos.best_favorable, cur_px)
+                        if pos.rule.stop_loss_pct is not None:
+                            sl_lvl = pos.entry_price * (1.0 - pos.rule.stop_loss_pct / 100.0)
+                            if cur_px <= sl_lvl:
+                                pos.exit_price = cur_px
+                                pos.exit_reason = "Leg SL"
+                                continue
+                        if pos.rule.trail_sl_pct is not None:
+                            trl_lvl = pos.best_favorable * (1.0 - pos.rule.trail_sl_pct / 100.0)
+                            if cur_px <= trl_lvl and pos.best_favorable > pos.entry_price:
+                                pos.exit_price = cur_px
+                                pos.exit_reason = "Leg Trail SL"
+                                continue
+                        if pos.rule.target_pct is not None:
+                            tgt_lvl = pos.entry_price * (1.0 + pos.rule.target_pct / 100.0)
+                            if cur_px >= tgt_lvl:
+                                pos.exit_price = cur_px
+                                pos.exit_reason = "Leg Target"
+                                continue
 
-        net_pnl = round(gross_pnl - total_charges, 2)
-        trades.append(
-            BacktestTradeRecord(
-                trade_date=td,
-                expiry=chosen_exp,
-                entry_time=entry_ts.strftime("%H:%M"),
-                exit_time=last_ts.strftime("%H:%M"),
-                spot_entry=round(spot_entry, 2),
-                spot_exit=round(last_spot, 2),
-                gross_pnl=round(gross_pnl, 2),
-                charges=round(total_charges, 2),
-                net_pnl=net_pnl,
-                exit_reason=overall_reason,
-                legs_summary=" | ".join(leg_parts),
+                if req.overall_sl_inr is not None and cur_mtm <= -req.overall_sl_inr:
+                    for pos in positions:
+                        if pos.exit_price is None:
+                            pos.exit_price = last_prices.get((pos.strike, pos.option_type), pos.entry_price)
+                    overall_reason = "Portfolio Max Loss"
+                    break
+                if req.overall_target_inr is not None and cur_mtm >= req.overall_target_inr:
+                    for pos in positions:
+                        if pos.exit_price is None:
+                            pos.exit_price = last_prices.get((pos.strike, pos.option_type), pos.entry_price)
+                    overall_reason = "Portfolio Target"
+                    break
+                if all(pos.exit_price is not None for pos in positions):
+                    overall_reason = ", ".join(sorted({p.exit_reason or "Exited" for p in positions}))
+                    break
+                if (m.hour * 60 + m.minute) >= exit_mins:
+                    break
+
+            gross_pnl = 0.0
+            total_charges = 0.0
+            leg_parts: list[str] = []
+            for pos in positions:
+                ex_px = (
+                    pos.exit_price
+                    if pos.exit_price is not None
+                    else last_prices.get((pos.strike, pos.option_type), pos.entry_price)
+                )
+                qty = pos.lots * pos.lot_size
+                pnl = (ex_px - pos.entry_price) * qty if pos.side == "BUY" else (pos.entry_price - ex_px) * qty
+                gross_pnl += pnl
+                if req.include_charges:
+                    total_charges += estimate_leg_charges(
+                        pos.entry_price, qty, pos.side, pos.option_type, spec.exchange  # type: ignore[arg-type]
+                    ).total
+                    total_charges += estimate_leg_charges(
+                        ex_px, qty, "SELL" if pos.side == "BUY" else "BUY", pos.option_type, spec.exchange  # type: ignore[arg-type]
+                    ).total
+                leg_parts.append(
+                    f"{'B' if pos.side == 'BUY' else 'S'} {int(pos.strike)}{pos.option_type} ({pos.entry_price:.1f}->{ex_px:.1f})"
+                )
+
+            net_pnl = round(gross_pnl - total_charges, 2)
+            trades.append(
+                BacktestTradeRecord(
+                    trade_date=td,
+                    expiry=chosen_exp,
+                    entry_time=entry_ts.strftime("%H:%M"),
+                    exit_time=last_ts.strftime("%H:%M"),
+                    spot_entry=round(spot_entry, 2),
+                    spot_exit=round(last_spot, 2),
+                    gross_pnl=round(gross_pnl, 2),
+                    charges=round(total_charges, 2),
+                    net_pnl=net_pnl,
+                    exit_reason=overall_reason,
+                    legs_summary=" | ".join(leg_parts),
+                )
             )
-        )
 
     if not trades:
         return BacktestRunResponse(

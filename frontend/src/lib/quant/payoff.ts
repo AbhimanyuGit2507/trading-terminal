@@ -414,8 +414,12 @@ export function evaluatePayoff(input: EvaluatePayoffInput): PayoffEvaluation {
     }
   }
 
+  const optIvs = activeLegs
+    .filter((l) => l.option_type !== "FUT")
+    .map((l) => normalizeEntryIv(l.entry_iv, 0.0))
+    .filter((iv) => iv > 0);
   const avgIv =
-    activeLegs.reduce((acc, l) => acc + normalizeEntryIv(l.entry_iv, 0.0), 0.0) / activeLegs.length;
+    optIvs.length > 0 ? optIvs.reduce((acc, iv) => acc + iv, 0.0) / optIvs.length : atmIv;
   const pop = computePop(spot, breakevens, expiryVals, grid, avgIv, nearestT);
   const vol = spot * Math.max(avgIv, 0.05) * Math.sqrt(nearestT);
 

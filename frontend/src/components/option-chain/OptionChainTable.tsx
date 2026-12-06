@@ -218,14 +218,25 @@ export function OptionChainTable() {
     []
   );
 
-  const scrollToAtm = () => {
+  const scrollToAtm = useCallback((behavior: ScrollBehavior = "smooth") => {
     const container = scrollContainerRef.current;
     if (!container) return;
     const atmRow = container.querySelector<HTMLElement>(`[data-strike="${effectiveAtmStrike}"]`);
     if (atmRow) {
-      atmRow.scrollIntoView({ block: "center", behavior: "smooth" });
+      atmRow.scrollIntoView({ block: "center", behavior });
     }
-  };
+  }, [effectiveAtmStrike]);
+
+  const lastAutoScrolledKeyRef = useRef("");
+  useEffect(() => {
+    if (visibleStrikes.length === 0 || effectiveAtmStrike <= 0) return;
+    const key = `${symbol}:${selectedChainExpiry}`;
+    if (lastAutoScrolledKeyRef.current !== key) {
+      lastAutoScrolledKeyRef.current = key;
+      const timer = window.setTimeout(() => scrollToAtm("auto"), 40);
+      return () => window.clearTimeout(timer);
+    }
+  }, [symbol, selectedChainExpiry, visibleStrikes.length, effectiveAtmStrike, scrollToAtm]);
 
   const totOiSum = Math.max(1, totalCallOi + totalPutOi);
   const callPct = Math.round((totalCallOi / totOiSum) * 100);
@@ -350,7 +361,7 @@ export function OptionChainTable() {
 
           <button
             type="button"
-            onClick={scrollToAtm}
+            onClick={() => scrollToAtm()}
             title="Center on ATM strike"
             className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-teal-300 hover:bg-slate-800"
           >

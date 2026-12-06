@@ -42,14 +42,14 @@ export function WhatIfControls({
   const expiryEndIso = nearestExpiry
     ? `${nearestExpiry}T15:30:00+05:30`
     : new Date(baseMs + 7 * 86_400_000).toISOString();
-  const maxMs = Math.max(baseMs + 60_000, Date.parse(expiryEndIso));
+  const maxMs = Math.max(baseMs, Date.parse(expiryEndIso));
   const curMs = clamp(
     Date.parse(targetDatetimeIso || baseDatetimeIso) || baseMs,
     baseMs,
     maxMs
   );
   const timeProgress =
-    maxMs > baseMs ? Math.round(((curMs - baseMs) / (maxMs - baseMs)) * 100) : 0;
+    maxMs > baseMs ? Math.round(((curMs - baseMs) / (maxMs - baseMs)) * 100) : 100;
 
   return (
     <div className="shrink-0 border-t border-slate-800 bg-[#0d1422] px-2.5 py-1.5 text-xs">

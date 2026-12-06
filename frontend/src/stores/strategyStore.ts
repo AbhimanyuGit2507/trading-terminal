@@ -24,6 +24,7 @@ export interface WhatIfState {
 export interface ModeWorkspaceSnapshot {
   strategyId: string | null;
   strategyName: string;
+  savedOriginName: string;
   legs: StrategyLeg[];
   closedLegs: ClosedLegRecord[];
   realizedPnl: number;
@@ -39,6 +40,7 @@ function createEmptyWorkspace(): ModeWorkspaceSnapshot {
   return {
     strategyId: null,
     strategyName: "Untitled Strategy",
+    savedOriginName: "",
     legs: [],
     closedLegs: [],
     realizedPnl: 0,
@@ -61,6 +63,7 @@ export interface StrategyState {
   workspaceMode: "builder" | "simulator";
   strategyId: string | null;
   strategyName: string;
+  savedOriginName: string;
   legs: StrategyLeg[];
   closedLegs: ClosedLegRecord[];
   realizedPnl: number;
@@ -78,8 +81,10 @@ export interface StrategyState {
 
   updateOpenLegEntriesFromFills: (
     fills: Array<{ contract_id: string; fill_price: string | number; status: string; quantity: number }>,
-    lotMultiplierUsed: number
+    lotMultiplierUsed: number,
+    hasRejected?: boolean
   ) => void;
+  setSavedOriginName: (name: string) => void;
 
   setStrategyName: (name: string) => void;
   setLotMultiplier: (factor: number) => void;
@@ -127,6 +132,7 @@ export const useStrategyStore = create<StrategyState>()(
     workspaceMode: "builder",
     strategyId: null,
     strategyName: "Untitled Strategy",
+    savedOriginName: "",
     legs: [],
     closedLegs: [],
     realizedPnl: 0,
@@ -152,6 +158,7 @@ export const useStrategyStore = create<StrategyState>()(
     },
 
     setStrategyName: (strategyName) => set({ strategyName }),
+    setSavedOriginName: (savedOriginName) => set({ savedOriginName }),
     setLotMultiplier: (factor) => {
       const safe = Math.max(1, Math.floor(Number.isFinite(factor) ? factor : 1));
       set({ lotMultiplier: safe });
@@ -173,10 +180,11 @@ export const useStrategyStore = create<StrategyState>()(
         return;
       }
       if (totalPnl <= -cur.dailyMaxLossLimit) {
-        set({
+        set((s) => ({
           maxLossTriggered: true,
+          noticeSeq: s.noticeSeq + 1,
           lastExecutionNotice: `MAX LOSS BREACHED (₹${Math.abs(totalPnl).toFixed(0)} >= ₹${cur.dailyMaxLossLimit}) — ${cur.autoSquareOffOnMaxLoss ? "Auto Paper Square-Off triggered!" : "Alert active!"}`,
-        });
+        }));
         if (cur.autoSquareOffOnMaxLoss && !cur.isExecuting) {
           void get().squareOffAll();
         }
@@ -187,7 +195,7 @@ export const useStrategyStore = create<StrategyState>()(
     setLastExecutionNotice: (lastExecutionNotice) =>
       set((s) => ({ lastExecutionNotice, noticeSeq: lastExecutionNotice ? s.noticeSeq + 1 : s.noticeSeq })),
 
-    updateOpenLegEntriesFromFills: (fills, lotMultiplierUsed) => {
+    updateOpenLegEntriesFromFills: (fills, lotMultiplierUsed, hasRejected = false) => {
       const mult = Math.max(1, Math.floor(lotMultiplierUsed));
       const qtyWeightByCid: Record<string, { num: number; den: number }> = {};
       for (const f of fills) {
@@ -201,14 +209,15 @@ export const useStrategyStore = create<StrategyState>()(
       }
       if (Object.keys(qtyWeightByCid).length === 0) return;
       set((state) => ({
-        lotMultiplier: 1,
+        lotMultiplier: hasRejected ? state.lotMultiplier : 1,
         legs: state.legs.map((l) => {
           if (l.status !== "OPEN" || !l.enabled) return l;
           const agg = qtyWeightByCid[l.contract_id];
+          if (!agg || agg.den <= 0) return l;
           return {
             ...l,
             lots: l.lots * mult,
-            entry_price: agg && agg.den > 0 ? round2(agg.num / agg.den) : l.entry_price,
+            entry_price: round2(agg.num / agg.den),
           };
         }),
       }));
@@ -220,6 +229,7 @@ export const useStrategyStore = create<StrategyState>()(
       const savedFrom: ModeWorkspaceSnapshot = {
         strategyId: cur.strategyId,
         strategyName: cur.strategyName,
+        savedOriginName: cur.savedOriginName,
         legs: cur.legs,
         closedLegs: cur.closedLegs,
         realizedPnl: cur.realizedPnl,
@@ -235,6 +245,7 @@ export const useStrategyStore = create<StrategyState>()(
         workspaceMode: toMode,
         strategyId: target.strategyId,
         strategyName: target.strategyName,
+        savedOriginName: target.savedOriginName,
         legs: target.legs,
         closedLegs: target.closedLegs,
         realizedPnl: target.realizedPnl,
@@ -369,6 +380,7 @@ export const useStrategyStore = create<StrategyState>()(
       set((state) => ({
         strategyId: null,
         strategyName: strategyName ?? state.strategyName,
+        savedOriginName: "",
         legs,
         closedLegs: [],
         realizedPnl: 0,
@@ -717,6 +729,7 @@ export const useStrategyStore = create<StrategyState>()(
       set({
         strategyId: null,
         strategyName: "Untitled Strategy",
+        savedOriginName: "",
         legs: [],
         closedLegs: [],
         realizedPnl: 0,
@@ -749,6 +762,7 @@ export const useStrategyStore = create<StrategyState>()(
         closedLegs: [...newClosed, ...cur.closedLegs],
         realizedPnl: round2(cur.realizedPnl + realizedDelta),
         lotMultiplier: cur.legs.every((l) => settledIds.has(l.leg_id)) ? 1 : cur.lotMultiplier,
+        noticeSeq: cur.noticeSeq + 1,
         lastExecutionNotice: `Auto-settled ${events.length} expired leg(s) at 15:30 IST · Realized ${realizedDelta >= 0 ? "+" : ""}₹${realizedDelta.toFixed(2)}`,
       }));
     },
@@ -760,6 +774,7 @@ export const useStrategyStore = create<StrategyState>()(
       set((state) => ({
         strategyId: saved.id,
         strategyName: saved.name,
+        savedOriginName: saved.name,
         legs: saved.legs ?? [],
         closedLegs: saved.closed_legs ?? [],
         realizedPnl: Number(saved.realized_pnl ?? 0),

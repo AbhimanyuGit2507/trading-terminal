@@ -77,6 +77,8 @@ export function StrategyBuilderPanel() {
   );
   const maxLossTriggered = useStrategyStore((s) => s.maxLossTriggered);
 
+  const savedOriginName = useStrategyStore((s) => s.savedOriginName);
+  const setSavedOriginName = useStrategyStore((s) => s.setSavedOriginName);
   const setStrategyName = useStrategyStore((s) => s.setStrategyName);
   const setLotMultiplier = useStrategyStore((s) => s.setLotMultiplier);
   const setDailyMaxLossLimit = useStrategyStore((s) => s.setDailyMaxLossLimit);
@@ -119,7 +121,6 @@ export function StrategyBuilderPanel() {
   const [isLoadingPreset, setIsLoadingPreset] = useState(false);
   const [savedStrategies, setSavedStrategies] = useState<StrategyResponse[]>([]);
   const [loadingSaved, setLoadingSaved] = useState(false);
-  const [savedOriginName, setSavedOriginName] = useState("");
   const [showClosed, setShowClosed] = useState(false);
   const [legMenu, setLegMenu] = useState<LegContextMenuState | null>(null);
 
@@ -299,10 +300,13 @@ export function StrategyBuilderPanel() {
 
     useStrategyStore.setState({ isExecuting: true });
     try {
+      const risk = useRiskStore.getState();
       const res = await executeOrders({
         strategy_id: strategyId,
         trading_mode: tradingMode,
         action: "OPEN_LEGS",
+        product_type: risk.productType,
+        order_type: risk.orderType,
         slice_if_frozen: true,
         as_of: asOfIso || null,
         legs: active.map((l) => ({
@@ -311,15 +315,35 @@ export function StrategyBuilderPanel() {
           side: l.side,
           lots: l.lots,
           lot_size: l.lot_size,
-          limit_price: String(
-            activeLegQuotes[l.contract_id]?.ltp ?? l.entry_price
-          ),
+          product_type: l.product_type ?? risk.productType,
+          order_type: risk.orderType,
+          limit_price:
+            risk.orderType === "MARKET"
+              ? null
+              : String(activeLegQuotes[l.contract_id]?.ltp ?? l.entry_price),
           entry_price: String(l.entry_price),
+          target_price: l.target_price != null ? String(l.target_price) : null,
+          stop_loss_price: l.stop_loss_price != null ? String(l.stop_loss_price) : null,
+          trailing_jump: l.trailing_jump != null ? String(l.trailing_jump) : null,
         })),
       });
-      setLastExecutionNotice(
-        `Executed ${res.fills.length} slice fill(s) [${res.trading_mode}]`
-      );
+      const rejected = res.fills.filter((f) => f.status === "REJECTED" || f.status === "CANCELLED");
+      const accepted = res.fills.filter((f) => f.status !== "REJECTED" && f.status !== "CANCELLED");
+      if (accepted.length > 0) {
+        useStrategyStore
+          .getState()
+          .updateOpenLegEntriesFromFills(accepted, lotMultiplier, rejected.length > 0);
+      }
+      if (rejected.length > 0 && accepted.length === 0) {
+        setLastExecutionNotice(
+          `Order rejected: ${rejected[0]?.oms_error || rejected[0]?.status || "Rejected"}`
+        );
+      } else {
+        const suffix = rejected.length > 0 ? ` (${rejected.length} rejected)` : "";
+        setLastExecutionNotice(
+          `Executed ${accepted.length || res.fills.length} slice fill(s)${suffix} [${res.trading_mode}]`
+        );
+      }
     } catch (err) {
       setLastExecutionNotice(
         err instanceof Error ? `Execution error: ${err.message}` : "Execution failed"
@@ -598,7 +622,19 @@ export function StrategyBuilderPanel() {
           )}
           <button
             type="button"
-            onClick={() => void squareOffAll()}
+            onClick={() => {
+              if (
+                isRealBrokerMode &&
+                executionMode === "DHAN_LIVE" &&
+                typeof window !== "undefined" &&
+                !window.confirm(
+                  "REAL-MONEY SQUARE OFF: Close ALL active open positions on DhanHQ LIVE?"
+                )
+              ) {
+                return;
+              }
+              void squareOffAll();
+            }}
             disabled={isExecuting || openLegs.length === 0}
             title="Square Off All open legs"
             className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"

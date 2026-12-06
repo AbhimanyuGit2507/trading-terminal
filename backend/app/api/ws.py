@@ -80,6 +80,7 @@ async def websocket_stream(
         "active_contracts": [],
     }
     sub_event = asyncio.Event()
+    sub_wake_event = asyncio.Event()
 
     async def _push_once() -> None:
         sym: IndexSymbol = state["symbol"]  # type: ignore[assignment]
@@ -103,6 +104,7 @@ async def websocket_stream(
             while True:
                 await sub_event.wait()
                 while state["subscribed"]:
+                    sub_wake_event.clear()
                     sched = get_market_schedule()
                     is_open, _ = sched.is_market_open_at(datetime.now(IST))
                     frozen = sched.freeze_off_market_hours and not is_open
@@ -123,7 +125,9 @@ async def websocket_stream(
                                 await websocket.send_json(
                                     WsTickFrameSchema(type="error", message="Live feed tick error").model_dump(mode="json")
                                 )
-                    await asyncio.sleep(5.0 if frozen else cadence_sec)
+                    timeout = 5.0 if frozen else cadence_sec
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(sub_wake_event.wait(), timeout=timeout)
                 last_closed_sub_key = None
         except (WebSocketDisconnect, RuntimeError, asyncio.CancelledError):
             return
@@ -165,6 +169,7 @@ async def websocket_stream(
                 state["active_contracts"] = msg.active_contracts
                 state["subscribed"] = True
                 sub_event.set()
+                sub_wake_event.set()
                 logger.info(
                     "WS subscribe symbol=%s expiry=%s active_contracts=%d",
                     msg.symbol,

@@ -236,6 +236,7 @@ class DhanLiveMarketProvider:
         self._rest_chain_cooldown_until: dict[tuple[str, date], float] = {}
         self._rest_chain_locks: dict[tuple[str, date], asyncio.Lock] = {}
         self._day_open_cache: dict[tuple[str, date], tuple[float, float]] = {}
+        self._sub_diff_lock = asyncio.Lock()
 
         self.token_manager.register_reload_listener(self.hot_reload)
 
@@ -309,36 +310,39 @@ class DhanLiveMarketProvider:
         return to_add, to_remove
 
     async def _send_subscription_diff(self, ws: Any, desired_contracts: set[str]) -> None:
-        to_add, to_remove = self.compute_subscription_diff(desired_contracts)
-        for batch_start in range(0, len(to_remove), 100):
-            chunk = to_remove[batch_start : batch_start + 100]
-            await ws.send(
-                json.dumps(
-                    {
-                        "RequestCode": 22,
-                        "InstrumentCount": len(chunk),
-                        "InstrumentList": chunk,
-                    }
+        async with self._sub_diff_lock:
+            to_add, to_remove = self.compute_subscription_diff(desired_contracts)
+            for batch_start in range(0, len(to_remove), 100):
+                chunk = to_remove[batch_start : batch_start + 100]
+                await ws.send(
+                    json.dumps(
+                        {
+                            "RequestCode": 22,
+                            "InstrumentCount": len(chunk),
+                            "InstrumentList": chunk,
+                        }
+                    )
                 )
-            )
-            for item in chunk:
-                self._subscribed_keys.discard((item["ExchangeSegment"], item["SecurityId"]))
+                for item in chunk:
+                    self._subscribed_keys.discard((item["ExchangeSegment"], item["SecurityId"]))
 
-        for batch_start in range(0, len(to_add), 100):
-            chunk = to_add[batch_start : batch_start + 100]
-            await ws.send(
-                json.dumps(
-                    {
-                        "RequestCode": 21,
-                        "InstrumentCount": len(chunk),
-                        "InstrumentList": chunk,
-                    }
+            for batch_start in range(0, len(to_add), 100):
+                chunk = to_add[batch_start : batch_start + 100]
+                await ws.send(
+                    json.dumps(
+                        {
+                            "RequestCode": 21,
+                            "InstrumentCount": len(chunk),
+                            "InstrumentList": chunk,
+                        }
+                    )
                 )
-            )
-            for item in chunk:
-                self._subscribed_keys.add((item["ExchangeSegment"], item["SecurityId"]))
+                for item in chunk:
+                    self._subscribed_keys.add((item["ExchangeSegment"], item["SecurityId"]))
 
     def process_binary_message(self, payload: bytes) -> None:
+        from app.services.market_schedule import get_market_schedule
+
         pkt = decode_dhan_binary_packet(payload)
         if pkt is None:
             return
@@ -351,6 +355,14 @@ class DhanLiveMarketProvider:
 
         cid = self.scrip_master.to_contract(pkt.exchange_segment, pkt.security_id)
         if cid is None:
+            return
+
+        sched = get_market_schedule()
+        if (
+            sched.freeze_off_market_hours
+            and not sched.is_market_open_at(datetime.now(IST))[0]
+            and cid in self.ticks
+        ):
             return
 
         prev = self.ticks.get(cid)
@@ -459,11 +471,16 @@ class DhanLiveMarketProvider:
     async def _fetch_rest_option_chain(
         self, sym: str, chosen_expiry: date, now_ist: datetime
     ) -> MockChainData | None:
+        from app.services.market_schedule import resolve_effective_as_of
+
         cache_key = (sym, chosen_expiry)
         lock = self._rest_chain_locks.setdefault(cache_key, asyncio.Lock())
         async with lock:
             now_mono = time.monotonic()
             cached = self._rest_chain_cache.get(cache_key)
+            _, is_frozen = resolve_effective_as_of(None)
+            if is_frozen and cached is not None:
+                return cached[1]
             if cached and now_mono - cached[0] < 3.5:
                 return cached[1]
             if now_mono < self._rest_chain_cooldown_until.get(cache_key, 0.0):
@@ -684,8 +701,10 @@ class DhanLiveMarketProvider:
     async def get_option_chain(
         self, symbol: str, expiry: date | None = None, as_of: datetime | None = None
     ) -> tuple[MockChainData, list[ExpiryInfo]]:
+        from app.services.market_schedule import resolve_effective_as_of
+
         sym = symbol.upper()
-        now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
+        now_ist, _ = resolve_effective_as_of(as_of)
         expiries = await self.get_expiries(sym, as_of=now_ist)
         chosen_expiry = expiry or expiries[0].expiry_date
         spec = get_instrument_spec(sym, chosen_expiry)
@@ -693,7 +712,7 @@ class DhanLiveMarketProvider:
         # 1. Offline mode (no live Dhan token): use real ingested Parquet -> else explicit test mock -> else honest empty DISCONNECTED
         if not self.token_manager.has_live_credentials():
             if self.parquet_provider is not None:
-                avail = self.parquet_provider.get_available_dates(sym)
+                avail = await asyncio.to_thread(self.parquet_provider.get_available_dates, sym)
                 if avail:
                     latest_dt = datetime.combine(avail[-1], datetime.max.time().replace(hour=15, minute=29), tzinfo=IST)
                     try:
@@ -889,7 +908,9 @@ class DhanLiveMarketProvider:
     async def get_contract_quotes(
         self, contract_ids: list[str], as_of: datetime | None = None
     ) -> dict[str, LegQuoteSchema]:
-        now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
+        from app.services.market_schedule import resolve_effective_as_of
+
+        now_ist, _ = resolve_effective_as_of(as_of)
         if not self.token_manager.has_live_credentials():
             if self.parquet_provider is not None:
                 try:
@@ -999,15 +1020,9 @@ class DhanLiveMarketProvider:
         active_contracts: list[str],
         as_of: datetime | None = None,
     ) -> WsTickFrameSchema:
-        from app.services.market_schedule import get_market_schedule
+        from app.services.market_schedule import resolve_effective_as_of
 
-        if as_of is not None:
-            now_ist = to_ist(as_of)
-        else:
-            now_ist = datetime.now(IST)
-            sched = get_market_schedule()
-            if sched.freeze_off_market_hours and not sched.is_market_open_at(now_ist)[0]:
-                now_ist = sched.last_session_close_at(now_ist)
+        now_ist, _ = resolve_effective_as_of(as_of)
         chain, _ = await self.get_option_chain(symbol, expiry=chain_expiry, as_of=now_ist)
         if self.token_manager.has_live_credentials() and chain.rows:
             self._update_desired_subscriptions(

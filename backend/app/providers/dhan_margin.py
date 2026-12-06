@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import time
@@ -90,42 +91,52 @@ class DhanMarginProvider:
             total_exposure = 0.0
             total_margin = 0.0
 
+            async def _query_single_leg(
+                client: httpx.AsyncClient, leg: PayoffLeg
+            ) -> tuple[float, float, float]:
+                cid = (
+                    build_future_contract_id(leg.exchange, leg.symbol, leg.expiry)
+                    if leg.option_type == "FUT"
+                    else build_option_contract_id(
+                        leg.exchange,
+                        leg.symbol,
+                        leg.expiry,
+                        float(leg.strike or spot),
+                        leg.option_type,
+                    )
+                )
+                mapped = self.scrip_master.to_dhan(cid)
+                if mapped is None:
+                    raise ValueError(f"Unmapped contract for Dhan margin: {cid}")
+                exch_seg, sec_id = mapped
+                body = {
+                    "dhanClientId": client_id,
+                    "exchangeSegment": exch_seg,
+                    "transactionType": leg.side,
+                    "quantity": leg.lots * leg.lot_size,
+                    "productType": "MARGIN",
+                    "securityId": sec_id,
+                    "price": max(0.05, float(leg.entry_price)),
+                }
+                resp = await client.post(DHAN_MARGIN_URL, json=body, headers=headers)
+                if resp.status_code in (401, 403):
+                    self.token_manager.mark_token_expired("Dhan margin auth rejected (401/403).")
+                    raise PermissionError("Token expired")
+                resp.raise_for_status()
+                data = resp.json()
+                return (
+                    float(data.get("spanMargin") or 0.0),
+                    float(data.get("exposureMargin") or 0.0),
+                    float(data.get("totalMargin") or 0.0),
+                )
+
             async def _query_legs(client: httpx.AsyncClient) -> None:
                 nonlocal total_span, total_exposure, total_margin
-                for leg in active:
-                    cid = (
-                        build_future_contract_id(leg.exchange, leg.symbol, leg.expiry)
-                        if leg.option_type == "FUT"
-                        else build_option_contract_id(
-                            leg.exchange,
-                            leg.symbol,
-                            leg.expiry,
-                            float(leg.strike or spot),
-                            leg.option_type,
-                        )
-                    )
-                    mapped = self.scrip_master.to_dhan(cid)
-                    if mapped is None:
-                        raise ValueError(f"Unmapped contract for Dhan margin: {cid}")
-                    exch_seg, sec_id = mapped
-                    body = {
-                        "dhanClientId": client_id,
-                        "exchangeSegment": exch_seg,
-                        "transactionType": leg.side,
-                        "quantity": leg.lots * leg.lot_size,
-                        "productType": "MARGIN",
-                        "securityId": sec_id,
-                        "price": max(0.05, float(leg.entry_price)),
-                    }
-                    resp = await client.post(DHAN_MARGIN_URL, json=body, headers=headers)
-                    if resp.status_code in (401, 403):
-                        self.token_manager.mark_token_expired("Dhan margin auth rejected (401/403).")
-                        raise PermissionError("Token expired")
-                    resp.raise_for_status()
-                    data = resp.json()
-                    total_span += float(data.get("spanMargin") or 0.0)
-                    total_exposure += float(data.get("exposureMargin") or 0.0)
-                    total_margin += float(data.get("totalMargin") or 0.0)
+                results = await asyncio.gather(*(_query_single_leg(client, leg) for leg in active))
+                for s_m, e_m, t_m in results:
+                    total_span += s_m
+                    total_exposure += e_m
+                    total_margin += t_m
 
             if self._external_client is not None:
                 await _query_legs(self._external_client)
@@ -135,19 +146,26 @@ class DhanMarginProvider:
 
             # Apply portfolio hedge awareness against standalone sum using stress model ceiling if multi-leg
             stress = await self.fallback.estimate_margin(active, spot, as_of)
-            if len(active) > 1 and stress.hedge_benefit > 0 and stress.total_margin > 0:
-                effective_total = min(total_margin, stress.total_margin)
+            if (
+                len(active) > 1
+                and stress.hedge_benefit > 0
+                and stress.total_margin > 0
+                and stress.total_margin < total_margin
+            ):
+                effective_total = stress.total_margin
                 hedge_benefit = round(max(0.0, total_margin - effective_total), 2)
+                margin_src = "estimated_stress"
             else:
                 effective_total = total_margin
                 hedge_benefit = 0.0
+                margin_src = "dhan_span_api"
 
             breakdown = MarginBreakdown(
                 span_proxy=round(total_span, 2),
                 exposure_proxy=round(total_exposure, 2),
                 total_margin=round(effective_total, 2),
                 hedge_benefit=hedge_benefit,
-                margin_source="dhan_span_api",
+                margin_source=margin_src,
             )
             if len(self._cache) > 128:
                 cutoff = now_ts - self.cache_ttl_seconds

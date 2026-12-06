@@ -141,9 +141,16 @@ async def update_market_schedule_endpoint(
     req: MarketScheduleUpdatePayload,
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
+    from app.api.deps import get_market_provider
+
     sched = get_market_schedule()
     sched.apply_payload(req.model_dump(exclude_none=True))
     await sched.save_to_db(session)
+    provider = get_market_provider()
+    if hasattr(provider, "_expiry_cache"):
+        provider._expiry_cache.clear()
+    if hasattr(provider, "_rest_chain_cache"):
+        provider._rest_chain_cache.clear()
     return sched.to_dict()
 
 

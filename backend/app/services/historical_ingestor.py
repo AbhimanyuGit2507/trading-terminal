@@ -441,7 +441,7 @@ class DhanRollingOptionIngestor:
                 "DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN must be configured in .env before live ingestion."
             )
 
-        today = date.today()
+        today = datetime.now(IST).date()
         eff_to = min(to_date, today)
         eff_from = min(from_date, eff_to)
 
