@@ -224,9 +224,9 @@ def resolve_effective_as_of(as_of: datetime | None) -> tuple[datetime, bool]:
 
 async def run_missed_days_catchup(lookback_trading_days: int = 5) -> None:
     """Catch up recent missing trading days when waking on ephemeral/free hosting."""
+    from app.api.deps import get_token_manager
     from app.core.config import get_settings
     from app.providers.parquet_hist import ParquetHistoricalProvider
-    from app.services.dhan_auth import get_token_manager
 
     sched = get_market_schedule()
     if not sched.auto_ingest_enabled:
@@ -261,9 +261,9 @@ async def run_daily_auto_ingest(
     import httpx
     from sqlalchemy.exc import SQLAlchemyError
 
+    from app.api.deps import get_token_manager
     from app.core.config import get_settings
     from app.db.session import AsyncSessionLocal
-    from app.services.dhan_auth import get_token_manager
     from app.services.historical_ingestor import DhanRollingOptionIngestor
     from app.services.parquet_persistence import save_parquet_dir_to_db
 

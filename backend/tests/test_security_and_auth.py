@@ -230,3 +230,20 @@ def test_get_client_ip_prefers_rightmost_xff() -> None:
     )
     assert get_client_ip(req) == "10.20.30.40"
 
+
+def test_auto_ingest_and_catchup_no_credentials_clean() -> None:
+    import asyncio
+    from unittest.mock import MagicMock, patch
+
+    from app.services.market_schedule import run_daily_auto_ingest, run_missed_days_catchup
+
+    fake_mgr = MagicMock()
+    fake_mgr.has_live_credentials.return_value = False
+
+    with patch("app.api.deps.get_token_manager", return_value=fake_mgr):
+        asyncio.run(run_missed_days_catchup(lookback_trading_days=2))
+        res = asyncio.run(run_daily_auto_ingest(force=True))
+    assert res["ran"] is False
+    assert res["reason"] == "no_credentials"
+
+
