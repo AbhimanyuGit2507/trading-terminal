@@ -51,7 +51,9 @@ async def test_mtm_breaker_cancels_orders_exits_positions_and_blocks_subsequent_
         if request.method == "GET" and request.url.path == "/v2/super/orders":
             return httpx.Response(
                 200,
-                json=[{"orderId": "SUP-TRANSIT-1", "orderStatus": "TRANSIT"}],
+                json=[]
+                if ("DELETE", "/v2/super/orders/SUP-TRANSIT-1/ENTRY_LEG") in calls
+                else [{"orderId": "SUP-TRANSIT-1", "orderStatus": "TRANSIT"}],
             )
         if request.method == "DELETE" and request.url.path in (
             "/v2/orders/ORD-PENDING-1",

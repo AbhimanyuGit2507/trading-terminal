@@ -149,7 +149,7 @@ export function StrategyBuilderPanel() {
   const squareOffAll = useStrategyStore((s) => s.squareOffAll);
   const exitLegs = useStrategyStore((s) => s.exitLegs);
   const clearStrategy = useStrategyStore((s) => s.clearStrategy);
-  const loadSavedStrategy = useStrategyStore((s) => s.loadSavedStrategy);
+  const openSavedStrategy = useStrategyStore((s) => s.openSavedStrategy);
   const setLastExecutionNotice = useStrategyStore(
     (s) => s.setLastExecutionNotice
   );
@@ -317,8 +317,8 @@ export function StrategyBuilderPanel() {
     }
   };
 
-  const handleLoadSavedPreset = (saved: StrategyResponse) => {
-    if (loadSavedStrategy(saved)) setSavedOriginName(saved.name);
+  const handleLoadSavedPreset = async (saved: StrategyResponse) => {
+    if (await openSavedStrategy(saved.id)) setSavedOriginName(saved.name);
   };
 
   const handleDeleteSavedPreset = async (id: string, name: string) => {

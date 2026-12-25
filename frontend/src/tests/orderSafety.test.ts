@@ -90,6 +90,7 @@ beforeEach(() => {
   vi.spyOn(api, "createStrategy").mockRejectedValue(new Error("offline"));
   vi.spyOn(api, "updateStrategy").mockRejectedValue(new Error("offline"));
   vi.spyOn(api, "getBatchQuotes").mockResolvedValue({});
+  vi.spyOn(api, "getOrderBatch").mockRejectedValue(new api.ApiError("Not found", 404));
   useStrategyStore.setState({
     workspaceMode: "builder",
     strategyId: null,
@@ -279,6 +280,92 @@ describe("loss limit", () => {
     await vi.waitFor(() => expect(store().isExecuting).toBe(false));
     expect(send).toHaveBeenCalledTimes(1);
     expect(store().maxLossTriggered).toBe(false);
+  });
+});
+
+describe("after an independent review", () => {
+  const placed = (over: Partial<StrategyLeg> = {}) => leg({ placed_mode: "DHAN_LIVE", ...over });
+  const pendingExit = result([
+    { strike: 24400, side: "BUY", filled: 0, qty: 130, price: 200, status: "PENDING" },
+  ]);
+  const rejectedExit = result([
+    { strike: 24400, side: "BUY", filled: 0, qty: 130, price: 200, status: "REJECTED", error: "RMS" },
+  ]);
+
+  it.each(["loss", "target"] as const)(
+    "the %s limit fires again if its exit is rejected later",
+    async (kind) => {
+      const send = vi.spyOn(api, "executeOrders").mockResolvedValue(pendingExit);
+      const price = kind === "loss" ? 200 : 20;
+      useStrategyStore.setState({
+        legs: [placed()],
+        dailyMaxLossLimit: kind === "loss" ? 1000 : null,
+        profitTarget: kind === "target" ? 1000 : null,
+      });
+      useMarketStore.setState({ activeLegQuotes: { [cid(24400)]: quote(24400, price) } });
+      const clock = vi.spyOn(Date, "now");
+      let now = 4_000_000_000_000 + (kind === "loss" ? 0 : 9e6);
+      clock.mockImplementation(() => now);
+      store().evaluateGuards();
+      await vi.waitFor(() => expect(store().legs[0].pending_action).toBe("EXIT"));
+      await vi.waitFor(() => expect(store().isExecuting).toBe(false));
+      store().evaluateGuards();
+      expect(send).toHaveBeenCalledTimes(1);
+
+      vi.spyOn(api, "getOrderBatch").mockResolvedValue(rejectedExit);
+      await store().syncPendingOrders();
+      now += 3_600_000;
+      store().evaluateGuards();
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(store().isExecuting).toBe(false));
+    }
+  );
+
+  it("a refusal is checked: if an order did go out, the leg is not forgotten", async () => {
+    vi.spyOn(api, "executeOrders").mockRejectedValue(new api.ApiError("Token expired", 400));
+    vi.spyOn(api, "getOrderBatch").mockResolvedValue(
+      result([{ strike: 24400, side: "SELL", filled: 130, price: 101 }])
+    );
+    useStrategyStore.setState({ legs: [leg()] });
+    await store().placePlans();
+    expect(store().legs[0]).toMatchObject({ placed_mode: "DHAN_LIVE", entry_price: 101 });
+  });
+
+  it("opening an old saved copy can't turn a real position back into a plan", () => {
+    useStrategyStore.setState({ strategyId: "S", legs: [placed()] });
+    store().loadSavedStrategy({
+      id: "S", name: "X", symbol: "NIFTY", mode: "builder", legs: [leg()], closed_legs: [],
+      realized_pnl: "0", metadata: {},
+    } as never);
+    expect(store().legs[0].placed_mode).toBe("DHAN_LIVE");
+  });
+
+  it("opens saved strategies from a fresh copy", async () => {
+    const fresh = {
+      id: "S2", name: "Y", symbol: "NIFTY", mode: "builder", legs: [placed()], closed_legs: [],
+      realized_pnl: "0", metadata: {},
+    } as never;
+    const get = vi.spyOn(api, "getStrategy").mockResolvedValue(fresh);
+    expect(await store().openSavedStrategy("S2")).toBe(true);
+    expect(get).toHaveBeenCalledWith("S2");
+    expect(store().legs[0].placed_mode).toBe("DHAN_LIVE");
+  });
+
+  it("keeps MARGIN and INTRADAY positions apart, each with its own product", async () => {
+    const send = vi.spyOn(api, "executeOrders");
+    const fill = (product_type: string) => {
+      const r = result([{ strike: 24400, side: "SELL", filled: 65, price: 100 }]);
+      return { ...r, fills: r.fills.map((f) => ({ ...f, product_type })) } as ExecutionResult;
+    };
+    send.mockResolvedValueOnce(fill("MARGIN")).mockResolvedValueOnce(fill("INTRADAY"));
+    useStrategyStore.setState({ legs: [leg({ lots: 1 })] });
+    await store().placePlans();
+    useStrategyStore.setState({ legs: [...store().legs, leg({ leg_id: "b", lots: 1 })] });
+    await store().placePlans();
+    expect(store().legs.map((l) => [l.lots, l.product_type])).toEqual([
+      [1, "MARGIN"],
+      [1, "INTRADAY"],
+    ]);
   });
 });
 

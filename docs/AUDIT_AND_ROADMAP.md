@@ -33,6 +33,8 @@ These could only be tested against a simulated Dhan, so the first live test is t
 - An order whose answer was lost is looked up, never sent again.
 - Exits go where the leg was opened (Paper, Sandbox or Live), whatever the screen is set to.
 - Stops, targets and loss limits ignore estimated and replayed prices.
+- The kill switch only says "closed" once Dhan shows no positions and no order that could still fill. If not, it keeps trying, even after a server restart.
+- The loss limit keeps working if the database is down.
 - A backtest day with missing prices is skipped and counted, never half traded.
 
 ## Next features

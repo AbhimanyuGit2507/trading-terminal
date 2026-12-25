@@ -5200,6 +5200,17 @@
             "title": "Is Super Order",
             "default": false
           },
+          "product_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Type"
+          },
           "oms_error": {
             "anyOf": [
               {

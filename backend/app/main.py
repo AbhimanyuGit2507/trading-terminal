@@ -47,8 +47,6 @@ from app.core.security import (
     verify_terminal_key,
 )
 from app.db.session import AsyncSessionLocal, engine, get_db_session
-from app.providers.dhan_broker import DhanBrokerError
-from app.services.dhan_auth import DhanAuthError
 from app.services.market_schedule import (
     IST,
     get_market_schedule,
@@ -87,9 +85,13 @@ async def _mtm_circuit_breaker_loop() -> None:
                 continue
             now = time.monotonic()
             if now >= next_arm_check:
-                async with AsyncSessionLocal() as session:
-                    await risk_guard.refresh_live_armed(session)
                 next_arm_check = now + 30.0
+                try:
+                    async with AsyncSessionLocal() as session:
+                        await risk_guard.refresh_live_armed(session)
+                except Exception as exc:  # noqa: BLE001
+                    # The loss limit needs only Dhan. Keep the last known answer and carry on.
+                    logger.error("Order history unavailable: %s", redact_secrets(str(exc)))
             sandbox = risk_guard.active_execution_mode == "DHAN_SANDBOX"
             if not (risk_guard.live_armed or sandbox):
                 continue
@@ -99,7 +101,7 @@ async def _mtm_circuit_breaker_loop() -> None:
                         "Loss limit is NOT being watched: the Dhan token is missing or expired."
                     )
                 continue
-            if risk_guard.exit_incomplete:
+            if risk_guard.exit_incomplete and risk_guard.daily_kill_switch_active:
                 async with AsyncSessionLocal() as session:
                     await risk_guard.retry_incomplete_exit(session)
                 continue
@@ -110,22 +112,20 @@ async def _mtm_circuit_breaker_loop() -> None:
             delay = 1.0 if any(p.net_qty for p in positions) else 5.0
             failures = 0
             risk_guard.breaker_error = None
+            risk_guard.note_open_after_kill(any(p.net_qty for p in positions))
             async with AsyncSessionLocal() as session:
                 await risk_guard.evaluate_mtm_and_enforce(session, net_mtm, env=env)
-                if now >= next_reconcile:
-                    next_reconcile = now + 10.0
-                    if await dhan_broker.has_unsettled_orders(session, env):
-                        await dhan_broker.reconcile_orders(session, env)
+            if now >= next_reconcile:
+                next_reconcile = now + 10.0
+                try:
+                    async with AsyncSessionLocal() as session:
+                        if await dhan_broker.has_unsettled_orders(session, env):
+                            await dhan_broker.reconcile_orders(session, env)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("Could not update order history: %s", redact_secrets(str(exc)))
         except asyncio.CancelledError:
             raise
-        except (
-            httpx.HTTPError,
-            SQLAlchemyError,
-            DhanAuthError,
-            DhanBrokerError,
-            OSError,
-            ValueError,
-        ) as exc:  # pragma: no cover - defensive loop guard
+        except Exception as exc:  # noqa: BLE001 - whatever goes wrong, this loop must never stop
             failures += 1
             delay = 2.0
             if failures >= 5:

@@ -6,6 +6,7 @@ import {
   executeOrders,
   getBatchQuotes,
   getOrderBatch,
+  getStrategy,
   updateStrategy,
   wasRefused,
 } from "@/lib/api/client";
@@ -176,6 +177,8 @@ export interface StrategyState {
   clearStrategy: () => void;
   /** False if refused because it would drop orders that are open or still being confirmed. */
   loadSavedStrategy: (saved: StrategyResponse) => boolean;
+  /** Open a saved strategy from a fresh copy, because lists on screen can be out of date. */
+  openSavedStrategy: (id: string) => Promise<boolean>;
   setLastExecutionNotice: (msg: string | null, tone?: NoticeTone) => void;
 }
 
@@ -188,6 +191,7 @@ const BUSY: OrderOutcome = {
 };
 const missingSince = new Map<string, number>();
 let guardRetryAt = 0;
+let targetFired = false; // the profit target started an exit that is not finished yet
 let isSyncing = false;
 
 function paperMode(workspaceMode: "builder" | "simulator"): TradingMode {
@@ -272,8 +276,11 @@ function changeBook(key: string, fn: (book: Book) => Book): "builder" | "simulat
   return null;
 }
 
+const unstored = new Set<"builder" | "simulator">();
+
 /** Keep the stored copy in step with executed trades. Real Dhan trades are always stored. */
 async function storeBook(mode: "builder" | "simulator"): Promise<void> {
+  unstored.delete(mode);
   const ws = currentWorkspaces()[mode];
   const real = ws.legs.some((l) => isDhanMode(l.placed_mode) || l.pending_action);
   if (!ws.strategyId && !real) return;
@@ -302,7 +309,8 @@ async function storeBook(mode: "builder" | "simulator"): Promise<void> {
       });
     }
   } catch {
-    // The browser copy is still kept; the next trade or a manual Save stores it again.
+    // The browser copy is still kept; it is stored again on the next trade or before leaving it.
+    unstored.add(mode);
   }
 }
 
@@ -320,6 +328,23 @@ function describe(change: BookChange, action: "OPEN" | "EXIT", mode: string): Or
     pending: false,
     message: change.filledLots > 0 ? `${done}. ${detail}` : `Order failed: ${detail}`,
   };
+}
+
+/** An automatic exit did not close everything, so the limits must be able to fire again. */
+function rearmGuards(mode: "builder" | "simulator"): void {
+  guardRetryAt = Date.now() + GUARD_RETRY_MS;
+  targetFired = false;
+  const s = useStrategyStore.getState();
+  if (s.workspaceMode === mode) {
+    useStrategyStore.setState({ maxLossTriggered: false });
+  } else {
+    useStrategyStore.setState({
+      workspacesByMode: {
+        ...s.workspacesByMode,
+        [mode]: { ...s.workspacesByMode[mode], maxLossTriggered: false },
+      },
+    });
+  }
 }
 
 function settleBatch(key: string, action: "OPEN" | "EXIT", result: ExecutionResult): OrderOutcome {
@@ -340,7 +365,41 @@ function settleBatch(key: string, action: "OPEN" | "EXIT", result: ExecutionResu
       message: "Order sent. Waiting for Dhan to fill it.",
     };
   }
-  return describe(applied, action, result.trading_mode);
+  const outcome = describe(applied, action, result.trading_mode);
+  if (action === "EXIT") {
+    if (!outcome.ok) rearmGuards(where);
+    else if (targetFired) {
+      targetFired = false;
+      useStrategyStore.setState({ profitTarget: null });
+    }
+  }
+  return outcome;
+}
+
+/** A refusal means nothing was sent. For real orders, check that before believing it. */
+async function refusedOutcome(
+  key: string,
+  action: "OPEN" | "EXIT",
+  mode: TradingMode,
+  err: ApiError
+): Promise<OrderOutcome> {
+  if (isDhanMode(mode) && err.status !== 401) {
+    try {
+      return settleBatch(key, action, await getOrderBatch(key));
+    } catch (lookup) {
+      if (!(lookup instanceof ApiError) || lookup.status !== 404) {
+        return {
+          ok: false,
+          pending: true,
+          message: `${err.message} Checking whether any order went through. Don't send it again.`,
+        };
+      }
+    }
+  }
+  const where = changeBook(key, (book) => releasePending(book, key));
+  if (where && isDhanMode(mode)) void storeBook(where);
+  if (where && action === "EXIT") rearmGuards(where);
+  return { ok: false, pending: false, message: `Order failed: ${err.message}` };
 }
 
 /** Send one batch under one key. If the answer is lost, legs stay pending and are looked up. */
@@ -361,11 +420,7 @@ async function sendBatch(
     return settleBatch(key, action, result);
   } catch (err) {
     const reason = err instanceof Error ? err.message : "no answer from the server";
-    if (wasRefused(err)) {
-      const where = changeBook(key, (book) => releasePending(book, key));
-      if (where && isDhanMode(mode)) void storeBook(where);
-      return { ok: false, pending: false, message: `Order failed: ${reason}` };
-    }
+    if (wasRefused(err)) return refusedOutcome(key, action, mode, err as ApiError);
     return {
       ok: false,
       pending: true,
@@ -474,7 +529,7 @@ export const useStrategyStore = create<StrategyState>()(
         pnl >= cur.profitTarget &&
         legsToSquareOff(cur.legs).length > 0
       ) {
-        set({ profitTarget: null });
+        targetFired = true;
         void get().squareOffAll("Profit target").then(retryLater);
         return;
       }
@@ -964,6 +1019,7 @@ export const useStrategyStore = create<StrategyState>()(
               missingSince.delete(key);
               const where = changeBook(key, (book) => releasePending(book, key));
               if (where) void storeBook(where);
+              if (where && action === "EXIT") rearmGuards(where);
               get().setLastExecutionNotice(
                 action === "EXIT"
                   ? "The exit never reached the server. The position is still open."
@@ -1025,6 +1081,11 @@ export const useStrategyStore = create<StrategyState>()(
 
     loadSavedStrategy: (saved) => {
       const cur = get();
+      if (saved.id === cur.strategyId && holdsDhanWork(cur.legs)) {
+        // What is on screen is newer than any stored copy.
+        cur.setLastExecutionNotice(`"${saved.name}" is already open.`, "info");
+        return true;
+      }
       if (saved.id !== cur.strategyId) {
         const unsettled = cur.legs.some((l) => l.pending_action);
         if (unsettled || (!cur.strategyId && holdsDhanWork(cur.legs))) {
@@ -1060,6 +1121,21 @@ export const useStrategyStore = create<StrategyState>()(
       }
       refreshQuotes((saved.legs ?? []).map((l) => l.contract_id));
       return true;
+    },
+
+    openSavedStrategy: async (id) => {
+      const cur = get();
+      try {
+        if (id !== cur.strategyId && unstored.has(cur.workspaceMode)) {
+          await storeBook(cur.workspaceMode);
+          if (unstored.has(cur.workspaceMode)) throw new Error("your open trades aren't saved yet");
+        }
+        return get().loadSavedStrategy(await getStrategy(id));
+      } catch (err) {
+        const why = err instanceof Error ? err.message : "no answer from the server";
+        get().setLastExecutionNotice(`Could not open that strategy: ${why}.`, "err");
+        return false;
+      }
     },
   }))
 );

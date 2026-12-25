@@ -2126,6 +2126,8 @@ export interface components {
              * @default false
              */
             is_super_order: boolean;
+            /** Product Type */
+            product_type?: string | null;
             /** Oms Error */
             oms_error?: string | null;
             /**

@@ -163,6 +163,11 @@ export function TopBar() {
           `Kill switch done: all positions closed, ${t.cancelled_orders} order(s) cancelled. New orders are blocked.`,
           "ok"
         );
+      } else if ((t.environments ?? []).length === 0) {
+        setLastExecutionNotice(
+          "Kill switch is on: new orders are blocked. This app has placed no live orders, so your Dhan account was not touched.",
+          "info"
+        );
       }
       void useStrategyStore.getState().syncPendingOrders();
     } else if (res.error) {

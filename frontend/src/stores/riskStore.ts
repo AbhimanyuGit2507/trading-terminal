@@ -190,7 +190,7 @@ export const useRiskStore = create<RiskStoreState>((set, get) => ({
       set({
         isTriggeringKill: false,
         lastRiskError:
-          res.flat === false
+          res.flat === false && (res.environments ?? []).length > 0
             ? `NOT FLAT YET: ${left.length > 0 ? left.join(", ") : "positions may still be open"}. The server keeps retrying. Check the Dhan app now.`
             : null,
       });

@@ -222,6 +222,10 @@ export function listStrategies(): Promise<StrategyResponse[]> {
   return apiFetch<StrategyResponse[]>("/api/v1/strategies");
 }
 
+export function getStrategy(id: string): Promise<StrategyResponse> {
+  return apiFetch<StrategyResponse>(`/api/v1/strategies/${id}`);
+}
+
 export function createStrategy(req: StrategyCreateRequest): Promise<StrategyResponse> {
   return apiFetch<StrategyResponse>("/api/v1/strategies", {
     method: "POST",

@@ -14,7 +14,7 @@ export function StrategiesDrawer() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const activeDrawer = useUiStore((s) => s.activeDrawer);
   const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
-  const loadSavedStrategy = useStrategyStore((s) => s.loadSavedStrategy);
+  const openSavedStrategy = useStrategyStore((s) => s.openSavedStrategy);
   const loadChain = useMarketStore((s) => s.loadChain);
   const currentSymbol = useMarketStore((s) => s.symbol);
 
@@ -54,7 +54,7 @@ export function StrategiesDrawer() {
       if (strat.symbol !== currentSymbol) {
         await loadChain(strat.symbol);
       }
-      if (loadSavedStrategy(strat)) handleClose();
+      if (await openSavedStrategy(strat.id)) handleClose();
     } catch {
       // keep drawer open if chain load fails
     }

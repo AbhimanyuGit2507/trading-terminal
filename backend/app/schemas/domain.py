@@ -323,6 +323,7 @@ class OrderFillSchema(BaseModel):
     status: OrderStatus
     broker_order_id: str | None = None
     is_super_order: bool = False
+    product_type: str | None = None
     oms_error: str | None = None
     executed_at: datetime
 

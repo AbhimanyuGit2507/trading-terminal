@@ -134,6 +134,8 @@ class _PlannedLeg:
     product: str
     is_super: bool
     chunks: list[int] = field(default_factory=list)
+    # Super order (order id, leg) pairs that must go before this exit can be sent.
+    release: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _state_from_record(item: dict[str, Any]) -> _OrderState:
@@ -570,7 +572,29 @@ class DhanExecutionProvider:
         )
 
     async def _submit(
-        self, env: DhanEnv, plan: _PlannedLeg, quantity: int, correlation_id: str
+        self,
+        env: DhanEnv,
+        plan: _PlannedLeg,
+        quantity: int,
+        correlation_id: str,
+        is_exit: bool = False,
+    ) -> _OrderState:
+        """Send one order. Always answers with a state, so a sent order is never forgotten."""
+        guard = self._risk_guard
+        if guard is not None:
+            guard.orders_in_flight += 1  # an emergency exit waits for these
+        try:
+            return await self._submit_once(env, plan, quantity, correlation_id, is_exit)
+        except DhanAuthError as exc:  # raised before anything is sent
+            return _OrderState(status="REJECTED", error=f"Not sent: {exc}")
+        except (DhanBrokerError, httpx.HTTPError, ValueError):
+            return await self._resolve_unknown(env, correlation_id, plan.is_super)
+        finally:
+            if guard is not None:
+                guard.orders_in_flight -= 1
+
+    async def _submit_once(
+        self, env: DhanEnv, plan: _PlannedLeg, quantity: int, correlation_id: str, is_exit: bool
     ) -> _OrderState:
         client_id, _ = self._auth_headers()
         payload: dict[str, Any] = {
@@ -600,6 +624,8 @@ class DhanExecutionProvider:
 
         for attempt in range(3):
             await self._pace()
+            if self._halted(is_exit):
+                return _OrderState(status="REJECTED", error="Not sent: the kill switch was pressed.")
             try:
                 resp = await self._raw_request("POST", url, payload)
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError) as exc:
@@ -762,8 +788,10 @@ class DhanExecutionProvider:
     async def _check_exits(self, plans: list[_PlannedLeg], env: DhanEnv) -> None:
         """An exit may only reduce what Dhan says is open, in that position's own product type."""
         try:
-            positions = await self.fetch_positions(env)
+            # Orders first: an exit that fills in between then shows up as a smaller position.
+            # The other way round it would be missed and the position closed twice.
             orders = await self.fetch_orders(env)
+            positions = await self.fetch_positions(env)
         except (DhanBrokerError, DhanAuthError):
             if env == "SANDBOX":
                 return
@@ -771,7 +799,6 @@ class DhanExecutionProvider:
         if env == "SANDBOX" and not positions:
             return
         supers = await self._list_super_orders(env)
-        cancel_legs: list[tuple[str, str]] = []
         used: dict[tuple[str, str], int] = {}
         for plan in plans:
             sign = -1 if plan.instr.side == "BUY" else 1  # BUY closes a short, SELL closes a long
@@ -818,10 +845,8 @@ class DhanExecutionProvider:
                         f"{name} is protected by a super order, so it can only be exited in full. "
                         "Cancel the super order's target and stop first to exit part of it."
                     )
-                cancel_legs += [(str(item["orderId"]), leg) for leg in legs]
-        # Leftover target/stop legs would open a fresh position after the exit.
-        for order_id, leg in dict.fromkeys(cancel_legs):
-            await self._delete(f"{base_url_for_env(env)}/super/orders/{order_id}/{leg}", env)
+                # The stop goes last, so a failure half way still leaves it in place.
+                plan.release += [(str(item["orderId"]), leg) for leg in sorted(legs, reverse=True)]
 
     # --------------------------------------------------------------- Execution
 
@@ -923,6 +948,7 @@ class DhanExecutionProvider:
                     status=status,
                     broker_order_id=row.broker_order_id,
                     is_super_order=row.is_super_order,
+                    product_type=row.product_type,
                     oms_error=row.oms_error,
                     executed_at=row.executed_at,
                 )
@@ -965,8 +991,12 @@ class DhanExecutionProvider:
         return strategy_id, parent_id
 
     def _halted(self, is_exit: bool) -> bool:
+        """Entries stop with the kill switch. Exits stop only while an emergency exit is already
+        closing everything, because both would close the same position."""
         guard = self._risk_guard
-        return bool(guard is not None and not is_exit and guard.daily_kill_switch_active)
+        if guard is None:
+            return False
+        return guard.exit_running if is_exit else guard.daily_kill_switch_active
 
     async def _execute_orders_locked(
         self, session: AsyncSession, req: BatchOrderRequest, idempotency_key: UUID
@@ -1052,9 +1082,27 @@ class DhanExecutionProvider:
                 **extra,
             )
 
+        released: set[tuple[str, str]] = set()
+
         def finish(done: int, note: str | None) -> ExecutionResultSchema:
             unsent = [p.index for p in plans[done:]]
-            return self._build_result(req, idempotency_key, rows, unsent, note)
+            result = self._build_result(req, idempotency_key, rows, unsent, note)
+            closed = {
+                cid: all(r.status == "TRADED" for r in rows if r.contract_id == cid)
+                for cid in {r.contract_id for r in rows}
+            }
+            bare = {
+                p.instr.contract_id
+                for p in plans
+                if released.intersection(p.release) and not closed.get(p.instr.contract_id, False)
+            }
+            if bare:
+                warning = (
+                    f"{', '.join(sorted(bare))} has NO stop loss at Dhan now: it was removed for "
+                    "this exit, which has not filled. Exit again or place a new stop."
+                )
+                result.message = f"{result.message} {warning}" if result.message else warning
+            return result
 
         needs_hedge_check = any(p.instr.side == "SELL" for p in plans)
         for position, plan in enumerate(plans):
@@ -1062,6 +1110,20 @@ class DhanExecutionProvider:
                 if not rows:
                     raise KillSwitchEngagedError("Kill switch was pressed; nothing was sent.")
                 return finish(position, "Kill switch was pressed; the remaining legs were not sent.")
+
+            # Leftover target/stop legs would open a fresh position after the exit.
+            try:
+                for order_id, leg_name in plan.release:
+                    if (order_id, leg_name) not in released:
+                        await self._delete(
+                            f"{base_url_for_env(env)}/super/orders/{order_id}/{leg_name}", env
+                        )
+                        released.add((order_id, leg_name))
+            except (DhanBrokerError, DhanAuthError) as exc:
+                why = f"{plan.instr.contract_id} was not exited: could not remove its stop ({exc})."
+                if not rows:
+                    raise DhanBrokerError(why) from exc
+                return finish(position, why)
 
             parent: LiveOrderModel | None = None
             if len(plan.chunks) > 1:
@@ -1095,12 +1157,12 @@ class DhanExecutionProvider:
                 session.add(row)
                 try:
                     await session.commit()  # on record before Dhan hears about it
-                except IntegrityError as exc:
+                except IntegrityError:
+                    # Another request is placing this order. Answered as 409, which the screen
+                    # looks up instead of treating as "nothing was sent".
                     await session.rollback()
-                    raise DhanBrokerError(
-                        "This order is already being placed by another request."
-                    ) from exc
-                self._apply_state(row, await self._submit(env, plan, row.quantity, corr))
+                    raise
+                self._apply_state(row, await self._submit(env, plan, row.quantity, corr, is_exit))
                 leg_rows.append(row)
                 rows.append(row)
                 await session.commit()

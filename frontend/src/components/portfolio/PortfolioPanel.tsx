@@ -68,7 +68,7 @@ export function PortfolioPanel() {
   const simMode = useSimulatorStore((s) => s.mode);
   const simDatetimeIso = useSimulatorStore((s) => s.simDatetimeIso);
 
-  const loadSavedStrategy = useStrategyStore((s) => s.loadSavedStrategy);
+  const openSavedStrategy = useStrategyStore((s) => s.openSavedStrategy);
   const setNavMode = useUiStore((s) => s.setNavMode);
 
   const [strategies, setStrategies] = useState<StrategyResponse[]>([]);
@@ -233,7 +233,7 @@ export function PortfolioPanel() {
       if (strat.symbol !== currentSymbol) {
         await loadChain(strat.symbol);
       }
-      if (loadSavedStrategy(strat)) setNavMode("builder");
+      if (await openSavedStrategy(strat.id)) setNavMode("builder");
     } finally {
       setBusyId(null);
     }

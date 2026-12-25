@@ -167,6 +167,7 @@ interface LegOutcome {
   filledQty: number;
   price: number;
   time: string;
+  product: string | null;
   error: string | null;
 }
 
@@ -190,6 +191,7 @@ function outcomesFor(legs: StrategyLeg[], result: ExecutionResult): Map<string, 
           final: fills.every((f) => FINAL.has(f.status)),
           price: qty > 0 ? round2(value / qty) : 0,
           time: fills.find((f) => f.filled_qty > 0)?.executed_at ?? new Date().toISOString(),
+          product: fills.find((f) => f.product_type)?.product_type ?? null,
           error: fills.length === 0 ? "not sent" : (bad?.oms_error || bad?.status) ?? null,
         },
       };
@@ -266,6 +268,8 @@ export function applyResult(book: Book, key: string, result: ExecutionResult): B
         entry_price: outcome.price,
         entry_time: outcome.time,
         placed_mode: result.trading_mode as TradingMode,
+        // Dhan keeps MARGIN and INTRADAY as separate positions, so the leg must remember which.
+        product_type: (outcome.product as StrategyLeg["product_type"]) ?? base.product_type,
         enabled: true,
       });
       continue;

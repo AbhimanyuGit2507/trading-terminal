@@ -1,4 +1,5 @@
 import type { IndexSymbol } from "@/lib/api/types";
+import { holdsDhanWork } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import {
@@ -10,9 +11,35 @@ import {
 const KEY = "tradefastly_workspace_v1";
 
 interface StoredWorkspace {
+  /** Which browser tab wrote this. */
+  tab?: string;
   symbol: IndexSymbol;
   simDatetimeIso: string;
   workspaces: Record<"builder" | "simulator", ModeWorkspaceSnapshot>;
+}
+
+/** Stays the same when this tab is refreshed, and differs between tabs. */
+function tabId(): string {
+  let id = window.sessionStorage.getItem(`${KEY}_tab`);
+  if (!id) {
+    id = crypto.randomUUID();
+    window.sessionStorage.setItem(`${KEY}_tab`, id);
+  }
+  return id;
+}
+
+function holdsPositions(ws: StoredWorkspace["workspaces"]): boolean {
+  return holdsDhanWork([...(ws.builder?.legs ?? []), ...(ws.simulator?.legs ?? [])]);
+}
+
+/** True if another tab stored real positions that this tab doesn't know about. */
+function wouldLosePositions(next: StoredWorkspace): boolean {
+  const raw = window.localStorage.getItem(KEY);
+  if (!raw) return false;
+  const stored = JSON.parse(raw) as StoredWorkspace;
+  return (
+    stored.tab !== next.tab && holdsPositions(stored.workspaces) && !holdsPositions(next.workspaces)
+  );
 }
 
 /** Bring back both workspaces after a refresh. Returns the index the user was looking at. */
@@ -44,12 +71,14 @@ export function keepWorkspacesSaved(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const save = () => {
     timer = null;
-    const data: StoredWorkspace = {
-      symbol: useMarketStore.getState().symbol,
-      simDatetimeIso: useSimulatorStore.getState().simDatetimeIso,
-      workspaces: currentWorkspaces(),
-    };
     try {
+      const data: StoredWorkspace = {
+        tab: tabId(),
+        symbol: useMarketStore.getState().symbol,
+        simDatetimeIso: useSimulatorStore.getState().simDatetimeIso,
+        workspaces: currentWorkspaces(),
+      };
+      if (wouldLosePositions(data)) return;
       window.localStorage.setItem(KEY, JSON.stringify(data));
     } catch {
       // Storage full or blocked: the app still works, it just won't survive a refresh.

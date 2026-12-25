@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     Uuid,
+    false,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -187,6 +188,9 @@ class RiskConfigModel(Base):
     kill_switch_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     kill_switch_engaged_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    exit_incomplete: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
     )
     daily_max_loss_inr: Mapped[Decimal] = mapped_column(
         Numeric(14, 2), nullable=False, default=Decimal("25000.00")
