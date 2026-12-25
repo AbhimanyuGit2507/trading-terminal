@@ -96,6 +96,10 @@ def configure_logging() -> None:
         lg.propagate = True
         lg.setLevel(level)
 
+    # These log full request URLs at INFO, which would put the Dhan PIN and TOTP in the logs.
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
     # Silence duplicate raw uvicorn.access lines since our TraceMiddleware logs rich API latency + req_id
     access_lg = logging.getLogger("uvicorn.access")
     access_lg.handlers.clear()

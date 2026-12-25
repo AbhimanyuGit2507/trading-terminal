@@ -72,7 +72,7 @@ async def test_super_order_payload_freeze_slicing_and_idempotency(tmp_path: Any)
         )
         # 30 lots * 65 = 1950 qty > NIFTY freeze_qty (1755) => splits into 27L (1755) + 3L (195)
         req = BatchOrderRequest(
-            trading_mode="DHAN_SANDBOX",
+            trading_mode="DHAN_LIVE",
             action="OPEN_LEGS",
             slice_if_frozen=True,
             legs=[
@@ -108,7 +108,7 @@ async def test_super_order_payload_freeze_slicing_and_idempotency(tmp_path: Any)
         # Replay identical X-Idempotency-Key -> zero new HTTP calls!
         res2 = await broker.execute_orders(session, req, idem_key)
         assert res2.deduplicated is True
-        assert res2.fills == res1.fills
+        assert [f.broker_order_id for f in res2.fills] == ["SUP-1", "SUP-2"]
         assert len(dispatched) == 2
 
         total_rows = (await session.execute(select(func.count(LiveOrderModel.id)))).scalar_one()

@@ -43,10 +43,11 @@ from app.core.security import (
     auth_rate_limiter,
     get_client_ip,
     is_auth_required,
+    redact_secrets,
     verify_terminal_key,
 )
 from app.db.session import AsyncSessionLocal, engine, get_db_session
-from app.providers.dhan_broker import DhanBrokerError, resolve_dhan_env
+from app.providers.dhan_broker import DhanBrokerError
 from app.services.dhan_auth import DhanAuthError
 from app.services.market_schedule import (
     IST,
@@ -65,24 +66,56 @@ settings = get_settings()
 
 
 async def _mtm_circuit_breaker_loop() -> None:
-    """Poll net MTM every 1 second during market hours and enforce daily max loss."""
+    """Enforce the daily loss limit on the real account, whatever mode the screen is in.
+
+    Runs every second with positions open and every five without. Also settles the status of
+    live orders Dhan had not finished, and retries an emergency exit that did not get flat.
+    """
     risk_guard = get_risk_guard()
     dhan_broker = get_dhan_broker()
+    tokens = get_token_manager()
+    failures = 0
+    next_reconcile = 0.0
+    next_arm_check = 0.0
+    delay = 1.0
     while True:
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(delay)
+        delay = 5.0
         try:
-            if (
-                risk_guard.active_execution_mode not in ("DHAN_SANDBOX", "DHAN_LIVE")
-                or risk_guard.daily_kill_switch_active
-                or not is_market_hours_ist()
-            ):
+            if not is_market_hours_ist():
+                risk_guard.breaker_error = None
+                continue
+            now = time.monotonic()
+            if now >= next_arm_check:
+                async with AsyncSessionLocal() as session:
+                    await risk_guard.refresh_live_armed(session)
+                next_arm_check = now + 30.0
+            sandbox = risk_guard.active_execution_mode == "DHAN_SANDBOX"
+            if not (risk_guard.live_armed or sandbox):
+                continue
+            if not tokens.client_id or not tokens.access_token or tokens.token_expired:
+                if risk_guard.live_armed:
+                    risk_guard.breaker_error = (
+                        "Loss limit is NOT being watched: the Dhan token is missing or expired."
+                    )
+                continue
+            if risk_guard.exit_incomplete:
+                async with AsyncSessionLocal() as session:
+                    await risk_guard.retry_incomplete_exit(session)
                 continue
 
-            env = resolve_dhan_env(risk_guard.active_execution_mode)
+            env = "LIVE" if risk_guard.live_armed else "SANDBOX"
             positions = await dhan_broker.fetch_positions(env)
             net_mtm = sum(p.realized_profit + p.unrealized_profit for p in positions)
+            delay = 1.0 if any(p.net_qty for p in positions) else 5.0
+            failures = 0
+            risk_guard.breaker_error = None
             async with AsyncSessionLocal() as session:
                 await risk_guard.evaluate_mtm_and_enforce(session, net_mtm, env=env)
+                if now >= next_reconcile:
+                    next_reconcile = now + 10.0
+                    if await dhan_broker.has_unsettled_orders(session, env):
+                        await dhan_broker.reconcile_orders(session, env)
         except asyncio.CancelledError:
             raise
         except (
@@ -93,7 +126,14 @@ async def _mtm_circuit_breaker_loop() -> None:
             OSError,
             ValueError,
         ) as exc:  # pragma: no cover - defensive loop guard
-            logger.debug("MTM breaker poll skipped: %s", exc)
+            failures += 1
+            delay = 2.0
+            if failures >= 5:
+                risk_guard.breaker_error = (
+                    f"Loss limit is NOT being watched: Dhan checks keep failing ({redact_secrets(str(exc))[:160]})."
+                )
+                if failures % 30 == 5:
+                    logger.error("MTM breaker cannot read positions: %s", redact_secrets(str(exc)))
 
 
 async def _daily_auto_ingest_loop() -> None:
@@ -242,8 +282,10 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
                 content={"detail": "Too many invalid authentication attempts. Wait 60 seconds and retry."},
                 headers={"X-Request-ID": req_id},
             )
-        if not verify_terminal_key(_extract_terminal_key(request)):
-            auth_rate_limiter.record_failure(client_ip)
+        candidate = _extract_terminal_key(request)
+        if not verify_terminal_key(candidate):
+            if candidate:  # a request without any passcode is not a guess
+                auth_rate_limiter.record_failure(client_ip, candidate)
             access_logger.warning("req=%s 401 UNAUTHORIZED %s %s ip=%s", req_id, request.method, path, client_ip)
             return JSONResponse(
                 status_code=401,

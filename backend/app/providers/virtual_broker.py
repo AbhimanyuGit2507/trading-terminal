@@ -68,7 +68,8 @@ class VirtualSimulatorBroker:
         idempotency_key: UUID,
     ) -> ExecutionResultSchema:
         settings = get_settings()
-        if settings.kill_switch_engaged:
+        exiting = req.action in ("PARTIAL_EXIT", "SQUARE_OFF_ALL")
+        if settings.kill_switch_engaged and not exiting:
             raise KillSwitchEngagedError("Execution blocked: global kill switch is engaged.")
         if req.trading_mode == "LIVE" and settings.trading_mode != "LIVE":
             raise TradingModeMismatchError(
@@ -176,6 +177,7 @@ class VirtualSimulatorBroker:
                         lots=parent_row.lots,
                         quantity=parent_row.quantity,
                         fill_price=snapped_px,
+                        filled_qty=parent_row.quantity,
                         status="FILLED",
                         executed_at=eval_dt,
                     )
@@ -221,6 +223,7 @@ class VirtualSimulatorBroker:
                             lots=slice_lots,
                             quantity=slice_qty,
                             fill_price=snapped_px,
+                            filled_qty=slice_qty,
                             status="FILLED",
                             executed_at=eval_dt,
                         )
@@ -270,6 +273,7 @@ class VirtualSimulatorBroker:
                         lots=order_row.lots,
                         quantity=order_row.quantity,
                         fill_price=snapped_px,
+                        filled_qty=order_row.quantity,
                         status="FILLED",
                         executed_at=eval_dt,
                     )

@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import math
+import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
 import httpx
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.calendar import IST, get_instrument_spec, to_ist
@@ -20,11 +25,18 @@ from app.core.network import create_dhan_httpx_client
 from app.core.security import redact_secrets
 from app.db.models import LiveOrderModel, RiskConfigModel
 from app.providers.base import MarginProvider, MarketDataProvider
-from app.providers.dhan_broker import base_url_for_env
+from app.providers.dhan_broker import (
+    EXIT_ACTIONS,
+    WORKING_STATUSES,
+    DhanExecutionProvider,
+    base_url_for_env,
+    normalize_status,
+)
 from app.providers.virtual_broker import KillSwitchEngagedError, TradingModeMismatchError
 from app.quant.payoff import PayoffLeg
 from app.schemas.domain import (
     BatchOrderRequest,
+    BrokerPositionRecordSchema,
     ExecutionMode,
     FundLimitResponse,
     KillSwitchTriggerResponse,
@@ -46,6 +58,40 @@ def is_market_hours_ist(now_ist: datetime | None = None) -> bool:
 
     dt = (now_ist or datetime.now(IST)).astimezone(IST)
     return get_market_schedule().is_market_open_at(dt)[0]
+
+
+@dataclass(slots=True)
+class _ExitSummary:
+    cancelled: int = 0
+    exited: int = 0
+    fallback: int = 0
+    flat: bool = True
+    remaining: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+def _net_qty(pos: dict[str, Any]) -> int:
+    return int(float(pos.get("netQty") or 0))
+
+
+def _symbol_guess(trading_symbol: str) -> str | None:
+    up = trading_symbol.upper()
+    return next((s for s in ("BANKNIFTY", "FINNIFTY", "NIFTY", "SENSEX") if up.startswith(s)), None)
+
+
+def _freeze_qty_guess(trading_symbol: str) -> int:
+    symbol = _symbol_guess(trading_symbol)
+    return get_instrument_spec(symbol).freeze_qty if symbol else 600
+
+
+def _lot_size_guess(trading_symbol: str) -> int:
+    symbol = _symbol_guess(trading_symbol)
+    return get_instrument_spec(symbol).lot_size if symbol else 1
+
+
+async def _safe_rollback(session: AsyncSession) -> None:
+    with contextlib.suppress(SQLAlchemyError, OSError):
+        await session.rollback()
 
 
 class RiskGuardService:
@@ -76,7 +122,15 @@ class RiskGuardService:
         self.product_type: ProductType = "MARGIN"
         self.limit_buffer_ticks: int = 2
         self.last_net_mtm_inr: float = 0.0
+        # Set once this app has a stake in the real account (live mode, or live orders placed).
+        # Until then nothing here touches positions the user opened directly at Dhan.
+        self.live_armed: bool = False
+        self.breaker_error: str | None = None
+        self.exit_incomplete: bool = False
+        self.exit_wait_s: float = 6.0
+        self.exit_poll_s: float = 1.0
         self._mode_lock = asyncio.Lock()
+        self._kill_lock = asyncio.Lock()
 
     async def load_or_init(self, session: AsyncSession) -> RiskConfigModel:
         row = await session.get(RiskConfigModel, "global")
@@ -129,12 +183,29 @@ class RiskGuardService:
         await session.commit()
         return row
 
+    async def refresh_live_armed(self, session: AsyncSession) -> bool:
+        """True when the real Dhan account must be protected, whatever mode the screen shows."""
+        if self.active_execution_mode == "DHAN_LIVE":
+            self.live_armed = True
+            return True
+        stmt = (
+            select(LiveOrderModel.id)
+            .where(
+                LiveOrderModel.environment == "LIVE",
+                LiveOrderModel.executed_at >= datetime.now(IST) - timedelta(days=45),
+                LiveOrderModel.status != "REJECTED",
+            )
+            .limit(1)
+        )
+        self.live_armed = (await session.execute(stmt)).scalar_one_or_none() is not None
+        return self.live_armed
+
     async def count_trades_today(
         self, session: AsyncSession, env: Literal["SANDBOX", "LIVE"] | None = None
     ) -> int:
         today_start_ist = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
         stmt = select(func.count(LiveOrderModel.id)).where(
-            LiveOrderModel.slice_index <= 1,
+            LiveOrderModel.slice_index == 0,  # one row per order: a single order or a sliced parent
             LiveOrderModel.executed_at >= today_start_ist,
             LiveOrderModel.status != "REJECTED",
         )
@@ -157,6 +228,9 @@ class RiskGuardService:
             limit_buffer_ticks=self.limit_buffer_ticks,
             trades_today=trades_today,
             net_mtm_inr=round(self.last_net_mtm_inr, 2),
+            live_protection_armed=self.live_armed or self.active_execution_mode == "DHAN_LIVE",
+            breaker_error=self.breaker_error,
+            exit_incomplete=self.exit_incomplete,
         )
 
     async def update_config(
@@ -189,7 +263,10 @@ class RiskGuardService:
                     "Switching to DHAN_LIVE real-money mode requires explicit user confirmation."
                 )
             if target_mode in ("DHAN_SANDBOX", "DHAN_LIVE") and (
-                not self._tokens.client_id or not self._tokens.access_token or self._tokens.token_expired
+                not self._tokens.client_id
+                or not self._tokens.access_token
+                or self._tokens.token_expired
+                or self._tokens.force_mock_override
             ):
                 raise RiskLimitError(
                     f"Cannot switch to {target_mode}: connect a valid DhanHQ daily token first."
@@ -200,6 +277,8 @@ class RiskGuardService:
 
     async def validate_paper_trade(self, req: BatchOrderRequest) -> None:
         """Enforce kill-switch and lot-size / order-lot caps on PAPER_LIVE orders."""
+        if req.action in EXIT_ACTIONS:
+            return  # closing a paper position is always allowed
         if self.daily_kill_switch_active:
             raise KillSwitchEngagedError(
                 "Execution blocked: Daily Kill Switch is active. Unlock manually to resume."
@@ -223,7 +302,17 @@ class RiskGuardService:
         req: BatchOrderRequest,
         env: Literal["SANDBOX", "LIVE"],
         fund_fetcher: Callable[[Literal["SANDBOX", "LIVE"]], Awaitable[FundLimitResponse]],
+        position_fetcher: Callable[
+            [Literal["SANDBOX", "LIVE"]], Awaitable[list[BrokerPositionRecordSchema]]
+        ]
+        | None = None,
     ) -> None:
+        if env == "LIVE":
+            self.live_armed = True
+        if req.action in EXIT_ACTIONS:
+            # Limits exist to stop risk being added. Real exits are checked against Dhan's own
+            # positions by the broker, so they stay possible with the kill switch on.
+            return
         settings = get_settings()
         if settings.kill_switch_engaged or self.daily_kill_switch_active:
             raise KillSwitchEngagedError(
@@ -251,24 +340,8 @@ class RiskGuardService:
                 )
             total_order_lots += leg.lots
 
-        # Count today's net open lots across filled leaf/single broker slices to enforce cumulative open-lot cap
-        today_start_ist = eval_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-        pos_stmt = select(LiveOrderModel).where(
-            LiveOrderModel.environment == env,
-            or_(LiveOrderModel.slice_index >= 1, LiveOrderModel.total_slices == 1),
-            LiveOrderModel.executed_at >= today_start_ist,
-            LiveOrderModel.status == "TRADED",
-        )
-        pos_rows = (await session.execute(pos_stmt)).scalars().all()
-        net_by_cid: dict[str, int] = {}
-        for r in pos_rows:
-            signed = r.lots if r.side == "BUY" else -r.lots
-            net_by_cid[r.contract_id] = net_by_cid.get(r.contract_id, 0) + signed
-        existing_open_lots = sum(abs(v) for v in net_by_cid.values())
-
-        if req.action in ("OPEN_LEGS", "ADD_LOTS", "FLIP_SIDE") and (
-            existing_open_lots + total_order_lots > self.max_open_lots
-        ):
+        existing_open_lots = await self._open_lots(session, env, position_fetcher)
+        if existing_open_lots + total_order_lots > self.max_open_lots:
             raise RiskLimitError(
                 f"Open lots cap exceeded: {existing_open_lots} existing + {total_order_lots} new > max_open_lots={self.max_open_lots}."
             )
@@ -279,65 +352,96 @@ class RiskGuardService:
                 f"Daily trade limit reached: {trades_today} >= max_daily_trades={self.max_daily_trades}."
             )
 
-        # Verify available Dhan balance for new risk-adding orders
-        if req.action in ("OPEN_LEGS", "ADD_LOTS", "FLIP_SIDE"):
-            payoff_legs: list[PayoffLeg] = []
-            quotes = await self._market.get_contract_quotes(
-                [leg.contract_id for leg in req.legs], as_of=eval_dt
-            )
-            chain_by_sym: dict[str, Any] = {}
-            ref_spot = 0.0
-            for leg in req.legs:
-                pcid = parse_contract_id(leg.contract_id)
-                if pcid.kind == "SPOT":
-                    raise ValueError(f"SPOT contract cannot be traded: {leg.contract_id}")
-                if pcid.symbol not in chain_by_sym:
-                    ch, _ = await self._market.get_option_chain(pcid.symbol, as_of=eval_dt)
-                    chain_by_sym[pcid.symbol] = ch
-                chain = chain_by_sym[pcid.symbol]
-                if ref_spot <= 0 and chain.spot > 0:
-                    ref_spot = chain.spot
-                spec = get_instrument_spec(pcid.symbol, pcid.expiry or eval_dt)
-                q = quotes.get(leg.contract_id)
-                ltp = float(leg.limit_price) if leg.limit_price is not None else (q.ltp if q else 100.0)
-                iv = (q.iv / 100.0) if (q and q.iv > 0) else 0.14
-                exch = pcid.exchange if pcid.exchange in ("NSE_FNO", "BSE_FNO") else spec.exchange
-                payoff_legs.append(
-                    PayoffLeg(
-                        leg_id=leg.leg_id,
-                        symbol=pcid.symbol,
-                        expiry=pcid.expiry or eval_dt.date(),
-                        strike=pcid.strike,
-                        option_type=pcid.kind,
-                        side=leg.side,
-                        lots=leg.lots,
-                        lot_size=spec.lot_size,
-                        entry_price=ltp,
-                        entry_iv=iv,
-                        forward_at_base=chain.forward_price if chain.forward_price > 0 else ref_spot,
-                        exchange=exch,  # type: ignore[arg-type]
-                    )
+        # Verify available Dhan balance before adding risk
+        payoff_legs: list[PayoffLeg] = []
+        quotes = await self._market.get_contract_quotes(
+            [leg.contract_id for leg in req.legs], as_of=eval_dt
+        )
+        chain_by_sym: dict[str, Any] = {}
+        ref_spot = 0.0
+        for leg in req.legs:
+            pcid = parse_contract_id(leg.contract_id)
+            if pcid.kind == "SPOT":
+                raise ValueError(f"SPOT contract cannot be traded: {leg.contract_id}")
+            if pcid.symbol not in chain_by_sym:
+                ch, _ = await self._market.get_option_chain(pcid.symbol, as_of=eval_dt)
+                chain_by_sym[pcid.symbol] = ch
+            chain = chain_by_sym[pcid.symbol]
+            if ref_spot <= 0 and chain.spot > 0:
+                ref_spot = chain.spot
+            spec = get_instrument_spec(pcid.symbol, pcid.expiry or eval_dt)
+            q = quotes.get(leg.contract_id)
+            ltp = float(leg.limit_price) if leg.limit_price is not None else (q.ltp if q else 100.0)
+            iv = (q.iv / 100.0) if (q and q.iv > 0) else 0.14
+            exch = pcid.exchange if pcid.exchange in ("NSE_FNO", "BSE_FNO") else spec.exchange
+            payoff_legs.append(
+                PayoffLeg(
+                    leg_id=leg.leg_id,
+                    symbol=pcid.symbol,
+                    expiry=pcid.expiry or eval_dt.date(),
+                    strike=pcid.strike,
+                    option_type=pcid.kind,
+                    side=leg.side,
+                    lots=leg.lots,
+                    lot_size=spec.lot_size,
+                    entry_price=ltp,
+                    entry_iv=iv,
+                    forward_at_base=chain.forward_price if chain.forward_price > 0 else ref_spot,
+                    exchange=exch,  # type: ignore[arg-type]
                 )
+            )
 
-            effective_spot = ref_spot if ref_spot > 0 else 25000.0
-            est_margin = await self._margin.estimate_margin(
-                legs=payoff_legs, spot=effective_spot, as_of=eval_dt
+        effective_spot = ref_spot if ref_spot > 0 else 25000.0
+        est_margin = await self._margin.estimate_margin(
+            legs=payoff_legs, spot=effective_spot, as_of=eval_dt
+        )
+        try:
+            funds = await fund_fetcher(env)
+        except Exception as exc:
+            if env == "SANDBOX":
+                logger.warning("Sandbox fundlimit check skipped (%s)", exc)
+                return
+            raise
+        if funds.available_balance < est_margin.total_margin:
+            if env == "SANDBOX" and funds.available_balance <= 0:
+                logger.warning("Sandbox returned ₹0 balance; skipping strict margin block.")
+                return
+            raise RiskLimitError(
+                f"Insufficient Dhan funds: available ₹{funds.available_balance:,.2f} "
+                f"< required margin ₹{est_margin.total_margin:,.2f}"
+                f"{'' if est_margin.margin_source == 'dhan_span_api' else ' (our estimate)'}."
             )
-            try:
-                funds = await fund_fetcher(env)
-            except Exception as exc:
-                if env == "SANDBOX":
-                    logger.warning("Sandbox fundlimit check skipped (%s)", exc)
-                    return
-                raise
-            if funds.available_balance < est_margin.total_margin:
-                if env == "SANDBOX" and funds.available_balance <= 0:
-                    logger.warning("Sandbox returned ₹0 balance; skipping strict margin block.")
-                    return
-                raise RiskLimitError(
-                    f"Insufficient Dhan funds: available ₹{funds.available_balance:,.2f} "
-                    f"< required margin ₹{est_margin.total_margin:,.2f}."
-                )
+
+    async def _open_lots(
+        self,
+        session: AsyncSession,
+        env: Literal["SANDBOX", "LIVE"],
+        position_fetcher: Callable[
+            [Literal["SANDBOX", "LIVE"]], Awaitable[list[BrokerPositionRecordSchema]]
+        ]
+        | None,
+    ) -> int:
+        """Lots open right now, from Dhan's positions (which include carried-forward trades)."""
+        if env == "LIVE" and position_fetcher is not None:
+            total = 0.0
+            for pos in await position_fetcher(env):
+                if pos.net_qty and pos.exchange_segment in ("NSE_FNO", "BSE_FNO"):
+                    total += abs(pos.net_qty) / (pos.lot_size or _lot_size_guess(pos.trading_symbol))
+            return math.ceil(total)
+        start = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
+        stmt = select(LiveOrderModel).where(
+            LiveOrderModel.environment == env,
+            or_(LiveOrderModel.slice_index >= 1, LiveOrderModel.total_slices == 1),
+            LiveOrderModel.executed_at >= start,
+            LiveOrderModel.filled_qty > 0,
+        )
+        net: dict[str, float] = {}
+        for row in (await session.execute(stmt)).scalars().all():
+            lots = row.filled_qty / max(1, row.quantity) * row.lots
+            net[row.contract_id] = net.get(row.contract_id, 0.0) + (
+                lots if row.side == "BUY" else -lots
+            )
+        return math.ceil(sum(abs(v) for v in net.values()))
 
     async def _http_req(
         self,
@@ -357,159 +461,258 @@ class RiskGuardService:
         reason: str = "Manual Emergency Exit triggered by user",
         env: Literal["SANDBOX", "LIVE"] | None = None,
     ) -> KillSwitchTriggerResponse:
+        """Block new orders, then cancel and close everything until Dhan confirms it is flat."""
         now_utc = datetime.now(UTC)
-        self.daily_kill_switch_active = True
+        self.daily_kill_switch_active = True  # blocks new orders from this instant
         self.kill_switch_reason = reason
         self.kill_switch_engaged_at = now_utc
-        await self._sync_row(session)
 
-        if env is not None:
-            resolved_env: Literal["SANDBOX", "LIVE"] = env
-        elif self.active_execution_mode == "DHAN_LIVE":
-            resolved_env = "LIVE"
-        else:
-            lookback_ist = datetime.now(IST) - timedelta(days=7)
-            live_count = int(
-                (
-                    await session.execute(
-                        select(func.count(LiveOrderModel.id)).where(
-                            LiveOrderModel.environment == "LIVE",
-                            LiveOrderModel.executed_at >= lookback_ist,
-                            LiveOrderModel.status != "REJECTED",
-                        )
-                    )
-                ).scalar_one()
-                or 0
-            )
-            sandbox_count = int(
-                (
-                    await session.execute(
-                        select(func.count(LiveOrderModel.id)).where(
-                            LiveOrderModel.environment == "SANDBOX",
-                            LiveOrderModel.executed_at >= lookback_ist,
-                            LiveOrderModel.status != "REJECTED",
-                        )
-                    )
-                ).scalar_one()
-                or 0
-            )
-            resolved_env = "LIVE" if live_count > 0 and (live_count >= sandbox_count or sandbox_count == 0) else "SANDBOX"
-        base = base_url_for_env(resolved_env)
-
-        cancelled_orders = 0
-        exited_positions = 0
-        fallback_exits = 0
         errors: list[str] = []
+        try:
+            await self.refresh_live_armed(session)
+        except (SQLAlchemyError, OSError) as exc:
+            # Can't tell whether live orders exist. In an emergency, assume they do.
+            await _safe_rollback(session)
+            self.live_armed = True
+            errors.append(f"Order history unavailable ({exc.__class__.__name__}).")
 
-        cid = self._tokens.client_id
-        tok = self._tokens.access_token
-        if not cid or not tok:
-            return KillSwitchTriggerResponse(
-                kill_switch_active=True,
-                cancelled_orders=0,
-                exited_positions=0,
-                fallback_exits=0,
-                errors=["No active Dhan credentials loaded; kill switch engaged locally."],
-                triggered_at=now_utc,
-                reason=reason,
+        envs: list[Literal["SANDBOX", "LIVE"]] = []
+        if env is not None:
+            envs = [env]
+        else:
+            if self.live_armed:
+                envs.append("LIVE")
+            if self.active_execution_mode == "DHAN_SANDBOX":
+                envs.append("SANDBOX")
+
+        summary = _ExitSummary()
+        if not envs:
+            errors.append(
+                "New orders are blocked. No live orders were placed from this app, so your Dhan "
+                "account was not touched."
             )
+        elif not self._tokens.client_id or not self._tokens.access_token:
+            summary.flat = False
+            errors.append(
+                "No Dhan token loaded, so nothing could be closed at Dhan. Close open positions "
+                "in the Dhan app now."
+            )
+        else:
+            async with self._kill_lock:
+                for item in envs:
+                    await self._flatten(item, summary)
+        errors += summary.errors
+        self.exit_incomplete = not summary.flat
 
-        headers = {
-            "access-token": tok,
-            "client-id": cid,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-
-        # 1. Cancel all PENDING / TRANSIT / PART_TRADED standard & super orders
-        for list_url, del_prefix in (
-            (f"{base}/orders", f"{base}/orders"),
-            (f"{base}/super/orders", f"{base}/super/orders"),
-        ):
-            try:
-                r_list = await self._http_req("GET", list_url, headers)
-                if r_list.status_code < 400:
-                    data = r_list.json()
-                    items = data if isinstance(data, list) else data.get("data", [])
-                    for item in items if isinstance(items, list) else []:
-                        status = str(item.get("orderStatus") or "").upper()
-                        oid = item.get("orderId")
-                        if oid and status in ("PENDING", "TRANSIT", "PART_TRADED"):
-                            r_del = await self._http_req("DELETE", f"{del_prefix}/{oid}", headers)
-                            if r_del.status_code < 400:
-                                cancelled_orders += 1
-                            else:
-                                errors.append(f"Cancel {oid} failed: HTTP {r_del.status_code}")
-            except (httpx.HTTPError, ValueError) as exc:
-                errors.append(f"Order cancellation error ({list_url}): {redact_secrets(str(exc))}")
-
-        # 2. Primary Exit All Positions via Dhan DELETE /v2/positions
-        try:
-            r_exit_all = await self._http_req("DELETE", f"{base}/positions", headers)
-            if r_exit_all.status_code < 400:
-                exited_positions += 1
-                if self._http_client is None:
-                    await asyncio.sleep(0.25)
-            else:
-                errors.append(f"DELETE /positions HTTP {r_exit_all.status_code}: {redact_secrets(r_exit_all.text[:200])}")
-        except httpx.HTTPError as exc:
-            errors.append(f"DELETE /positions error: {redact_secrets(str(exc))}")
-
-        # 3. Fallback: verify GET /v2/positions and submit freeze-sliced MARKET counter-orders
-        try:
-            r_pos = await self._http_req("GET", f"{base}/positions", headers)
-            if r_pos.status_code < 400:
-                pdata = r_pos.json()
-                pitems = pdata if isinstance(pdata, list) else pdata.get("data", [])
-                for pos in pitems if isinstance(pitems, list) else []:
-                    net_qty = int(float(pos.get("netQty") or 0))
-                    if net_qty == 0:
-                        continue
-                    close_side = "SELL" if net_qty > 0 else "BUY"
-                    tsym = str(pos.get("tradingSymbol") or "").upper()
-                    exch_seg = str(pos.get("exchangeSegment") or "NSE_FNO")
-                    max_slice = 1800
-                    for sym_cand in ("BANKNIFTY", "FINNIFTY", "NIFTY", "SENSEX"):
-                        if sym_cand in tsym:
-                            max_slice = get_instrument_spec(sym_cand).freeze_qty
-                            break
-                    rem_qty = abs(net_qty)
-                    while rem_qty > 0:
-                        chunk_qty = min(rem_qty, max_slice)
-                        rem_qty -= chunk_qty
-                        fallback_payload = {
-                            "dhanClientId": cid,
-                            "transactionType": close_side,
-                            "exchangeSegment": exch_seg,
-                            "productType": str(pos.get("productType") or "MARGIN"),
-                            "orderType": "MARKET",
-                            "validity": "DAY",
-                            "securityId": str(pos.get("securityId") or ""),
-                            "quantity": chunk_qty,
-                            "price": 0.0,
-                            "triggerPrice": 0.0,
-                        }
-                        r_fb = await self._http_req(
-                            "POST", f"{base}/orders", headers, json_body=fallback_payload
-                        )
-                        if r_fb.status_code < 400:
-                            fallback_exits += 1
-                        else:
-                            errors.append(
-                                f"Fallback MARKET exit failed for {pos.get('securityId')}: HTTP {r_fb.status_code}"
-                            )
-        except (httpx.HTTPError, ValueError) as exc:
-            errors.append(f"Fallback positions check error: {redact_secrets(str(exc))}")
-
+        try:  # money first, bookkeeping second
+            await self._sync_row(session)
+        except (SQLAlchemyError, OSError) as exc:
+            await _safe_rollback(session)
+            errors.append(
+                f"Kill switch is on, but could not be saved ({exc.__class__.__name__}). "
+                "It would be lost if the server restarts."
+            )
         return KillSwitchTriggerResponse(
             kill_switch_active=True,
-            cancelled_orders=cancelled_orders,
-            exited_positions=exited_positions,
-            fallback_exits=fallback_exits,
+            cancelled_orders=summary.cancelled,
+            exited_positions=summary.exited,
+            fallback_exits=summary.fallback,
+            flat=summary.flat,
+            environments=list(envs),
+            remaining_positions=summary.remaining,
             errors=errors,
             triggered_at=now_utc,
             reason=reason,
         )
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "access-token": self._tokens.access_token or "",
+            "client-id": self._tokens.client_id or "",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+
+    async def _list(self, url: str) -> list[dict[str, Any]]:
+        resp = await self._http_req("GET", url, self._headers())
+        if resp.status_code >= 400:
+            raise ValueError(f"HTTP {resp.status_code}")
+        data = resp.json()
+        items = data if isinstance(data, list) else data.get("data", [])
+        return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+    async def _flatten(self, env: Literal["SANDBOX", "LIVE"], out: _ExitSummary) -> None:
+        base = base_url_for_env(env)
+        await self._cancel_everything(env, base, out)
+
+        before: list[dict[str, Any]] | None = None
+        try:
+            before = await self._open_positions(base)
+        except (httpx.HTTPError, ValueError) as exc:
+            out.errors.append(f"Could not read positions: {redact_secrets(str(exc))}")
+        if before == []:
+            return
+
+        # Dhan closes everything itself; it answers before the exits have filled.
+        try:
+            resp = await self._http_req("DELETE", f"{base}/positions", self._headers())
+            if resp.status_code >= 400:
+                out.errors.append(
+                    f"Exit-all was refused: HTTP {resp.status_code} {redact_secrets(resp.text[:200])}"
+                )
+        except httpx.HTTPError as exc:
+            out.errors.append(f"Exit-all error: {redact_secrets(str(exc)) or exc.__class__.__name__}")
+
+        left = await self._wait_until_flat(base)
+        for _ in range(3):
+            if left == []:
+                break
+            sent = await self._exit_uncovered(base, left, out) if left else 0
+            left = await self._wait_until_flat(base)
+            if not sent and left is None:
+                break
+        if left is None:
+            out.flat = False
+            out.errors.append("Could not confirm that positions are closed. Check the Dhan app now.")
+        elif left:
+            out.flat = False
+            out.remaining += [
+                f"{p.get('tradingSymbol') or p.get('securityId')} ({_net_qty(p)})" for p in left
+            ]
+            out.errors.append(
+                f"{len(left)} position(s) are still open at Dhan. Close them in the Dhan app now."
+            )
+        if before is not None and left is not None:
+            out.exited += max(0, len(before) - len(left))
+
+    async def _cancel_everything(
+        self, env: Literal["SANDBOX", "LIVE"], base: str, out: _ExitSummary
+    ) -> None:
+        targets: list[str] = []
+        super_ids: set[str] = set()
+        if env == "LIVE":
+            try:
+                for item in await self._list(f"{base}/super/orders"):
+                    super_ids.add(str(item.get("orderId")))
+                    targets += [
+                        f"{base}/super/orders/{item.get('orderId')}/{leg}"
+                        for leg in DhanExecutionProvider.super_legs_to_cancel(item)
+                    ]
+            except (httpx.HTTPError, ValueError) as exc:
+                out.errors.append(f"Could not list super orders: {redact_secrets(str(exc))}")
+        try:
+            for item in await self._list(f"{base}/orders"):
+                oid = str(item.get("orderId") or "")
+                if (
+                    oid
+                    and oid not in super_ids
+                    and normalize_status(item.get("orderStatus")) in WORKING_STATUSES
+                ):
+                    targets.append(f"{base}/orders/{oid}")
+        except (httpx.HTTPError, ValueError) as exc:
+            out.errors.append(f"Could not list orders: {redact_secrets(str(exc))}")
+        for url in targets:
+            try:
+                resp = await self._http_req("DELETE", url, self._headers())
+            except httpx.HTTPError as exc:
+                out.errors.append(f"Cancel failed: {redact_secrets(str(exc))}")
+                continue
+            if resp.status_code < 400:
+                out.cancelled += 1
+            else:
+                out.errors.append(f"Cancel {url.rsplit('orders/', 1)[-1]}: HTTP {resp.status_code}")
+
+    async def _open_positions(self, base: str) -> list[dict[str, Any]]:
+        return [
+            p
+            for p in await self._list(f"{base}/positions")
+            if _net_qty(p) != 0 and str(p.get("productType") or "").upper() != "CNC"
+        ]
+
+    async def _wait_until_flat(self, base: str) -> list[dict[str, Any]] | None:
+        """Positions still open after waiting for exits to fill; None if Dhan can't be read."""
+        deadline = time.monotonic() + self.exit_wait_s
+        left: list[dict[str, Any]] | None = None
+        while True:
+            try:
+                left = await self._open_positions(base)
+                if not left:
+                    return []
+            except (httpx.HTTPError, ValueError) as exc:
+                logger.warning("Position check failed during exit: %s", redact_secrets(str(exc)))
+            if time.monotonic() >= deadline:
+                return left
+            await asyncio.sleep(self.exit_poll_s)
+
+    async def _exit_uncovered(
+        self, base: str, positions: list[dict[str, Any]], out: _ExitSummary
+    ) -> int:
+        """Send MARKET exits only for quantity that no working exit order already covers."""
+        try:
+            orders = await self._list(f"{base}/orders")
+        except (httpx.HTTPError, ValueError) as exc:
+            # Sending blind could double the exit and open the opposite position.
+            out.errors.append(f"Could not check pending exits: {redact_secrets(str(exc))}")
+            return 0
+        sent = 0
+        # Buy back shorts before selling the hedges that protect them.
+        for pos in sorted(positions, key=lambda p: _net_qty(p) > 0):
+            net = _net_qty(pos)
+            side = "SELL" if net > 0 else "BUY"
+            security_id = str(pos.get("securityId") or "")
+            covered = sum(
+                int(float(o.get("quantity") or 0)) - int(float(o.get("filledQty") or 0))
+                for o in orders
+                if str(o.get("securityId")) == security_id
+                and o.get("transactionType") == side
+                and normalize_status(o.get("orderStatus")) in WORKING_STATUSES
+            )
+            left = abs(net) - covered
+            max_slice = _freeze_qty_guess(str(pos.get("tradingSymbol") or ""))
+            while left > 0:
+                qty = min(left, max_slice)
+                left -= qty
+                try:
+                    resp = await self._http_req(
+                        "POST",
+                        f"{base}/orders",
+                        self._headers(),
+                        json_body={
+                            "dhanClientId": self._tokens.client_id,
+                            "transactionType": side,
+                            "exchangeSegment": str(pos.get("exchangeSegment") or "NSE_FNO"),
+                            "productType": str(pos.get("productType") or "MARGIN"),
+                            "orderType": "MARKET",
+                            "validity": "DAY",
+                            "securityId": security_id,
+                            "quantity": qty,
+                            "price": 0.0,
+                            "triggerPrice": 0.0,
+                        },
+                    )
+                except httpx.HTTPError as exc:
+                    out.errors.append(f"Exit of {security_id} failed: {redact_secrets(str(exc))}")
+                    break
+                if resp.status_code < 400:
+                    sent += 1
+                else:
+                    out.errors.append(
+                        f"Exit of {pos.get('tradingSymbol') or security_id} refused: "
+                        f"HTTP {resp.status_code} {redact_secrets(resp.text[:150])}"
+                    )
+                    break
+                await asyncio.sleep(0.11 if self._http_client is None else 0)
+        out.fallback += sent
+        return sent
+
+    async def retry_incomplete_exit(self, session: AsyncSession) -> KillSwitchTriggerResponse | None:
+        """Keep trying to get flat while the kill switch is on and positions remain."""
+        if not (self.daily_kill_switch_active and self.exit_incomplete):
+            return None
+        engaged_at = self.kill_switch_engaged_at
+        res = await self.trigger_kill_switch(session, reason=self.kill_switch_reason or "Kill switch")
+        self.kill_switch_engaged_at = engaged_at
+        return res
 
     async def unlock_kill_switch(
         self, session: AsyncSession, confirmation_text: str
@@ -521,6 +724,7 @@ class RiskGuardService:
         self.daily_kill_switch_active = False
         self.kill_switch_reason = None
         self.kill_switch_engaged_at = None
+        self.exit_incomplete = False
         await self._sync_row(session)
         return await self.get_state(session)
 

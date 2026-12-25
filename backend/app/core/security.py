@@ -132,12 +132,17 @@ def decrypt_secret(stored: str) -> str:
 
 
 class AuthRateLimiter:
-    """In-memory brute-force protection for /api/v1/system/auth-verify."""
+    """In-memory brute-force protection.
+
+    Counts distinct wrong passcodes, so a page reloading with one stale passcode (many parallel
+    requests) does not lock the owner out before they can type the right one.
+    """
 
     def __init__(self, max_failures: int = 5, window_seconds: int = 60) -> None:
         self.max_failures = max_failures
         self.window_seconds = window_seconds
         self._failures: dict[str, list[float]] = defaultdict(list)
+        self._last_bad_key: dict[str, str] = {}
 
     def _prune(self, key: str, now: float) -> list[float]:
         if len(self._failures) > 256:
@@ -157,14 +162,22 @@ class AuthRateLimiter:
         now = time.monotonic()
         return len(self._prune(client_id, now)) >= self.max_failures
 
-    def record_failure(self, client_id: str) -> None:
+    def record_failure(self, client_id: str, candidate: str | None = None) -> None:
         now = time.monotonic()
+        if candidate is not None:
+            digest = hashlib.sha256(candidate.encode("utf-8")).hexdigest()
+            if self._last_bad_key.get(client_id) == digest:
+                return
+            if len(self._last_bad_key) > 256:
+                self._last_bad_key.clear()
+            self._last_bad_key[client_id] = digest
         recent = self._prune(client_id, now)
         recent.append(now)
         self._failures[client_id] = recent
 
     def reset(self, client_id: str) -> None:
         self._failures.pop(client_id, None)
+        self._last_bad_key.pop(client_id, None)
 
 
 auth_rate_limiter = AuthRateLimiter()

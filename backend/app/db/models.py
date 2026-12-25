@@ -154,6 +154,7 @@ class LiveOrderModel(Base):
     is_super_order: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     lots: Mapped[int] = mapped_column(Integer, nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    filled_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     limit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     fill_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     target_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)

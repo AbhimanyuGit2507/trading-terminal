@@ -36,13 +36,17 @@ async def test_mtm_breaker_cancels_orders_exits_positions_and_blocks_subsequent_
     tmp_path: Any,
 ) -> None:
     calls: list[tuple[str, str]] = []
+    exited = False
 
     def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal exited
         calls.append((request.method, request.url.path))
         if request.method == "GET" and request.url.path == "/v2/orders":
             return httpx.Response(
                 200,
-                json=[{"orderId": "ORD-PENDING-1", "orderStatus": "PENDING"}],
+                json=[]
+                if ("DELETE", "/v2/orders/ORD-PENDING-1") in calls
+                else [{"orderId": "ORD-PENDING-1", "orderStatus": "PENDING"}],
             )
         if request.method == "GET" and request.url.path == "/v2/super/orders":
             return httpx.Response(
@@ -51,12 +55,14 @@ async def test_mtm_breaker_cancels_orders_exits_positions_and_blocks_subsequent_
             )
         if request.method == "DELETE" and request.url.path in (
             "/v2/orders/ORD-PENDING-1",
-            "/v2/super/orders/SUP-TRANSIT-1",
+            "/v2/super/orders/SUP-TRANSIT-1/ENTRY_LEG",
             "/v2/positions",
         ):
             return httpx.Response(200, json={"status": "SUCCESS"})
         if request.method == "GET" and request.url.path == "/v2/positions":
-            # Simulate 1 residual open short position that needed individual MARKET fallback
+            # Exit-all leaves one short open, so it needs its own MARKET order
+            if exited:
+                return httpx.Response(200, json=[])
             return httpx.Response(
                 200,
                 json=[
@@ -74,6 +80,7 @@ async def test_mtm_breaker_cancels_orders_exits_positions_and_blocks_subsequent_
             assert body["transactionType"] == "BUY"
             assert body["orderType"] == "MARKET"
             assert body["quantity"] == 65
+            exited = True
             return httpx.Response(200, json={"orderId": "ORD-FB-1", "orderStatus": "TRADED"})
         return httpx.Response(404)
 
@@ -98,14 +105,15 @@ async def test_mtm_breaker_cancels_orders_exits_positions_and_blocks_subsequent_
             http_client=client,
         )
         guard.daily_max_loss_inr = 10000.0
-        guard.active_execution_mode = "DHAN_SANDBOX"
+        guard.active_execution_mode = "DHAN_LIVE"
+        guard.exit_wait_s = 0.0
 
         # 1. Small loss within limit does NOT trigger breaker
-        assert await guard.evaluate_mtm_and_enforce(session, -4000.0, env="SANDBOX") is None
+        assert await guard.evaluate_mtm_and_enforce(session, -4000.0, env="LIVE") is None
         assert guard.daily_kill_switch_active is False
 
         # 2. Loss breaching daily_max_loss_inr triggers full Kill Switch cascade
-        trig = await guard.evaluate_mtm_and_enforce(session, -10500.0, env="SANDBOX")
+        trig = await guard.evaluate_mtm_and_enforce(session, -10500.0, env="LIVE")
         assert trig is not None
         assert trig.kill_switch_active is True
         assert trig.cancelled_orders == 2
@@ -114,7 +122,7 @@ async def test_mtm_breaker_cancels_orders_exits_positions_and_blocks_subsequent_
         assert guard.daily_kill_switch_active is True
 
         assert ("DELETE", "/v2/orders/ORD-PENDING-1") in calls
-        assert ("DELETE", "/v2/super/orders/SUP-TRANSIT-1") in calls
+        assert ("DELETE", "/v2/super/orders/SUP-TRANSIT-1/ENTRY_LEG") in calls
         assert ("DELETE", "/v2/positions") in calls
         assert ("POST", "/v2/orders") in calls
 
@@ -127,7 +135,7 @@ async def test_mtm_breaker_cancels_orders_exits_positions_and_blocks_subsequent_
             http_client=client,
         )
         req = BatchOrderRequest(
-            trading_mode="DHAN_SANDBOX",
+            trading_mode="DHAN_LIVE",
             action="OPEN_LEGS",
             legs=[
                 OrderLegInstruction(

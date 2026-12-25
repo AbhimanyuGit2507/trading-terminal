@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.calendar import IST
 from app.db.base import Base
-from app.providers.dhan_broker import DhanExecutionProvider, HedgeExecutionAbortedError
+from app.providers.dhan_broker import DhanExecutionProvider
 from app.providers.mock_static import MockStaticProvider
 from app.schemas.domain import BatchOrderRequest, OrderLegInstruction
 from app.services.dhan_auth import DhanTokenManager
@@ -196,8 +196,10 @@ async def test_sell_legs_abort_if_buy_hedge_rejected(tmp_path: Any) -> None:
                 ),
             ],
         )
-        with pytest.raises(HedgeExecutionAbortedError, match="SELL legs aborted"):
-            await broker.execute_orders(session, req, uuid.uuid4())
+        res = await broker.execute_orders(session, req, uuid.uuid4())
+        assert res.complete is False
+        assert "SELL legs aborted" in (res.message or "")
+        assert [f.status for f in res.fills] == ["REJECTED"]
 
     await engine.dispose()
     # SELL leg MUST NEVER fire after BUY hedge rejects
@@ -216,6 +218,8 @@ async def test_live_order_with_risk_guard_validates_contract_and_funds(tmp_path:
                 200,
                 json={"availabelBalance": 50000.0, "utilizedAmount": 0.0, "collateralAmount": 0.0},
             )
+        if request.method == "GET" and request.url.path == "/v2/positions":
+            return httpx.Response(200, json=[])
         if request.method == "POST" and request.url.path == "/v2/orders":
             return httpx.Response(
                 200,

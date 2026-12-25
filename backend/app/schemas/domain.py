@@ -25,6 +25,19 @@ FeedStatus = Literal[
 # REAL: every price was recorded or streamed. PARTIAL: some strikes are model prices.
 # MODELLED: all prices come from Black-76 on the real index level, not from trades.
 DataQuality = Literal["REAL", "PARTIAL", "MODELLED"]
+# UNKNOWN: Dhan never confirmed whether it received the order, so it must not be sent again blindly.
+OrderStatus = Literal[
+    "SUBMITTING",
+    "UNKNOWN",
+    "PENDING",
+    "TRANSIT",
+    "PART_TRADED",
+    "TRADED",
+    "FILLED",
+    "REJECTED",
+    "CANCELLED",
+    "EXPIRED",
+]
 OrderLifecycleAction = Literal[
     "OPEN_LEGS",
     "ADD_LOTS",
@@ -299,8 +312,9 @@ class OrderFillSchema(BaseModel):
     action: str
     lots: int
     quantity: int
-    fill_price: Decimal
-    status: Literal["PENDING", "TRANSIT", "TRADED", "FILLED", "REJECTED", "CANCELLED"]
+    fill_price: Decimal  # average traded price once filled, otherwise the price asked for
+    filled_qty: int = 0
+    status: OrderStatus
     broker_order_id: str | None = None
     is_super_order: bool = False
     oms_error: str | None = None
@@ -314,6 +328,8 @@ class ExecutionResultSchema(BaseModel):
     action: OrderLifecycleAction
     realized_pnl_delta: Decimal = Decimal("0.00")
     fills: list[OrderFillSchema]
+    complete: bool = True  # False when some legs were not sent, failed, or are still unconfirmed
+    message: str | None = None
 
 
 class OrderAuditLogSchema(BaseModel):
@@ -331,6 +347,7 @@ class OrderAuditLogSchema(BaseModel):
     quantity: int
     limit_price: Decimal | None = None
     fill_price: Decimal | None = None
+    filled_qty: int | None = None
     status: str
     broker_order_id: str | None = None
     is_super_order: bool = False
@@ -497,6 +514,9 @@ class RiskStateResponse(BaseModel):
     limit_buffer_ticks: int = 2
     trades_today: int = 0
     net_mtm_inr: float = 0.0
+    live_protection_armed: bool = False  # the loss limit is watching the real Dhan account
+    breaker_error: str | None = None
+    exit_incomplete: bool = False
 
 
 class RiskConfigUpdateRequest(BaseModel):
@@ -526,6 +546,9 @@ class KillSwitchTriggerResponse(BaseModel):
     cancelled_orders: int
     exited_positions: int
     fallback_exits: int
+    flat: bool = True  # True only when Dhan confirmed no open positions remain
+    environments: list[str] = Field(default_factory=list)
+    remaining_positions: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     triggered_at: datetime
     reason: str
@@ -546,6 +569,7 @@ class BrokerOrderRecordSchema(BaseModel):
     transaction_type: str
     exchange_segment: str
     security_id: str
+    contract_id: str | None = None
     trading_symbol: str | None = None
     product_type: str | None = None
     order_type: str | None = None
@@ -569,6 +593,20 @@ class BrokerPositionRecordSchema(BaseModel):
     realized_profit: float = 0.0
     unrealized_profit: float = 0.0
     multiplier: int = 1
+    contract_id: str | None = None
+    lot_size: int | None = None
+    ltp: float | None = None
+
+
+class ModifyBrokerOrderRequest(BaseModel):
+    price: Decimal = Field(gt=Decimal(0))
+    quantity: int | None = Field(default=None, ge=1)
+
+
+class BrokerActionResponse(BaseModel):
+    order_id: str
+    order_status: str
+    message: str | None = None
 
 
 class BrokerReconcileResponse(BaseModel):

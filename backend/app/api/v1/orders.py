@@ -14,7 +14,7 @@ from app.api.deps import get_execution_provider
 from app.db.models import LiveOrderModel, VirtualOrderModel
 from app.db.session import get_db_session
 from app.providers.base import ExecutionProvider
-from app.providers.dhan_broker import DhanBrokerError, HedgeExecutionAbortedError
+from app.providers.dhan_broker import DhanBrokerError
 from app.providers.virtual_broker import KillSwitchEngagedError, TradingModeMismatchError
 from app.schemas.domain import (
     BatchOrderRequest,
@@ -44,7 +44,7 @@ async def execute_orders(
         return await broker.execute_orders(session, req, x_idempotency_key)
     except (KillSwitchEngagedError, TradingModeMismatchError, RiskLimitError) as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except (HedgeExecutionAbortedError, DhanBrokerError, DhanAuthError, ValueError) as exc:
+    except (DhanBrokerError, DhanAuthError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Order conflict / duplicate idempotency key.") from exc
