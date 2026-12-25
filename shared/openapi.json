@@ -2374,6 +2374,36 @@
               }
             ],
             "title": "Trail Sl Pct"
+          },
+          "wait_trade_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 500.0,
+                "minimum": -90.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Trade Pct"
+          },
+          "reentry": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "COST",
+              "ASAP"
+            ],
+            "title": "Reentry",
+            "default": "NONE"
+          },
+          "max_reentries": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Max Reentries",
+            "default": 1
           }
         },
         "type": "object",

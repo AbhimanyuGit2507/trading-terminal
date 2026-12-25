@@ -889,6 +889,19 @@ export interface components {
             target_pct?: number | null;
             /** Trail Sl Pct */
             trail_sl_pct?: number | null;
+            /** Wait Trade Pct */
+            wait_trade_pct?: number | null;
+            /**
+             * Reentry
+             * @default NONE
+             * @enum {string}
+             */
+            reentry: "NONE" | "COST" | "ASAP";
+            /**
+             * Max Reentries
+             * @default 1
+             */
+            max_reentries: number;
         };
         /** BacktestRunRequest */
         BacktestRunRequest: {

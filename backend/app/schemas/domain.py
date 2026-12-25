@@ -697,6 +697,11 @@ class BacktestLegRule(BaseModel):
     stop_loss_pct: float | None = Field(default=None, gt=0.0, le=500.0)
     target_pct: float | None = Field(default=None, gt=0.0, le=500.0)
     trail_sl_pct: float | None = Field(default=None, gt=0.0, le=500.0)
+    # Wait and trade: enter only once the premium has moved this far from its entry-time price.
+    wait_trade_pct: float | None = Field(default=None, ge=-90.0, le=500.0)
+    # After a stop: COST waits for the original entry price, ASAP enters at once on a new strike.
+    reentry: Literal["NONE", "COST", "ASAP"] = "NONE"
+    max_reentries: int = Field(default=1, ge=1, le=10)
 
 
 class BacktestRunRequest(BaseModel):

@@ -43,6 +43,9 @@ function legRule(
     stop_loss_pct,
     target_pct: null,
     trail_sl_pct: null,
+    wait_trade_pct: null,
+    reentry: "NONE",
+    max_reentries: 1,
   };
 }
 
@@ -174,7 +177,7 @@ export function BacktestPanel() {
             color: "#94a3b8",
             fontSize: 10,
             formatter: (v: number) =>
-              Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : `${v}`,
+              Math.abs(v) >= 1000 ? `${Number((v / 1000).toFixed(1))}k` : `${v}`,
           },
           splitLine: { lineStyle: { color: "#1e293b" } },
         },
@@ -320,6 +323,9 @@ export function BacktestPanel() {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const patchRule = (idx: number, patch: Partial<BacktestLegRule>) =>
+    setLegRules((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
 
   return (
     <div className="space-y-3">
@@ -625,6 +631,18 @@ export function BacktestPanel() {
                 <th className="px-2 py-1.5 text-left">SL %</th>
                 <th className="px-2 py-1.5 text-left">Tgt %</th>
                 <th className="px-2 py-1.5 text-left">Trail %</th>
+                <th
+                  className="px-2 py-1.5 text-left"
+                  title="Wait and trade: enter only after the premium moves this much. 10 = up 10%, -10 = down 10%."
+                >
+                  Wait %
+                </th>
+                <th
+                  className="px-2 py-1.5 text-left"
+                  title="What to do after this leg's stop loss is hit"
+                >
+                  Re-entry after SL
+                </th>
                 <th className="px-2 py-1.5 text-right">Remove</th>
               </tr>
             </thead>
@@ -818,6 +836,55 @@ export function BacktestPanel() {
                       }
                       className="w-16 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-amber-300"
                     />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <input
+                      type="number"
+                      step={1}
+                      min={-90}
+                      aria-label="Wait and trade percent"
+                      placeholder="None"
+                      value={rule.wait_trade_pct ?? ""}
+                      onChange={(e) =>
+                        patchRule(idx, {
+                          wait_trade_pct: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                      className="w-16 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-slate-100"
+                    />
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5">
+                    <select
+                      aria-label="Re-entry after stop loss"
+                      value={rule.reentry ?? "NONE"}
+                      disabled={!rule.stop_loss_pct && !rule.trail_sl_pct}
+                      onChange={(e) =>
+                        patchRule(idx, {
+                          reentry: e.target.value as NonNullable<BacktestLegRule["reentry"]>,
+                        })
+                      }
+                      className="rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-100 disabled:opacity-40"
+                    >
+                      <option value="NONE">No</option>
+                      <option value="COST">At entry price</option>
+                      <option value="ASAP">Right away, new strike</option>
+                    </select>
+                    {rule.reentry && rule.reentry !== "NONE" && (
+                      <input
+                        type="number"
+                        min={1}
+                        max={10}
+                        aria-label="Maximum re-entries"
+                        title="Maximum re-entries"
+                        value={rule.max_reentries ?? 1}
+                        onChange={(e) =>
+                          patchRule(idx, {
+                            max_reentries: Math.min(10, Math.max(1, Math.trunc(Number(e.target.value)) || 1)),
+                          })
+                        }
+                        className="ml-1 w-12 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 font-mono text-slate-100"
+                      />
+                    )}
                   </td>
                   <td className="px-2 py-1.5 text-right">
                     <button

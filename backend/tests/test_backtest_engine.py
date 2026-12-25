@@ -182,3 +182,70 @@ def test_slippage_and_tax_rate_by_date(tmp_path: Path) -> None:
     assert estimate_leg_charges(**sell, on_date=date(2026, 4, 1)).stt == 150.0  # type: ignore[arg-type]
     assert estimate_leg_charges(**sell, on_date=date(2026, 3, 31)).stt == 100.0  # type: ignore[arg-type]
     assert estimate_leg_charges(**sell, on_date=date(2024, 9, 30)).stt == 62.5  # type: ignore[arg-type]
+
+
+def _flat(day: date, hh: int, mm: int, px: float, strike: float = 24350, spot: float = 24350.0) -> HistoricalOptionBar:
+    return _bar(day, hh, mm, EXP, strike, "CE", (px, px, px, px), spot)
+
+
+def test_reentry_at_cost_waits_for_the_entry_price(tmp_path: Path) -> None:
+    bars = [
+        _flat(D1, 9, 20, 100), _flat(D1, 10, 0, 130),  # stopped at 130: -30
+        _flat(D1, 10, 30, 110),  # not back at cost yet
+        _bar(D1, 11, 0, EXP, 24350, "CE", (105, 106, 98, 102)),  # sold again at 100
+        _flat(D1, 15, 20, 60),  # +40
+    ]
+    leg = BacktestLegRule(option_type="CE", side="SELL", stop_loss_pct=30.0, reentry="COST", max_reentries=1)
+    res = _run(tmp_path, bars, legs=[leg])
+    assert res.total_pnl == (-30 + 40) * 65
+    assert "at 11:00" in res.trades[0].legs_summary
+
+
+def test_reentry_right_away_picks_the_new_strike_and_respects_the_limit(tmp_path: Path) -> None:
+    bars = [
+        _flat(D1, 9, 20, 100),
+        _flat(D1, 10, 0, 140, spot=24450.0), _flat(D1, 10, 0, 100, 24450, spot=24450.0),
+        _flat(D1, 11, 0, 200, spot=24550.0), _flat(D1, 11, 0, 150, 24450, spot=24550.0),
+        _flat(D1, 11, 0, 100, 24550, spot=24550.0),
+        _flat(D1, 15, 20, 10, 24550, spot=24550.0),
+    ]
+    leg = BacktestLegRule(option_type="CE", side="SELL", stop_loss_pct=30.0, reentry="ASAP", max_reentries=1)
+    res = _run(tmp_path, bars, legs=[leg])
+    assert res.total_pnl == (-40 - 50) * 65  # the third entry at 24550 must not happen
+    assert "S 24450CE at 10:00" in res.trades[0].legs_summary
+
+
+def test_no_reentry_in_the_exit_minute_or_without_a_stop(tmp_path: Path) -> None:
+    bars = [_flat(D1, 9, 20, 100), _flat(D1, 15, 20, 140)]
+    leg = BacktestLegRule(option_type="CE", side="SELL", stop_loss_pct=30.0, reentry="ASAP", max_reentries=3)
+    assert _run(tmp_path, bars, legs=[leg]).total_pnl == -40 * 65
+
+
+def test_wait_and_trade_enters_only_after_the_move(tmp_path: Path) -> None:
+    bars = [
+        _flat(D1, 9, 20, 100),
+        _bar(D1, 10, 0, EXP, 24350, "CE", (104, 111, 103, 108)),  # +10% touched: sold at 110
+        _flat(D1, 15, 20, 90),
+        _flat(D2, 9, 20, 100), _flat(D2, 15, 20, 90),  # never rises: no trade
+    ]
+    leg = BacktestLegRule(option_type="CE", side="SELL", wait_trade_pct=10.0)
+    res = _run(tmp_path, bars, legs=[leg])
+    assert (res.total_trades, res.total_pnl) == (1, 20 * 65)
+    assert res.trades[0].entry_time == "10:00"
+    assert res.days_tested == 2
+    assert any("never reached" in w for w in res.warnings)
+
+
+def test_overall_stop_ends_the_day_with_a_leg_still_waiting(tmp_path: Path) -> None:
+    bars = [
+        _flat(D1, 9, 20, 100), _flat(D1, 9, 20, 50, 24450),
+        _flat(D1, 10, 0, 150), _flat(D1, 10, 0, 52, 24450),
+        _flat(D1, 11, 0, 100), _flat(D1, 11, 0, 90, 24450),
+    ]
+    res = _run(tmp_path, bars, overall_sl_inr=3000, legs=[
+        BacktestLegRule(option_type="CE", side="SELL"),
+        BacktestLegRule(option_type="CE", side="SELL", strike_offset=2, wait_trade_pct=50.0),
+    ])
+    assert res.trades[0].exit_reason == "Portfolio Max Loss"
+    assert res.total_pnl == -50 * 65
+    assert "24450" not in res.trades[0].legs_summary

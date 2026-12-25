@@ -5,12 +5,13 @@ What the results assume, on purpose on the pessimistic side:
 - If a stop and a target are both touched in the same minute, the stop is taken.
 - A day where any leg can't be priced is skipped and counted, never traded with a leg missing.
 - Days with only modelled prices are skipped unless asked for.
+- An entry that waits for a price fills at that price, or at the open if the price gapped past it.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -56,14 +57,23 @@ class _Position:
     strike: float
     lots: int
     lot_size: int
-    entry_price: float
-    best: float
+    cost: float  # screen price at entry, before slippage
     last_price: float
     last_iv: float
-    sl_level: float | None
-    target_level: float | None
+    reentries_left: int = 0
+    entry_ts: datetime | None = None  # None: still waiting for its trigger price
+    trigger: float = 0.0
+    trigger_above: bool = False
+    entry_price: float = 0.0
+    best: float = 0.0
+    sl_level: float | None = None
+    target_level: float | None = None
     exit_price: float | None = None
     exit_reason: str | None = None
+
+    @property
+    def waiting(self) -> bool:
+        return self.entry_ts is None
 
     @property
     def sign(self) -> int:
@@ -73,8 +83,10 @@ class _Position:
     def quantity(self) -> int:
         return self.lots * self.lot_size
 
-    def pnl(self, price: float | None = None) -> float:
-        px = self.exit_price if self.exit_price is not None else (price or self.last_price)
+    def pnl(self) -> float:
+        if self.waiting:
+            return 0.0
+        px = self.exit_price if self.exit_price is not None else self.last_price
         return (px - self.entry_price) * self.quantity * self.sign
 
 
@@ -247,6 +259,7 @@ class _Backtest:
         self.capitals: list[float] = []
         self.skipped: Counter[str] = Counter()
         self.days_tested = 0
+        self.never_triggered = 0
 
     # ------------------------------------------------------------- choosing
 
@@ -291,7 +304,13 @@ class _Backtest:
                 self.skipped["A leg's strike was not recorded"] += 1
                 return None
             strike, price, iv = picked
-            positions.append(self._open_leg(rule, strike, price, iv, spec))
+            pos = self._new_leg(rule, strike, price, iv, spec.lot_size, self._reentries(rule))
+            if rule.wait_trade_pct:
+                pos.trigger = price * (1 + rule.wait_trade_pct / 100)
+                pos.trigger_above = rule.wait_trade_pct > 0
+            else:
+                self._fill(pos, price, ts)
+            positions.append(pos)
         self.days_tested += 1
         capital = self._capital(positions, expiry, spot, fut, ts, spec)
         self.capitals.append(capital)
@@ -308,27 +327,58 @@ class _Backtest:
             estimated=not day.recorded[expiry],
         )
 
-    def _open_leg(
-        self, rule: BacktestLegRule, strike: float, price: float, iv: float, spec: InstrumentSpec
+    @staticmethod
+    def _reentries(rule: BacktestLegRule) -> int:
+        return 0 if rule.reentry == "NONE" else rule.max_reentries
+
+    @staticmethod
+    def _new_leg(
+        rule: BacktestLegRule, strike: float, price: float, iv: float, lot_size: int, reentries: int
     ) -> _Position:
-        entry = _slip(price, rule.side, self.req.slippage_pct)
-        sign = 1 if rule.side == "BUY" else -1
         return _Position(
             rule=rule,
             strike=strike,
             lots=rule.lots,
-            lot_size=spec.lot_size,
-            entry_price=entry,
-            best=entry,
+            lot_size=lot_size,
+            cost=price,
             last_price=price,
             last_iv=iv,
-            sl_level=(
-                entry * (1 - sign * rule.stop_loss_pct / 100) if rule.stop_loss_pct else None
-            ),
-            target_level=(
-                entry * (1 + sign * rule.target_pct / 100) if rule.target_pct else None
-            ),
+            reentries_left=reentries,
         )
+
+    def _fill(self, pos: _Position, price: float, ts: datetime) -> None:
+        rule = pos.rule
+        entry = _slip(price, rule.side, self.req.slippage_pct)
+        pos.entry_ts, pos.cost, pos.entry_price, pos.best = ts, price, entry, entry
+        if rule.stop_loss_pct:
+            pos.sl_level = entry * (1 - pos.sign * rule.stop_loss_pct / 100)
+        if rule.target_pct:
+            pos.target_level = entry * (1 + pos.sign * rule.target_pct / 100)
+
+    def _reenter(self, trade: _Trade, old: _Position, day: _Day, ts: datetime, spot: float, fut: float) -> None:
+        """Open or queue the replacement for a leg that was just stopped out."""
+        rule, left = old.rule, old.reentries_left - 1
+        if rule.reentry == "COST":
+            pos = self._new_leg(rule, old.strike, old.cost, old.last_iv, old.lot_size, left)
+            pos.last_price = old.last_price
+            pos.trigger = old.cost
+            pos.trigger_above = old.cost > (old.exit_price or 0.0)
+        else:
+            t_years = max(time_to_expiry_years(ts.replace(tzinfo=IST), trade.expiry), 1e-5)
+            step = get_instrument_spec(self.req.symbol, trade.expiry).strike_step
+            picked = _select_strike(rule, day.chain_at(ts, trade.expiry), spot, fut, t_years, step)
+            if picked is None:
+                return  # no recorded price to enter at
+            pos = self._new_leg(rule, *picked, old.lot_size, left)
+            self._fill(pos, picked[1], ts)
+        trade.positions.append(pos)
+
+    def _try_trigger(self, pos: _Position, bar: _Bar, ts: datetime) -> bool:
+        if not (bar.high >= pos.trigger if pos.trigger_above else bar.low <= pos.trigger):
+            return False
+        pick = max if pos.trigger_above else min
+        self._fill(pos, pick(pos.trigger, bar.open), ts)
+        return True
 
     def _capital(
         self,
@@ -348,7 +398,7 @@ class _Backtest:
                 side=p.rule.side,
                 lots=p.lots,
                 lot_size=p.lot_size,
-                entry_price=p.entry_price,
+                entry_price=p.entry_price or p.cost,
                 entry_iv=p.last_iv if p.last_iv > 0.01 else 0.14,
                 strike=p.strike,
                 forward_at_base=fut,
@@ -375,40 +425,66 @@ class _Backtest:
         if trade.expiry < day.day:  # its expiry day is missing from the stored data
             self._finish(trade, "Last stored price before expiry")
             return
-        series = [day.contract(trade.expiry, p.strike, p.rule.option_type) for p in trade.positions]
+        series: dict[tuple[float, str], dict[datetime, _Bar]] = {}
+
+        def bar_of(pos: _Position, at: datetime) -> _Bar | None:
+            key = (pos.strike, pos.rule.option_type)
+            if key not in series:
+                series[key] = day.contract(trade.expiry, *key)
+            return series[key].get(at)
+
         is_exit_day = trade.exit_day == day.day
         for ts, (spot, fut) in day.index.items():
             if ts <= trade.entry_ts:
                 continue
             trade.last_ts, trade.last_spot = ts, spot
-            self._step(trade, ts, spot, fut, [s.get(ts) for s in series])
+            leaving = is_exit_day and _minutes(ts) >= self.exit_min
+            self._step(trade, day, ts, spot, fut, bar_of, may_enter=not leaving)
             if trade.exit_reason is not None:
                 self._finish(trade, trade.exit_reason)
                 return
-            if is_exit_day and _minutes(ts) >= self.exit_min:
+            if leaving:
                 self._finish(trade, f"Time Exit ({self.req.exit_time})")
                 return
         if is_exit_day:
             self._finish(trade, "Last price of the day")
 
     def _step(
-        self, trade: _Trade, ts: datetime, spot: float, fut: float, bars: list[_Bar | None]
+        self,
+        trade: _Trade,
+        day: _Day,
+        ts: datetime,
+        spot: float,
+        fut: float,
+        bar_of: Callable[[_Position, datetime], _Bar | None],
+        may_enter: bool,
     ) -> None:
-        stop_hit = False
-        for pos, bar in zip(trade.positions, bars, strict=True):
+        stopped: list[_Position] = []
+        for pos in trade.positions:
             if pos.exit_price is not None:
                 continue
+            bar = bar_of(pos, ts)
+            if pos.waiting:
+                if bar is None or not may_enter or not self._try_trigger(pos, bar, ts):
+                    continue
+                # Only the close is known to come after the entry within this minute.
+                bar = _Bar(bar.close, bar.close, bar.close, bar.close, bar.iv)
             if bar is None:
                 self._estimate(trade, pos, ts, fut)
                 bar = _Bar(pos.last_price, pos.last_price, pos.last_price, pos.last_price, 0.0)
             else:
                 pos.last_price = bar.close
                 pos.last_iv = bar.iv if bar.iv > 0.01 else self._iv(pos, trade.expiry, ts, fut)
-            stop_hit |= self._check_leg(pos, bar)
-        if stop_hit and self.req.move_sl_to_cost:
+            if self._check_leg(pos, bar):
+                stopped.append(pos)
+        if stopped and self.req.move_sl_to_cost:
             for pos in trade.positions:
-                if pos.exit_price is None:
+                if pos.exit_price is None and not pos.waiting:
                     pos.sl_level = pos.entry_price
+        if may_enter:
+            for pos in stopped:
+                if pos.reentries_left > 0:
+                    self._reenter(trade, pos, day, ts, spot, fut)
 
         if all(p.exit_price is not None for p in trade.positions):
             trade.exit_reason = ", ".join(sorted({p.exit_reason or "Exited" for p in trade.positions}))
@@ -469,18 +545,24 @@ class _Backtest:
 
     def _finish(self, trade: _Trade, reason: str) -> None:
         self.open.remove(trade)
+        filled = [p for p in trade.positions if p.entry_ts is not None]
+        if not filled:
+            self.never_triggered += 1
+            return
+        first_entry = min(p.entry_ts for p in filled if p.entry_ts is not None)
         spec = get_instrument_spec(self.req.symbol, trade.expiry)
         gross = charges = 0.0
         parts: list[str] = []
         exit_day = trade.last_ts.date()
-        for pos in trade.positions:
+        for pos in filled:
+            entered = pos.entry_ts or first_entry
             if pos.exit_price is None:
                 self._close(pos, pos.last_price, reason)
             exit_px = pos.exit_price or 0.0
             gross += pos.pnl()
             if self.req.include_charges:
                 for price, side, when in (
-                    (pos.entry_price, pos.rule.side, trade.entry_ts.date()),
+                    (pos.entry_price, pos.rule.side, entered.date()),
                     (exit_px, "SELL" if pos.sign > 0 else "BUY", exit_day),
                 ):
                     charges += estimate_leg_charges(
@@ -488,16 +570,17 @@ class _Backtest:
                     ).total
             parts.append(
                 f"{'B' if pos.sign > 0 else 'S'} {pos.strike:g}{pos.rule.option_type} "
+                f"{'' if entered == trade.entry_ts else f'at {entered:%H:%M} '}"
                 f"({pos.entry_price:.1f}->{exit_px:.1f})"
             )
         self.done.append(
             (
                 exit_day,
                 BacktestTradeRecord(
-                    trade_date=trade.entry_ts.date(),
+                    trade_date=first_entry.date(),
                     exit_date=exit_day,
                     expiry=trade.expiry,
-                    entry_time=trade.entry_ts.strftime("%H:%M"),
+                    entry_time=first_entry.strftime("%H:%M"),
                     exit_time=trade.last_ts.strftime("%H:%M"),
                     spot_entry=round(trade.spot_entry, 2),
                     spot_exit=round(trade.last_spot, 2),
@@ -550,6 +633,11 @@ class _Backtest:
             )
         if self.skipped:
             warnings.append(f"{sum(self.skipped.values())} day(s) were skipped for missing data.")
+        if self.never_triggered:
+            warnings.append(
+                f"On {self.never_triggered} day(s) the wait-and-trade price was never reached, "
+                "so nothing was traded."
+            )
         count = len(trades)
         return BacktestRunResponse(
             symbol=self.req.symbol,
