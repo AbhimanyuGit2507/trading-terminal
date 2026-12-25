@@ -38,6 +38,11 @@ from app.quant.black76 import (
 )
 from app.quant.mock_chain import DEFAULT_VIX, MockChainData, MockOptionRow, svi_skew_iv
 from app.schemas.domain import IndexSymbol, LegQuoteSchema, OptionChainRowSchema, WsTickFrameSchema
+from app.services.historical_ingestor import source_sql, with_source_column
+
+# Strikes shown on each side of ATM even when Dhan recorded fewer (it keeps only ATM+-3 for
+# expiries beyond the nearest).
+_MIN_STRIKES = 10
 
 
 @dataclass(slots=True)
@@ -46,6 +51,9 @@ class _CachedDayBars:
     timestamps: list[datetime]
     spot_fut_by_ts: dict[datetime, tuple[float, float]]
     expiries_present: list[date]
+    # Recorded by the exchange (True) or estimated by a model (False)
+    recorded_by_expiry: dict[date, bool]
+    futures_by_exp_ts: dict[date, dict[datetime, float]]
     # expiry -> sorted list of (ts, strike, option_type, close, oi, iv)
     bars_by_exp_ts: dict[date, dict[datetime, list[tuple[float, str, float, int, float]]]]
 
@@ -89,28 +97,36 @@ class ParquetHistoricalProvider:
 
         session_open = datetime(bar_date.year, bar_date.month, bar_date.day, 9, 15, 0)
         session_last = datetime(bar_date.year, bar_date.month, bar_date.day, 15, 29, 0)
-        p_sql = str(part_path).replace("'", "''")
         with duckdb.connect(":memory:") as con:
             con.execute("SET memory_limit='96MB'; SET threads=1;")
+            # Where a day has recorded bars for an expiry, ignore modelled leftovers for it.
             rows = con.execute(
                 f"""
-                SELECT timestamp_ist, expiry, strike, option_type, close, oi, iv, spot_close, futures_close
-                FROM read_parquet('{p_sql}')
-                WHERE timestamp_ist >= ? AND timestamp_ist <= ?
+                WITH day AS (
+                    SELECT * FROM {with_source_column(con, part_path)}
+                    WHERE timestamp_ist >= ? AND timestamp_ist <= ?
+                ), labelled AS (
+                    SELECT * REPLACE ({source_sql()} AS source) FROM day
+                )
+                SELECT timestamp_ist, expiry, strike, option_type, close, oi, iv, spot_close,
+                       futures_close, source
+                FROM labelled
+                QUALIFY source = 'dhan' OR NOT bool_or(source = 'dhan') OVER (PARTITION BY expiry)
                 ORDER BY timestamp_ist ASC
                 """,
                 [session_open, session_last],
             ).fetchall()
 
         spot_fut_by_ts: dict[datetime, tuple[float, float]] = {}
+        futures_by_exp_ts: dict[date, dict[datetime, float]] = defaultdict(dict)
+        recorded: dict[date, bool] = {}
         bars_by_exp_ts: dict[date, dict[datetime, list[tuple[float, str, float, int, float]]]] = defaultdict(
             lambda: defaultdict(list)
         )
-        expiries_set: set[date] = set()
-        for ts, exp_d, k_raw, opt_type, close_px, oi_val, iv_raw, spot_c, fut_c in rows:
+        for ts, exp_d, k_raw, opt_type, close_px, oi_val, iv_raw, spot_c, fut_c, src in rows:
             spot_fut_by_ts[ts] = (float(spot_c), float(fut_c))
-            if exp_d >= bar_date:
-                expiries_set.add(exp_d)
+            futures_by_exp_ts[exp_d][ts] = float(fut_c)
+            recorded[exp_d] = src == "dhan"
             bars_by_exp_ts[exp_d][ts].append(
                 (float(k_raw), str(opt_type), float(close_px), int(oi_val), float(iv_raw))
             )
@@ -119,7 +135,9 @@ class ParquetHistoricalProvider:
             mtime_ns=mtime_ns,
             timestamps=sorted(spot_fut_by_ts.keys()),
             spot_fut_by_ts=spot_fut_by_ts,
-            expiries_present=sorted(expiries_set),
+            expiries_present=sorted(d for d in recorded if d >= bar_date),
+            recorded_by_expiry=recorded,
+            futures_by_exp_ts=dict(futures_by_exp_ts),
             bars_by_exp_ts=dict(bars_by_exp_ts),
         )
         self._day_cache[key] = day_obj
@@ -153,6 +171,35 @@ class ParquetHistoricalProvider:
         dates = [r[0] for r in rows]
         self._avail_dates_cache[sym] = (sig, dates)
         return dates
+
+    def recorded_dates(self, symbol: str, since: date) -> set[date]:
+        """Trading days that hold prices recorded by the exchange (not modelled ones)."""
+        found: set[date] = set()
+        for path in sorted((self.parquet_dir / f"symbol={symbol.upper()}").rglob("data.parquet")):
+            with duckdb.connect(":memory:") as con:
+                con.execute("SET memory_limit='96MB'; SET threads=1;")
+                rows = con.execute(
+                    f"""
+                    SELECT DISTINCT CAST(timestamp_ist AS DATE) FROM (
+                        SELECT timestamp_ist, {source_sql()} AS src
+                        FROM {with_source_column(con, path)}
+                        WHERE timestamp_ist >= ?
+                    ) WHERE src = 'dhan'
+                    """,
+                    [datetime.combine(since, datetime.min.time())],
+                ).fetchall()
+            found.update(row[0] for row in rows)
+        return found
+
+    def index_close(self, symbol: str, d: date) -> float | None:
+        """Index settlement estimate: exchanges average the last half hour, not the last tick."""
+        try:
+            day = self._load_day_cached(symbol.upper(), d)
+        except FileNotFoundError:
+            return None
+        cutoff = datetime(d.year, d.month, d.day, 15, 0)
+        closing = [px for ts, (px, _) in day.spot_fut_by_ts.items() if ts >= cutoff and px > 0]
+        return round(sum(closing) / len(closing), 2) if closing else None
 
     def has_data_for_date(self, symbol: str, d: date) -> bool:
         part_path = self._partition_path(symbol, d)
@@ -218,6 +265,8 @@ class ParquetHistoricalProvider:
         expiries = await self.get_expiries(sym, as_of=now_ist)
         if not expiries:
             raise ValueError(f"No active expiries found for {sym} on {bar_date.isoformat()}")
+        if expiry is not None and expiry < bar_date:
+            expiry = None  # the clock has moved past it: continue with the nearest live expiry
         chosen_expiry = expiry or expiries[0].expiry_date
 
         # Clamp bar timestamp inside trading session [09:15, 15:29] for intra-session lookup
@@ -232,7 +281,8 @@ class ParquetHistoricalProvider:
         if idx < 0:
             raise FileNotFoundError(f"No Parquet bars for {sym} on {bar_date.isoformat()}")
 
-        spot_val, fut_val = day_bars.spot_fut_by_ts[day_bars.timestamps[idx]]
+        bar_ts = day_bars.timestamps[idx]
+        spot_val = day_bars.spot_fut_by_ts[bar_ts][0]
         exp_ts_map = day_bars.bars_by_exp_ts.get(chosen_expiry, {})
 
         latest_by_key: dict[tuple[float, str], tuple[float, int, float]] = {}
@@ -256,6 +306,11 @@ class ParquetHistoricalProvider:
         t_years = time_to_expiry_years(now_ist, chosen_expiry)
         t_eff = max(t_years, 1.0 / (365.0 * 24.0))
 
+        # No futures prices are recorded, so this is the fair value for the chosen expiry.
+        fut_val = day_bars.futures_by_exp_ts.get(chosen_expiry, {}).get(bar_ts) or (
+            spot_val * math.exp(0.065 * t_eff)
+        )
+
         # Organize printed bars by strike
         ce_map: dict[float, tuple[float, int, float]] = {}
         pe_map: dict[float, tuple[float, int, float]] = {}
@@ -267,11 +322,13 @@ class ParquetHistoricalProvider:
             elif opt_type == "PE":
                 pe_map[k_f] = tup
 
-        if not strike_set:
-            raise FileNotFoundError(
-                f"No option bars in Parquet for {sym} expiry={chosen_expiry.isoformat()} at {bar_naive}"
-            )
-
+        # Always offer a usable strike range. Strikes nobody recorded are filled in with a
+        # Black-76 estimate and flagged, instead of silently showing another expiry.
+        atm_k = round(spot_val / spec.strike_step) * spec.strike_step
+        strike_set.update(
+            float(atm_k + i * spec.strike_step) for i in range(-_MIN_STRIKES, _MIN_STRIKES + 1)
+        )
+        is_recorded = day_bars.recorded_by_expiry.get(chosen_expiry, False)
         strikes_sorted = sorted(strike_set)
         # Compute Synthetic Forward from strikes that have both CE and PE quotes
         both_k = [k for k in strikes_sorted if k in ce_map and k in pe_map]
@@ -287,12 +344,18 @@ class ParquetHistoricalProvider:
         else:
             fwd_price = fut_val
             syn_atm = float(min(strikes_sorted, key=lambda k: abs(k - spot_val)))
+        if syn_atm not in ce_map and both_k:
+            syn_atm = min(both_k, key=lambda k: abs(k - fwd_price))
 
         # Determine baseline ATM IV for missing-leg theoretical fallback
         atm_iv_candidates = [
             ce_map[k][2] for k in (syn_atm,) if k in ce_map and ce_map[k][2] > 0
         ] + [pe_map[k][2] for k in (syn_atm,) if k in pe_map and pe_map[k][2] > 0]
-        atm_iv = float(np.mean(atm_iv_candidates)) if atm_iv_candidates else (DEFAULT_VIX / 100.0)
+        atm_iv = (
+            float(np.mean(atm_iv_candidates))
+            if atm_iv_candidates
+            else self._nearest_recorded_atm_iv(day_bars, bar_naive, spot_val, now_ist)
+        )
         vix_est = round(atm_iv * 100.0, 2)
 
         # Resolve LTP and IV for every strike (backfilling IV or missing single side via Black-76)
@@ -335,8 +398,19 @@ class ParquetHistoricalProvider:
         ce_g = greeks_black76_vectorized(fwd_price, strikes_arr, t_years, ce_ivs, True, r=0.0)
         pe_g = greeks_black76_vectorized(fwd_price, strikes_arr, t_years, pe_ivs, False, r=0.0)
 
+        first_oi: dict[tuple[float, str], int] = {}
+        if is_recorded:
+            for ts_key in sorted(exp_ts_map):
+                if ts_key > bar_naive:
+                    break
+                for k_f, opt_type, _, oi_val, _ in exp_ts_map[ts_key]:
+                    first_oi.setdefault((k_f, opt_type), oi_val)
+
+        modelled_count = 0
         rows: list[MockOptionRow] = []
         for i, k in enumerate(strikes_sorted):
+            is_modelled = not is_recorded or k not in ce_map or k not in pe_map
+            modelled_count += is_modelled
             ce_ltp = float(ce_ltps[i])
             pe_ltp = float(pe_ltps[i])
             ce_sp = max(spec.tick_size, round_to_tick(ce_ltp * 0.004, spec.tick_size))
@@ -355,7 +429,7 @@ class ParquetHistoricalProvider:
                     ce_theta=round(float(ce_g["theta"][i]), 2),
                     ce_vega=round(float(ce_g["vega"][i]), 2),
                     ce_oi=int(ce_ois[i]),
-                    ce_oi_change=0,
+                    ce_oi_change=int(ce_ois[i]) - first_oi.get((k, "CE"), int(ce_ois[i])),
                     pe_ltp=pe_ltp,
                     pe_bid=max(0.0, round(pe_ltp - pe_sp, 2)),
                     pe_ask=round(pe_ltp + pe_sp, 2),
@@ -365,7 +439,8 @@ class ParquetHistoricalProvider:
                     pe_theta=round(float(pe_g["theta"][i]), 2),
                     pe_vega=round(float(pe_g["vega"][i]), 2),
                     pe_oi=int(pe_ois[i]),
-                    pe_oi_change=0,
+                    pe_oi_change=int(pe_ois[i]) - first_oi.get((k, "PE"), int(pe_ois[i])),
+                    is_modelled=is_modelled,
                 )
             )
 
@@ -384,9 +459,39 @@ class ParquetHistoricalProvider:
                 strike_step=spec.strike_step,
                 futures_contract_id=build_future_contract_id(spec.exchange, sym, chosen_expiry),
                 rows=rows,
+                day_open=round(day_bars.spot_fut_by_ts[day_bars.timestamps[0]][0], 2),
+                data_quality=(
+                    "REAL"
+                    if modelled_count == 0
+                    else ("PARTIAL" if modelled_count < len(rows) else "MODELLED")
+                ),
             ),
             expiries,
         )
+
+    @staticmethod
+    def _nearest_recorded_atm_iv(
+        day_bars: _CachedDayBars, bar_naive: datetime, spot: float, now_ist: datetime
+    ) -> float:
+        """ATM IV from whichever stored expiry has a print at this time (recorded ones first)."""
+        order = sorted(
+            day_bars.expiries_present,
+            key=lambda d: (not day_bars.recorded_by_expiry.get(d, False), d),
+        )
+        for exp in order:
+            ts_map = day_bars.bars_by_exp_ts[exp]
+            past = [ts for ts in ts_map if ts <= bar_naive]
+            if not past:
+                continue
+            strike, opt, close_px, _, iv = min(ts_map[max(past)], key=lambda b: abs(b[0] - spot))
+            if iv <= 0.0:
+                t = max(time_to_expiry_years(now_ist, exp), 1.0 / (365.0 * 24.0))
+                iv = implied_volatility_black76(
+                    close_px, spot * math.exp(0.065 * t), strike, t, opt, r=0.0  # type: ignore[arg-type]
+                )
+            if iv > 0.0:
+                return float(iv)
+        return DEFAULT_VIX / 100.0
 
     async def get_contract_quotes(
         self,
@@ -545,4 +650,5 @@ class ParquetHistoricalProvider:
                 for r in chain.rows
             ],
             leg_quotes=leg_quotes,
+            data_quality=chain.data_quality,  # type: ignore[arg-type]
         )

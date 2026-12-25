@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import logging
 import math
 import os
 import tempfile
@@ -20,9 +21,18 @@ from typing import Any, Literal
 import duckdb
 import httpx
 
-from app.core.calendar import IST, get_expiries, get_instrument_spec, time_to_expiry_years, to_ist
+from app.core.calendar import (
+    IST,
+    get_expiries,
+    get_instrument_spec,
+    is_trading_day,
+    time_to_expiry_years,
+    to_ist,
+)
 from app.core.network import create_dhan_httpx_client
-from app.quant.black76 import implied_volatility_black76
+from app.quant.black76 import greeks_black76_scalar, implied_volatility_black76
+
+logger = logging.getLogger(__name__)
 
 DHAN_ROLLING_OPTION_URL = "https://api.dhan.co/v2/charts/rollingoption"
 
@@ -50,6 +60,8 @@ class HistoricalOptionBar:
     iv: float  # annualized decimal e.g. 0.145
     spot_close: float
     futures_close: float
+    # "dhan": recorded by the exchange. "model": Black-76 estimate on the real index level.
+    source: Literal["dhan", "model"] = "dhan"
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +93,23 @@ def chunk_date_windows(
 
 
 _PARTITION_WRITE_LOCK = threading.Lock()
+
+
+def with_source_column(con: duckdb.DuckDBPyConnection, path: Path) -> str:
+    """FROM clause for a partition that always has a `source` column (NULL in older files)."""
+    reader = "read_parquet('{}', hive_partitioning=false)".format(str(path).replace("'", "''"))
+    columns = {row[0] for row in con.execute(f"DESCRIBE SELECT * FROM {reader}").fetchall()}
+    if "source" in columns:
+        return reader
+    return f"(SELECT *, NULL::VARCHAR AS source FROM {reader})"
+
+
+def source_sql() -> str:
+    """Older files carried no label. Modelled days there have open=high=low=close on every bar."""
+    return (
+        "COALESCE(source, CASE WHEN bool_and(open = high AND high = low AND low = close) "
+        "OVER (PARTITION BY expiry, CAST(timestamp_ist AS DATE)) THEN 'model' ELSE 'dhan' END)"
+    )
 
 
 def write_parquet_partitions(
@@ -125,6 +154,7 @@ def write_parquet_partitions(
                             float(b.iv),
                             float(b.spot_close),
                             float(b.futures_close),
+                            b.source,
                         )
                         for b in partition_bars
                     )
@@ -148,25 +178,27 @@ def write_parquet_partitions(
                             oi BIGINT,
                             iv DOUBLE,
                             spot_close DOUBLE,
-                            futures_close DOUBLE
+                            futures_close DOUBLE,
+                            source VARCHAR
                         )
                         """
                     )
                     con.execute(f"COPY incoming FROM '{csv_sql}' (FORMAT CSV, HEADER FALSE)")
 
                     if out_path.exists():
-                        existing_sql = str(out_path).replace("'", "''")
+                        # Recorded prices always beat modelled ones; otherwise the newest write wins.
                         con.execute(
                             f"""
                             CREATE TABLE merged AS
                             SELECT * FROM (
                                 SELECT *, 1 AS _prio FROM incoming
-                                UNION ALL
-                                SELECT *, 2 AS _prio FROM read_parquet('{existing_sql}', hive_partitioning=false)
+                                UNION ALL BY NAME
+                                SELECT * REPLACE ({source_sql()} AS source), 2 AS _prio
+                                FROM {with_source_column(con, out_path)}
                             )
                             QUALIFY ROW_NUMBER() OVER (
                                 PARTITION BY timestamp_ist, expiry, strike, option_type
-                                ORDER BY _prio ASC
+                                ORDER BY (source = 'model')::INT, _prio
                             ) = 1
                             """
                         )
@@ -209,13 +241,79 @@ def _parse_bar_timestamp(raw_ts: Any) -> datetime:
     raise ValueError(f"Unsupported timestamp format: {raw_ts!r}")
 
 
+def _normalise_iv(raw: Any) -> float:
+    iv = float(raw or 0.0)
+    return iv / 100.0 if iv > 1.5 else iv  # Dhan reports 14.2 for 14.2%
+
+
+def _resolve_rolling_expiries(
+    sym: str,
+    records: list[dict[str, Any]],
+    option_type: Literal["CE", "PE"],
+    expiry_flag: Literal["WEEK", "MONTH"],
+    expiry_code: int,
+) -> dict[date, date]:
+    """Map each trading day in the payload to the expiry its prices belong to."""
+    by_day: dict[date, list[tuple[datetime, dict[str, Any]]]] = defaultdict(list)
+    for rec in records:
+        if not rec.get("expiry"):
+            ts = _parse_bar_timestamp(rec["timestamp"])
+            by_day[ts.date()].append((ts.replace(tzinfo=IST), rec))
+
+    resolved: dict[date, date] = {}
+    for day, rows in by_day.items():
+        upcoming = get_expiries(sym, day, count=12)
+        matching = [
+            e.expiry_date for e in upcoming if expiry_flag == "WEEK" or e.is_monthly
+        ] or [e.expiry_date for e in upcoming]
+        expected = matching[min(expiry_code, len(matching)) - 1]
+
+        # Price / IV pairs reveal time to expiry. Only override on a clear mismatch.
+        samples = [
+            (ts, rec, _normalise_iv(rec.get("iv")))
+            for ts, rec in rows[:: max(1, len(rows) // 8)]
+            if float(rec.get("close") or 0) > 1.0
+            and float(rec.get("spot") or 0) > 0
+            and float(rec.get("strike") or 0) > 0
+            and _normalise_iv(rec.get("iv")) > 0.03
+        ]
+
+        def mismatch(expiry: date, picked: list[Any] = samples) -> float:
+            total = 0.0
+            for ts, rec, iv in picked:
+                t = max(time_to_expiry_years(ts, expiry), 1e-5)
+                fwd = float(rec["spot"]) * math.exp(0.065 * t)
+                model = greeks_black76_scalar(
+                    fwd, float(rec["strike"]), t, iv, option_type, r=0.0
+                ).price
+                total += abs(model - float(rec["close"])) / float(rec["close"])
+            return total / len(picked)
+
+        if len(samples) >= 3:
+            expected_error = mismatch(expected)
+            best = min(matching, key=mismatch)
+            if best != expected and expected_error > 0.25 and mismatch(best) < expected_error / 3:
+                logger.warning(
+                    "%s %s code %d on %s: prices match expiry %s, not %s",
+                    sym, expiry_flag, expiry_code, day, best, expected,
+                )
+                expected = best
+        resolved[day] = expected
+    return resolved
+
+
 def parse_dhan_rolling_payload(
     symbol: str,
     payload: dict[str, Any],
     option_type: Literal["CE", "PE"],
     expiry_flag: Literal["WEEK", "MONTH"] = "WEEK",
+    expiry_code: int = 1,
 ) -> tuple[list[HistoricalOptionBar], int]:
-    """Normalize DhanHQ /charts/rollingoption payload into HistoricalOptionBar rows."""
+    """Normalize DhanHQ /charts/rollingoption payload into HistoricalOptionBar rows.
+
+    Dhan does not return the expiry date, so it is worked out from the requested code
+    (1 = near, 2 = next, 3 = far) and checked against the prices and IVs in the payload.
+    """
     sym = symbol.upper()
     data = payload.get("data", payload)
     side_key = "ce" if option_type == "CE" else "pe"
@@ -249,6 +347,7 @@ def parse_dhan_rolling_payload(
     bars: list[HistoricalOptionBar] = []
     iv_backfilled = 0
     spec = get_instrument_spec(sym)
+    expiry_by_day = _resolve_rolling_expiries(sym, records, option_type, expiry_flag, expiry_code)
 
     for rec in records:
         ts_naive = _parse_bar_timestamp(rec["timestamp"])
@@ -263,18 +362,12 @@ def parse_dhan_rolling_payload(
         if raw_exp:
             exp_date = date.fromisoformat(str(raw_exp)[:10])
         else:
-            expiries = get_expiries(sym, ts_ist, count=6)
-            matched = [
-                e for e in expiries if (e.is_monthly if expiry_flag == "MONTH" else True)
-            ]
-            exp_date = (matched[0] if matched else expiries[0]).expiry_date
+            exp_date = expiry_by_day[ts_naive.date()]
 
         t_years = max(time_to_expiry_years(ts_ist, exp_date), 1.0 / (365.0 * 24.0))
         fut_close = float(rec.get("futures_close") or (spot_val * math.exp(0.065 * t_years)))
 
-        raw_iv = float(rec.get("iv") or 0.0)
-        # Dhan reports IV as percentage (e.g. 14.2) when present; normalize to decimal
-        iv_dec = raw_iv / 100.0 if raw_iv > 1.5 else raw_iv
+        iv_dec = _normalise_iv(rec.get("iv"))
         if iv_dec <= 0.0 and close_px > 0.0 and fut_close > 0.0 and strike_val > 0.0:
             iv_dec = implied_volatility_black76(
                 market_price=close_px,
@@ -316,7 +409,7 @@ class DhanRollingOptionIngestor:
         client_id: str,
         access_token: str,
         parquet_dir: str | Path,
-        max_req_per_sec: float = 2.0,
+        max_req_per_sec: float = 3.0,
         max_retries: int = 4,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
@@ -328,6 +421,7 @@ class DhanRollingOptionIngestor:
         self._external_client = http_client
         self._rate_lock = asyncio.Lock()
         self._last_req_ts = 0.0
+        self._end_offset: int | None = None
 
     async def _throttle(self) -> None:
         async with self._rate_lock:
@@ -376,53 +470,59 @@ class DhanRollingOptionIngestor:
                 await asyncio.sleep(0.5 * (2**attempt))
         return {}
 
-    async def _fetch_window_bars(
+    async def _fetch_series(
         self,
         client: httpx.AsyncClient,
         sym: str,
         exchange: str,
-        security_id: str,
-        eff_flag: Literal["WEEK", "MONTH"],
-        strike_offsets: list[str],
-        w_start: date,
-        w_end: date,
+        flag: Literal["WEEK", "MONTH"],
+        code: int,
+        offset: int,
+        side: Literal["CE", "PE"],
+        start: date,
+        end: date,
     ) -> tuple[list[HistoricalOptionBar], int, int]:
-        bars: list[HistoricalOptionBar] = []
-        iv_filled = 0
-        reqs = 0
-        for strike_label in strike_offsets:
-            for opt_side, drv_type in (("CE", "CALL"), ("PE", "PUT")):
-                body = {
-                    "exchangeSegment": exchange,
-                    "interval": "1",
-                    "securityId": security_id,
-                    "instrument": "OPTIDX",
-                    "expiryFlag": eff_flag,
-                    "expiryCode": 1,
-                    "strike": strike_label,
-                    "drvOptionType": drv_type,
-                    "requiredData": [
-                        "open",
-                        "high",
-                        "low",
-                        "close",
-                        "volume",
-                        "oi",
-                        "iv",
-                        "spot",
-                        "strike",
-                    ],
-                    "fromDate": w_start.isoformat(),
-                    "toDate": w_end.isoformat(),
-                }
+        """One contract series for [start, end]. Returns (bars, ivs filled in, requests made)."""
+        # Dhan documents an exclusive end date, but older behaviour wanted from == to for one day.
+        # Try the documented form first and remember whichever one returns data.
+        offsets = [self._end_offset] if self._end_offset is not None else [1]
+        if self._end_offset is None and start == end:
+            offsets.append(0)
+        last_error: DhanRollingInputError | None = None
+        requests = 0
+        for end_offset in offsets:
+            body = {
+                "exchangeSegment": exchange,
+                "interval": "1",
+                "securityId": DHAN_INDEX_SECURITY_IDS[sym],
+                "instrument": "OPTIDX",
+                "expiryFlag": flag,
+                "expiryCode": code,
+                "strike": "ATM" if offset == 0 else f"ATM{offset:+d}",
+                "drvOptionType": "CALL" if side == "CE" else "PUT",
+                "requiredData": [
+                    "open", "high", "low", "close", "volume", "oi", "iv", "spot", "strike",
+                ],
+                "fromDate": start.isoformat(),
+                "toDate": (end + timedelta(days=end_offset)).isoformat(),
+            }
+            requests += 1
+            try:
                 payload = await self._post_with_retry(client, body)
-                reqs += 1
-                parsed, filled = parse_dhan_rolling_payload(
-                    sym, payload, opt_side, expiry_flag=eff_flag  # type: ignore[arg-type]
-                )
-                bars.extend(parsed)
-                iv_filled += filled
-        return bars, iv_filled, reqs
+            except DhanRollingInputError as exc:
+                last_error = exc
+                continue
+            bars, filled = await asyncio.to_thread(
+                parse_dhan_rolling_payload, sym, payload, side, flag, code
+            )
+            if bars:
+                if start == end:
+                    self._end_offset = end_offset
+                return bars, filled, requests
+            last_error = None
+        if last_error is not None:
+            raise last_error
+        return [], 0, requests
 
     async def ingest_symbol(
         self,
@@ -432,7 +532,9 @@ class DhanRollingOptionIngestor:
         strikes_each_side: int = 10,
         expiry_flag: Literal["WEEK", "MONTH", "ALL"] = "WEEK",
         on_progress: Callable[[int, int, str, int, int, int], Awaitable[None]] | None = None,
+        expiry_codes: tuple[int, ...] = (1, 2, 3),
     ) -> IngestionStats:
+        """Download 1-minute bars for the near, next and far expiries into Parquet."""
         sym = symbol.upper()
         if sym not in DHAN_INDEX_SECURITY_IDS:
             raise ValueError(f"Unsupported symbol for Dhan ingestion: {sym}")
@@ -441,78 +543,113 @@ class DhanRollingOptionIngestor:
                 "DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN must be configured in .env before live ingestion."
             )
 
-        today = datetime.now(IST).date()
-        eff_to = min(to_date, today)
+        eff_to = min(to_date, datetime.now(IST).date())
         eff_from = min(from_date, eff_to)
+        exchange = get_instrument_spec(sym, eff_to).exchange
 
-        spec = get_instrument_spec(sym, eff_to)
-        if expiry_flag == "ALL":
-            flags_to_run: list[Literal["WEEK", "MONTH"]] = (
-                ["WEEK", "MONTH"] if spec.has_weekly else ["MONTH"]
+        # Nearest expiry first for every window, so the most used data lands first.
+        plan: list[tuple[int, Literal["WEEK", "MONTH"], date, date]] = []
+        for w_start, w_end in chunk_date_windows(eff_from, eff_to, max_days=30):
+            weekly = get_instrument_spec(sym, w_start).has_weekly
+            if not weekly:
+                flags: list[Literal["WEEK", "MONTH"]] = ["MONTH"]
+            elif expiry_flag == "ALL":
+                flags = ["WEEK", "MONTH"]
+            else:
+                flags = [expiry_flag]
+            plan += [(code, flag, w_start, w_end) for flag in flags for code in expiry_codes]
+        plan.sort(key=lambda step: step[0])
+
+        bars_written = files_written = iv_backfilled = requests_made = skipped = 0
+
+        async def _save(bars: list[HistoricalOptionBar]) -> None:
+            nonlocal bars_written, files_written
+            if bars:
+                files_written += await asyncio.to_thread(
+                    write_parquet_partitions, self.parquet_dir, bars
+                )
+                bars_written += len(bars)
+                bars.clear()
+
+        async def _fetch_range(
+            client: httpx.AsyncClient,
+            flag: Literal["WEEK", "MONTH"],
+            code: int,
+            start: date,
+            end: date,
+        ) -> None:
+            nonlocal iv_backfilled, requests_made
+            # Dhan serves ATM+-10 for the nearest index expiry and ATM+-3 for the others.
+            is_nearest = code == 1 and (
+                flag == "WEEK" or not get_instrument_spec(sym, start).has_weekly
             )
-        else:
-            flags_to_run = [expiry_flag if spec.has_weekly else "MONTH"]
+            width = min(strikes_each_side, 10 if is_nearest else 3)
+            pending: list[HistoricalOptionBar] = []
+            for offset in sorted(range(-width, width + 1), key=abs):
+                if abs(offset) > width:
+                    break
+                for side in ("CE", "PE"):
+                    try:
+                        bars, filled, reqs = await self._fetch_series(
+                            client, sym, exchange, flag, code, offset, side, start, end  # type: ignore[arg-type]
+                        )
+                    except DhanRollingInputError:
+                        if abs(offset) <= 3:
+                            raise
+                        width = 3  # wide strikes not offered for this contract
+                        break
+                    pending += bars
+                    iv_backfilled += filled
+                    requests_made += reqs
+                if len(pending) > 60_000:  # keep memory flat on small servers
+                    await _save(pending)
+            await _save(pending)
 
-        windows = chunk_date_windows(eff_from, eff_to, max_days=30)
-        total_steps = len(windows) * len(flags_to_run)
-        bars_written = 0
-        files_written = 0
-        iv_backfilled = 0
-        requests_made = 0
-        skipped_windows = 0
-        steps_done = 0
+        async def _window_works(
+            client: httpx.AsyncClient,
+            flag: Literal["WEEK", "MONTH"],
+            code: int,
+            start: date,
+            end: date,
+        ) -> bool:
+            """Dhan documents one day per call; use longer ranges only if it really returns them."""
+            nonlocal requests_made
+            try:
+                bars, _, reqs = await self._fetch_series(
+                    client, sym, exchange, flag, code, 0, "CE", start, end
+                )
+            except DhanRollingInputError:
+                requests_made += 1
+                return False
+            requests_made += reqs
+            return len({b.timestamp_ist.date() for b in bars}) > 1
 
         async def _run(client: httpx.AsyncClient) -> None:
-            nonlocal bars_written, files_written, iv_backfilled, requests_made, skipped_windows, steps_done
-            sec_id = DHAN_INDEX_SECURITY_IDS[sym]
-            for eff_flag in flags_to_run:
-                flag_strikes = min(strikes_each_side, 10) if eff_flag == "WEEK" else min(strikes_each_side, 3)
-                strike_offsets = [
-                    "ATM" if off == 0 else (f"ATM+{off}" if off > 0 else f"ATM{off}")
-                    for off in range(-flag_strikes, flag_strikes + 1)
+            nonlocal skipped
+            for step, (code, flag, w_start, w_end) in enumerate(plan, start=1):
+                days = [
+                    w_start + timedelta(days=i)
+                    for i in range((w_end - w_start).days + 1)
+                    if is_trading_day(w_start + timedelta(days=i))
                 ]
-                for w_start, w_end in windows:
-                    window_bars: list[HistoricalOptionBar] = []
+                if len(days) > 1 and await _window_works(client, flag, code, w_start, w_end):
+                    ranges = [(w_start, w_end)]
+                else:
+                    ranges = [(d, d) for d in days]
+                for start, end in ranges:
                     try:
-                        b, filled, reqs = await self._fetch_window_bars(
-                            client, sym, spec.exchange, sec_id, eff_flag, strike_offsets, w_start, w_end
-                        )
-                        window_bars.extend(b)
-                        iv_backfilled += filled
-                        requests_made += reqs
+                        await _fetch_range(client, flag, code, start, end)
                     except DhanRollingInputError:
-                        # Dhan /v2/charts/rollingoption enforces 1-day range on many contracts:
-                        # split 30-day window into single trading days and skip empty/unsupported days.
-                        cur_d = w_start
-                        while cur_d <= w_end:
-                            if cur_d.weekday() < 5:
-                                try:
-                                    b, filled, reqs = await self._fetch_window_bars(
-                                        client, sym, spec.exchange, sec_id, eff_flag, strike_offsets, cur_d, cur_d
-                                    )
-                                    window_bars.extend(b)
-                                    iv_backfilled += filled
-                                    requests_made += reqs
-                                except DhanRollingInputError:
-                                    skipped_windows += 1
-                            cur_d += timedelta(days=1)
-
-                    if window_bars:
-                        fw = await asyncio.to_thread(write_parquet_partitions, self.parquet_dir, window_bars)
-                        bars_written += len(window_bars)
-                        files_written += fw
-                        window_bars.clear()
-
-                    steps_done += 1
-                    if on_progress is not None:
-                        await on_progress(
-                            steps_done,
-                            total_steps,
-                            f"{eff_flag} {w_start.isoformat()}..{w_end.isoformat()}",
-                            bars_written,
-                            files_written,
-                            skipped_windows,
-                        )
+                        skipped += 1
+                if on_progress is not None:
+                    await on_progress(
+                        step,
+                        len(plan),
+                        f"{flag} {code} {w_start.isoformat()}..{w_end.isoformat()}",
+                        bars_written,
+                        files_written,
+                        skipped,
+                    )
 
         if self._external_client is not None:
             await _run(self._external_client)
@@ -526,5 +663,5 @@ class DhanRollingOptionIngestor:
             files_written=files_written,
             iv_backfilled=iv_backfilled,
             requests_made=requests_made,
-            skipped_windows=skipped_windows,
+            skipped_windows=skipped,
         )

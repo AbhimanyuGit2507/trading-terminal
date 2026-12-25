@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Literal
@@ -27,8 +27,9 @@ class InstrumentSpec:
     tick_size: float
     freeze_qty: int
     has_weekly: bool
-    expiry_weekday: int  # 0=Mon .. 4=Fri
+    expiry_weekday: int  # weekly expiry day, 0=Mon .. 4=Fri
     effective_from: date
+    monthly_weekday: int = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,37 +42,81 @@ class ExpiryInfo:
     lot_size: int
 
 
-# Date-versioned specification timeline (ordered chronologically per symbol).
-# Reflects 2026 NSE/BSE baseline plus historical transitions (2021-2026) for Phase 2 replay.
+def _spec(
+    symbol: IndexSymbol,
+    lot: int,
+    freeze: int,
+    weekly: bool,
+    weekday: int,
+    start: date,
+    monthly_weekday: int | None = None,
+) -> InstrumentSpec:
+    return InstrumentSpec(
+        symbol=symbol,
+        exchange="BSE_FNO" if symbol == "SENSEX" else "NSE_FNO",
+        lot_size=lot,
+        strike_step=50 if symbol in ("NIFTY", "FINNIFTY") else 100,
+        tick_size=0.05,
+        freeze_qty=freeze,
+        has_weekly=weekly,
+        expiry_weekday=weekday,
+        effective_from=start,
+        monthly_weekday=weekday if monthly_weekday is None else monthly_weekday,
+    )
+
+
+# Contract terms by EXPIRY date (not trade date), in order. Sources: NSE/BSE circulars via
+# Zerodha bulletins 393605, 411352, 429705, 460276 (lots) and 464015 (freeze limits, 1 Dec 2026).
+# For contracts Dhan lists today, register_listed_contracts() overrides the lot size.
 _SPEC_HISTORY: dict[IndexSymbol, tuple[InstrumentSpec, ...]] = {
     "NIFTY": (
-        InstrumentSpec("NIFTY", "NSE_FNO", 50, 50, 0.05, 1800, True, 3, date(2021, 1, 1)),
-        InstrumentSpec("NIFTY", "NSE_FNO", 25, 50, 0.05, 1800, True, 3, date(2024, 4, 26)),
-        InstrumentSpec("NIFTY", "NSE_FNO", 75, 50, 0.05, 2800, True, 3, date(2024, 11, 20)),
-        InstrumentSpec("NIFTY", "NSE_FNO", 75, 50, 0.05, 2800, True, 1, date(2025, 9, 1)),
-        InstrumentSpec("NIFTY", "NSE_FNO", 65, 50, 0.05, 3510, True, 1, date(2025, 12, 30)),
+        _spec("NIFTY", 50, 1800, True, 3, date(2021, 1, 1)),
+        _spec("NIFTY", 25, 1800, True, 3, date(2024, 4, 26)),
+        _spec("NIFTY", 75, 1800, True, 3, date(2024, 12, 27)),
+        _spec("NIFTY", 75, 1800, True, 1, date(2025, 9, 1)),
+        _spec("NIFTY", 65, 1755, True, 1, date(2025, 12, 31)),
     ),
     "BANKNIFTY": (
-        InstrumentSpec("BANKNIFTY", "NSE_FNO", 25, 100, 0.05, 900, True, 3, date(2021, 1, 1)),
-        InstrumentSpec("BANKNIFTY", "NSE_FNO", 15, 100, 0.05, 900, True, 2, date(2023, 9, 6)),
-        InstrumentSpec("BANKNIFTY", "NSE_FNO", 30, 100, 0.05, 900, False, 3, date(2024, 11, 20)),
-        InstrumentSpec("BANKNIFTY", "NSE_FNO", 30, 100, 0.05, 900, False, 1, date(2025, 9, 1)),
-        InstrumentSpec("BANKNIFTY", "NSE_FNO", 30, 100, 0.05, 1440, False, 1, date(2025, 12, 30)),
+        _spec("BANKNIFTY", 25, 900, True, 3, date(2021, 1, 1)),
+        _spec("BANKNIFTY", 15, 900, True, 2, date(2023, 9, 1), monthly_weekday=3),
+        _spec("BANKNIFTY", 15, 900, True, 2, date(2024, 3, 1)),
+        _spec("BANKNIFTY", 15, 900, False, 2, date(2024, 11, 14)),
+        _spec("BANKNIFTY", 15, 900, False, 3, date(2025, 1, 1)),
+        _spec("BANKNIFTY", 30, 900, False, 3, date(2025, 2, 1)),
+        _spec("BANKNIFTY", 35, 900, False, 3, date(2025, 7, 1)),
+        _spec("BANKNIFTY", 35, 900, False, 1, date(2025, 9, 1)),
+        _spec("BANKNIFTY", 30, 600, False, 1, date(2025, 12, 31)),
     ),
     "FINNIFTY": (
-        InstrumentSpec("FINNIFTY", "NSE_FNO", 40, 50, 0.05, 1800, True, 1, date(2021, 1, 1)),
-        InstrumentSpec("FINNIFTY", "NSE_FNO", 25, 50, 0.05, 1800, True, 1, date(2024, 4, 26)),
-        InstrumentSpec("FINNIFTY", "NSE_FNO", 65, 50, 0.05, 1800, False, 3, date(2024, 11, 20)),
-        InstrumentSpec("FINNIFTY", "NSE_FNO", 65, 50, 0.05, 1800, False, 1, date(2025, 9, 1)),
-        InstrumentSpec("FINNIFTY", "NSE_FNO", 60, 50, 0.05, 3240, False, 1, date(2025, 12, 30)),
+        _spec("FINNIFTY", 40, 1800, True, 1, date(2021, 1, 1)),
+        _spec("FINNIFTY", 25, 1800, True, 1, date(2024, 4, 26)),
+        _spec("FINNIFTY", 25, 1800, False, 1, date(2024, 11, 20)),
+        _spec("FINNIFTY", 25, 1800, False, 3, date(2025, 1, 1)),
+        _spec("FINNIFTY", 65, 1800, False, 3, date(2025, 2, 1)),
+        _spec("FINNIFTY", 65, 1800, False, 1, date(2025, 9, 1)),
+        _spec("FINNIFTY", 60, 1200, False, 1, date(2025, 12, 31)),
     ),
     "SENSEX": (
-        InstrumentSpec("SENSEX", "BSE_FNO", 10, 100, 0.05, 1000, True, 4, date(2023, 5, 1)),
-        InstrumentSpec("SENSEX", "BSE_FNO", 20, 100, 0.05, 1000, True, 4, date(2024, 11, 20)),
-        InstrumentSpec("SENSEX", "BSE_FNO", 20, 100, 0.05, 1000, True, 1, date(2025, 1, 1)),
-        InstrumentSpec("SENSEX", "BSE_FNO", 20, 100, 0.05, 1000, True, 3, date(2025, 9, 1)),
+        _spec("SENSEX", 10, 1000, True, 4, date(2023, 5, 1)),
+        _spec("SENSEX", 20, 1000, True, 1, date(2025, 1, 1)),
+        _spec("SENSEX", 20, 1000, True, 3, date(2025, 9, 1)),
+        _spec("SENSEX", 25, 1000, True, 3, date(2027, 1, 1)),
     ),
 }
+
+# Single expiries that kept an older lot size while newer weeklies had already changed.
+_LOT_EXCEPTIONS: dict[tuple[str, date], int] = {("NIFTY", date(2025, 1, 30)): 25}
+
+# Contracts Dhan lists right now: symbol -> {expiry: lot size}. Filled from the scrip master.
+_LISTED: dict[str, dict[date, int]] = {}
+_LISTED_ON: date | None = None
+
+
+def register_listed_contracts(listed: dict[str, dict[date, int]], loaded_on: date) -> None:
+    """Use the broker's own instrument list for live expiries and lot sizes."""
+    global _LISTED, _LISTED_ON
+    _LISTED = {sym: dict(rows) for sym, rows in listed.items() if rows}
+    _LISTED_ON = loaded_on
 
 
 def to_ist(dt: datetime) -> datetime:
@@ -94,33 +139,61 @@ def shift_to_previous_trading_day(d: date) -> date:
 
 
 def get_instrument_spec(symbol: str, as_of: date | datetime | None = None) -> InstrumentSpec:
+    """Contract terms for the given expiry date (or for contracts expiring around a trade date)."""
     sym = symbol.upper()
     if sym not in _SPEC_HISTORY:
         raise ValueError(f"Unsupported F&O index symbol: {symbol}")
-    as_of_date = (
-        date.today()
+    on_date = (
+        datetime.now(IST).date()
         if as_of is None
         else (to_ist(as_of).date() if isinstance(as_of, datetime) else as_of)
     )
     history = _SPEC_HISTORY[sym]  # type: ignore[index]
     selected = history[0]
     for entry in history:
-        if entry.effective_from <= as_of_date:
-            selected = entry
-        else:
+        if entry.effective_from > on_date:
             break
-    return selected
+        selected = entry
+    lot = _LISTED.get(sym, {}).get(on_date) or _LOT_EXCEPTIONS.get((sym, on_date))
+    return replace(selected, lot_size=lot) if lot and lot != selected.lot_size else selected
 
 
-def _last_weekday_of_month(year: int, month: int, weekday: int) -> date:
-    if month == 12:
-        next_first = date(year + 1, 1, 1)
-    else:
-        next_first = date(year, month + 1, 1)
+def _monthly_expiry(symbol: str, year: int, month: int) -> date:
+    next_first = date(year + month // 12, month % 12 + 1, 1)
     cur = next_first - timedelta(days=1)
+    weekday = get_instrument_spec(symbol, cur).monthly_weekday
     while cur.weekday() != weekday:
         cur -= timedelta(days=1)
     return shift_to_previous_trading_day(cur)
+
+
+def _calendar_expiries(symbol: str, today: date, count: int) -> dict[date, bool]:
+    """Expiry dates from the published weekday rules: {expiry: is_monthly}."""
+    out: dict[date, bool] = {}
+    year, month = today.year, today.month
+    for _ in range(7):
+        exp = _monthly_expiry(symbol, year, month)
+        if exp >= today:
+            out[exp] = True
+        year, month = year + month // 12, month % 12 + 1
+
+    monthly_weeks = {d.isocalendar()[:2] for d in out}
+    for offset in range(7 * (count + 5)):
+        day = today + timedelta(days=offset)
+        spec = get_instrument_spec(symbol, day)
+        if spec.has_weekly and day.weekday() == spec.expiry_weekday:
+            exp = shift_to_previous_trading_day(day)
+            if exp >= today and exp.isocalendar()[:2] not in monthly_weeks:
+                out[exp] = False
+    return out
+
+
+def _listed_expiries(symbol: str, today: date) -> dict[date, bool]:
+    if _LISTED_ON is None or today < _LISTED_ON:
+        return {}  # replaying the past: today's contract list does not apply
+    dates = sorted(d for d in _LISTED.get(symbol, {}) if d >= today)
+    last_of_month = {(d.year, d.month): d for d in dates}
+    return {d: last_of_month[(d.year, d.month)] == d for d in dates}
 
 
 def get_expiries(
@@ -135,46 +208,21 @@ def get_expiries(
         else datetime.now(IST)
     )
     today = now_ist.date()
-    spec = get_instrument_spec(symbol, today)
+    sym = symbol.upper()
+    candidates = _listed_expiries(sym, today) or _calendar_expiries(sym, today, count)
+    if now_ist.time() > MARKET_CLOSE_IST:
+        candidates.pop(today, None)
 
-    # Pre-compute monthly expiries for next 6 months
-    monthly_dates: set[date] = set()
-    y, m = today.year, today.month
-    for offset in range(7):
-        mm = ((m - 1 + offset) % 12) + 1
-        yy = y + ((m - 1 + offset) // 12)
-        m_exp = _last_weekday_of_month(yy, mm, spec.expiry_weekday)
-        if m_exp > today or (m_exp == today and now_ist.time() <= MARKET_CLOSE_IST):
-            monthly_dates.add(m_exp)
-
-    candidates: dict[date, bool] = {}  # date -> is_monthly
-    for md in monthly_dates:
-        candidates[md] = True
-
-    if spec.has_weekly:
-        days_ahead = (spec.expiry_weekday - today.weekday()) % 7
-        cur = today + timedelta(days=days_ahead)
-        for _ in range(count + 4):
-            shifted = shift_to_previous_trading_day(cur)
-            if shifted > today or (shifted == today and now_ist.time() <= MARKET_CLOSE_IST):
-                candidates.setdefault(shifted, shifted in monthly_dates)
-            cur += timedelta(days=7)
-
-    ordered = sorted(candidates.items(), key=lambda kv: kv[0])[:count]
     result: list[ExpiryInfo] = []
-    for exp_date, is_monthly in ordered:
-        exp_spec = get_instrument_spec(symbol, exp_date)
-        dte = max((exp_date - today).days, 0)
-        tag = "Monthly" if is_monthly else "Weekly"
-        label = f"{exp_date.strftime('%d %b %y')} ({tag[:1]})"
+    for exp_date, is_monthly in sorted(candidates.items())[:count]:
         result.append(
             ExpiryInfo(
                 expiry_date=exp_date,
-                label=label,
+                label=f"{exp_date.strftime('%d %b %y')} ({'M' if is_monthly else 'W'})",
                 is_weekly=not is_monthly,
                 is_monthly=is_monthly,
-                dte=dte,
-                lot_size=exp_spec.lot_size,
+                dte=max((exp_date - today).days, 0),
+                lot_size=get_instrument_spec(sym, exp_date).lot_size,
             )
         )
     return result

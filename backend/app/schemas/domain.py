@@ -19,7 +19,12 @@ TradingMode = Literal[
 ExecutionMode = Literal["SIMULATOR", "PAPER_LIVE", "DHAN_SANDBOX", "DHAN_LIVE"]
 ProductType = Literal["MARGIN", "INTRADAY"]
 BrokerOrderType = Literal["LIMIT", "MARKET"]
-FeedStatus = Literal["LIVE_DHAN", "MOCK_FALLBACK", "TOKEN_EXPIRED", "DISCONNECTED"]
+FeedStatus = Literal[
+    "LIVE_DHAN", "DATA_API_BLOCKED", "MOCK_FALLBACK", "TOKEN_EXPIRED", "DISCONNECTED"
+]
+# REAL: every price was recorded or streamed. PARTIAL: some strikes are model prices.
+# MODELLED: all prices come from Black-76 on the real index level, not from trades.
+DataQuality = Literal["REAL", "PARTIAL", "MODELLED"]
 OrderLifecycleAction = Literal[
     "OPEN_LEGS",
     "ADD_LOTS",
@@ -86,6 +91,7 @@ class LegQuoteSchema(BaseModel):
     vega: float
     forward_price: float
     updated_at: datetime
+    is_live: bool = False  # true only for a current price streamed or fetched from Dhan
 
 
 class QuoteBatchRequest(BaseModel):
@@ -122,6 +128,7 @@ class OptionChainRowSchema(BaseModel):
     pe_vega: float
     pe_oi: int
     pe_oi_change: int
+    is_modelled: bool = False
 
 
 class OptionChainSnapshotSchema(BaseModel):
@@ -138,6 +145,7 @@ class OptionChainSnapshotSchema(BaseModel):
     strike_step: int
     futures_contract_id: str
     feed_status: FeedStatus = "DISCONNECTED"
+    data_quality: DataQuality = "REAL"
     day_open: float = 0.0
     spot_change: float = 0.0
     spot_change_pct: float = 0.0
@@ -390,7 +398,7 @@ class AvailableDatesResponse(BaseModel):
     expiry_dates: list[date]
     min_date: date | None = None
     max_date: date | None = None
-    data_source: Literal["parquet", "mock_fallback"]
+    data_source: Literal["parquet", "mock_fallback", "none"]
 
 
 class SimulatorJumpRequest(BaseModel):
@@ -408,13 +416,14 @@ class SimulatorStepRequest(BaseModel):
     chain_expiry: date | None = None
     active_contracts: list[str] = Field(default_factory=list)
     open_legs: list[StrategyLegSchema] = Field(default_factory=list)
+    dry_run: bool = False  # look ahead without writing settlement orders
 
 
 class SimulatorStepResponse(BaseModel):
     symbol: IndexSymbol
     previous_as_of: datetime
     new_as_of: datetime
-    data_source: Literal["parquet", "mock_fallback"] = "parquet"
+    data_source: Literal["parquet", "mock_fallback", "none"] = "parquet"
     end_of_data: bool = False
     requires_download: bool = False
     requested_date: date | None = None
@@ -447,6 +456,7 @@ class WsTickFrameSchema(BaseModel):
     atm_strike: float | None = None
     chain_deltas: list[OptionChainRowSchema] = Field(default_factory=list)
     leg_quotes: dict[str, LegQuoteSchema] = Field(default_factory=dict)
+    data_quality: DataQuality = "REAL"
     message: str | None = None
 
 
@@ -470,6 +480,8 @@ class DhanStatusResponse(BaseModel):
     expires_at: datetime | None = None
     seconds_remaining: int | None = None
     message: str | None = None
+    trading_ready: bool = False  # token works for orders, funds and positions
+    data_ready: bool = False  # token works and Dhan is serving market data
 
 
 class RiskStateResponse(BaseModel):

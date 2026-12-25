@@ -29,7 +29,7 @@ def test_decode_dhan_binary_packets() -> None:
 
     # 3. Full packet (code=8) with OI + first depth level (bid=154.10, ask=154.35)
     body_quote = struct.pack(
-        "<fHIfIIIffff",
+        "<fHIfIIIIIIffff",
         154.20,
         65,
         1700000200,
@@ -37,16 +37,18 @@ def test_decode_dhan_binary_packets() -> None:
         125000,
         5000,
         6000,
+        2500000,
+        2600000,
+        2400000,
         148.0,
         145.0,
         160.0,
         140.0,
     )
-    oi_bytes = struct.pack("<I", 2500000)
     depth_lvl1 = struct.pack("<IIHHff", 650, 1300, 3, 5, 154.10, 154.35)
-    total_len = 8 + len(body_quote) + len(oi_bytes) + len(depth_lvl1)
+    total_len = 8 + len(body_quote) + len(depth_lvl1)
     hdr = struct.pack("<BHBI", 8, total_len, 2, 45001)
-    d_full = decode_dhan_binary_packet(hdr + body_quote + oi_bytes + depth_lvl1)
+    d_full = decode_dhan_binary_packet(hdr + body_quote + depth_lvl1)
     assert d_full is not None
     assert d_full.feed_code == 8
     assert d_full.ltp == 154.20

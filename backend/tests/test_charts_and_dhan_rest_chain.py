@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from app.core.calendar import IST, get_expiries
 from app.providers.dhan_ws import DhanLiveMarketProvider
 from app.quant.mock_chain import compute_chain_analytics
 from app.services.dhan_auth import DhanTokenManager
@@ -22,10 +23,11 @@ async def test_dhan_rest_option_chain_and_stockmock_summary(tmp_path: Path) -> N
     mgr.expires_at = datetime.now(UTC) + timedelta(hours=12)
 
     master = DhanScripMaster(tmp_path / "scrip.csv")
+    near, following = (e.expiry_date for e in get_expiries("NIFTY", datetime.now(IST), count=2))
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v2/optionchain/expirylist":
-            return httpx.Response(200, json={"data": ["2026-12-08", "2026-12-15"]})
+            return httpx.Response(200, json={"data": [near.isoformat(), following.isoformat()]})
         if request.url.path == "/v2/optionchain":
             return httpx.Response(
                 200,
@@ -61,8 +63,8 @@ async def test_dhan_rest_option_chain_and_stockmock_summary(tmp_path: Path) -> N
             parquet_provider=None,
             http_client=client,
         )
-        chain, expiries = await provider.get_option_chain("NIFTY", expiry=date(2026, 12, 8))
-        assert expiries[0].expiry_date == date(2026, 12, 8)
+        chain, expiries = await provider.get_option_chain("NIFTY", expiry=near)
+        assert expiries[0].expiry_date == near
         assert chain.spot == 24360.0
         assert chain.day_open == 24310.0
         assert len(chain.rows) == 3

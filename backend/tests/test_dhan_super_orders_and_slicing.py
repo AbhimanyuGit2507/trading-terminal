@@ -70,7 +70,7 @@ async def test_super_order_payload_freeze_slicing_and_idempotency(tmp_path: Any)
             poll_timeout_s=0.5,
             poll_interval_s=0.01,
         )
-        # 60 lots * 65 = 3900 qty > NIFTY 2026 freeze_qty (3510) => splits into 54L (3510) + 6L (390)
+        # 30 lots * 65 = 1950 qty > NIFTY freeze_qty (1755) => splits into 27L (1755) + 3L (195)
         req = BatchOrderRequest(
             trading_mode="DHAN_SANDBOX",
             action="OPEN_LEGS",
@@ -79,7 +79,7 @@ async def test_super_order_payload_freeze_slicing_and_idempotency(tmp_path: Any)
                 OrderLegInstruction(
                     contract_id="NSE_FNO:NIFTY:2026-12-01:24400:CE",
                     side="SELL",
-                    lots=60,
+                    lots=30,
                     lot_size=65,
                     limit_price=Decimal("145.50"),
                     target_price=Decimal("80.00"),
@@ -92,7 +92,7 @@ async def test_super_order_payload_freeze_slicing_and_idempotency(tmp_path: Any)
         res1 = await broker.execute_orders(session, req, idem_key)
         assert res1.deduplicated is False
         assert len(res1.fills) == 2
-        assert [f.quantity for f in res1.fills] == [3510, 390]
+        assert [f.quantity for f in res1.fills] == [1755, 195]
         assert all(f.is_super_order for f in res1.fills)
         assert all(f.parent_order_id is not None for f in res1.fills)
         assert res1.fills[0].parent_order_id == res1.fills[1].parent_order_id

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from datetime import date, datetime
 from decimal import Decimal
@@ -102,10 +103,10 @@ def test_simulator_mtm_and_auto_expiry_settlement(tmp_path: Path) -> None:
             assert r_jump.json()["data_source"] == "parquet"
             assert r_jump.json()["leg_quotes"][ce_cid]["ltp"] == 98.0
 
-            # Step +5m crossing 15:30 IST -> triggers auto-settlement at 24450 spot!
-            # Short 24350 CE (entry 95, intrinsic 100) => (95 - 100) * 65 = -325
+            # Step +5m crossing 15:30 IST -> triggers auto-settlement at the average index level of the last half hour (24430)
+            # Short 24350 CE (entry 95, intrinsic 80)  => (95 - 80) * 65 = +975
             # Short 24350 PE (entry 90, intrinsic 0)   => (90 - 0) * 65   = +5850
-            # Net realized_pnl_delta = +5525.00
+            # Net realized_pnl_delta = +6825.00
             open_legs = [
                 {
                     "leg_id": "ce-leg",
@@ -155,7 +156,23 @@ def test_simulator_mtm_and_auto_expiry_settlement(tmp_path: Path) -> None:
             step_data = r_step.json()
             assert step_data["new_as_of"].startswith("2026-11-25T09:15:00")
             assert len(step_data["settled_legs"]) == 2
-            assert Decimal(step_data["realized_pnl_delta"]) == Decimal("5525.00")
+            assert Decimal(step_data["realized_pnl_delta"]) == Decimal("6825.00")
+
+            # A look-ahead (UI prefetch), a repeat, and a jump all report the same settlement
+            body = json.loads(r_step.request.content)
+            again = client.post("/api/v1/simulator/step", json=body).json()
+            peek = client.post("/api/v1/simulator/step", json={**body, "dry_run": True}).json()
+            jumped = client.post(
+                "/api/v1/simulator/jump",
+                json={
+                    "symbol": "NIFTY",
+                    "target_dt": datetime(2026, 11, 25, 9, 15, tzinfo=IST).isoformat(),
+                    "open_legs": open_legs,
+                },
+            ).json()
+            for res in (again, peek, jumped):
+                assert len(res["settled_legs"]) == 2
+                assert Decimal(res["realized_pnl_delta"]) == Decimal("6825.00")
 
             # Verify SETTLED_AT_EXPIRY orders were persisted in virtual_orders
             orders = client.get("/api/v1/orders").json()
@@ -181,3 +198,19 @@ def test_simulator_mtm_and_auto_expiry_settlement(tmp_path: Path) -> None:
     finally:
         app.dependency_overrides.clear()
         asyncio.run(engine.dispose())
+
+
+def test_replay_without_history_never_shows_live_prices(tmp_path: Path) -> None:
+    from app.api.v1.simulator import NoHistoryProvider, _replay_fallback
+    from app.providers.dhan_ws import DhanLiveMarketProvider
+    from app.services.dhan_auth import DhanTokenManager
+    from app.services.dhan_scrip_master import DhanScripMaster
+
+    live = DhanLiveMarketProvider(DhanTokenManager(), DhanScripMaster(tmp_path / "s.csv"))
+    assert isinstance(_replay_fallback(live), NoHistoryProvider)
+    chain, expiries = asyncio.run(
+        NoHistoryProvider().get_option_chain("BANKNIFTY", as_of=datetime(2025, 3, 3, 10, 0, tzinfo=IST))
+    )
+    assert chain.rows == []
+    assert chain.spot == 0.0
+    assert expiries[0].expiry_date == date(2025, 3, 27)

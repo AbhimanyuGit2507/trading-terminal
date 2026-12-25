@@ -18,19 +18,21 @@ from app.api.deps import get_historical_provider, get_market_provider, get_token
 from app.core.calendar import (
     IST,
     MARKET_OPEN_IST,
+    ExpiryInfo,
     expiry_settlement_datetime,
     get_expiries,
+    get_instrument_spec,
     is_trading_day,
     to_ist,
 )
 from app.core.config import get_settings
+from app.core.contracts import build_future_contract_id
 from app.db.session import AsyncSessionLocal, get_db_session
 from app.providers.base import MarketDataProvider
+from app.providers.dhan_ws import DhanLiveMarketProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.providers.virtual_broker import KillSwitchEngagedError, VirtualSimulatorBroker
-from app.quant.mock_chain import compute_chain_analytics
-
-logger = logging.getLogger(__name__)
+from app.quant.mock_chain import MockChainData, compute_chain_analytics
 from app.schemas.domain import (
     AvailableDatesResponse,
     BatchOrderRequest,
@@ -39,6 +41,7 @@ from app.schemas.domain import (
     HistoryIngestResponse,
     IndexSymbol,
     IngestJobStatusResponse,
+    LegQuoteSchema,
     OptionChainRowSchema,
     OptionChainSnapshotSchema,
     OptionSide,
@@ -54,6 +57,7 @@ from app.services.dhan_auth import DhanTokenManager
 from app.services.historical_ingestor import DhanRollingOptionIngestor
 from app.services.parquet_persistence import save_parquet_dir_to_db
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/simulator", tags=["simulator"])
 
 LAST_BAR_IST = time(15, 29)
@@ -147,97 +151,122 @@ def _snap_to_available_date(
         return datetime.combine(available_dates[0], MARKET_OPEN_IST, tzinfo=IST), True
 
 
+class NoHistoryProvider:
+    """Stand-in when a replay date has no stored history: an empty chain, never today's prices."""
+
+    async def get_option_chain(
+        self, symbol: str, expiry: date | None = None, as_of: datetime | None = None
+    ) -> tuple[MockChainData, list[ExpiryInfo]]:
+        now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
+        expiries = get_expiries(symbol, now_ist)
+        chosen = expiry or expiries[0].expiry_date
+        spec = get_instrument_spec(symbol, chosen)
+        chain = MockChainData(
+            symbol=symbol,
+            exchange=spec.exchange,
+            expiry=chosen,
+            as_of=now_ist,
+            spot=0.0,
+            futures_price=0.0,
+            forward_price=0.0,
+            india_vix=0.0,
+            atm_strike=0.0,
+            lot_size=spec.lot_size,
+            strike_step=spec.strike_step,
+            futures_contract_id=build_future_contract_id(spec.exchange, symbol, chosen),
+            rows=[],
+        )
+        return chain, expiries
+
+    async def get_contract_quotes(
+        self, contract_ids: list[str], as_of: datetime | None = None
+    ) -> dict[str, LegQuoteSchema]:
+        return {}
+
+
+def _replay_fallback(provider: MarketDataProvider) -> MarketDataProvider:
+    """The live Dhan provider ignores `as_of`, so it must never answer for a past date."""
+    if isinstance(provider, DhanLiveMarketProvider):
+        return provider.mock_fallback or NoHistoryProvider()  # type: ignore[return-value]
+    return provider
+
+
 async def _settle_expired_legs(
     session: AsyncSession,
     symbol: IndexSymbol,
-    prev_ist: datetime,
     new_ist: datetime,
     open_legs: list[StrategyLegSchema],
     hist_provider: ParquetHistoricalProvider,
     mock_provider: MarketDataProvider,
     fallback_spot: float,
+    dry_run: bool = False,
 ) -> tuple[list[SettledLegEventSchema], Decimal]:
-    """Auto-settle open legs whose 15:30 IST expiry boundary was reached or crossed."""
-    to_settle: list[StrategyLegSchema] = []
-    for leg in open_legs:
-        if not leg.enabled or leg.status != "OPEN":
-            continue
-        settle_dt = expiry_settlement_datetime(leg.expiry)
-        if prev_ist < settle_dt <= new_ist:
-            to_settle.append(leg)
+    """Settle every open leg whose 15:30 IST expiry is at or before the new simulator time.
 
-    if not to_settle:
-        return [], Decimal("0.00")
-
+    Repeating the same request returns the same events: the order log is written once, but the
+    caller always learns which legs are settled.
+    """
     broker = VirtualSimulatorBroker(market_provider=mock_provider)
     settled_events: list[SettledLegEventSchema] = []
     total_delta = Decimal("0.00")
-    spot_cache: dict[date, float] = {}
+    spot_cache: dict[tuple[str, date], float] = {}
 
-    for leg in to_settle:
-        if leg.expiry not in spot_cache:
-            close_bar_dt = datetime.combine(leg.expiry, LAST_BAR_IST, tzinfo=IST)
-            try:
-                if hist_provider.has_data_for_date(leg.symbol, leg.expiry):
-                    exp_chain, _ = await hist_provider.get_option_chain(
-                        leg.symbol, expiry=leg.expiry, as_of=close_bar_dt
-                    )
-                    spot_cache[leg.expiry] = exp_chain.spot
-                else:
-                    exp_chain, _ = await mock_provider.get_option_chain(
-                        leg.symbol, expiry=leg.expiry, as_of=close_bar_dt
-                    )
-                    spot_cache[leg.expiry] = exp_chain.spot if exp_chain.spot > 0 else fallback_spot
-            except (FileNotFoundError, ValueError):
-                spot_cache[leg.expiry] = fallback_spot
-
-        settle_spot = spot_cache[leg.expiry]
-        if settle_spot <= 0.0:
-            settle_spot = fallback_spot
+    for leg in open_legs:
+        settle_dt = expiry_settlement_datetime(leg.expiry)
+        if leg.status != "OPEN" or settle_dt > new_ist:
+            continue
+        key = (leg.symbol, leg.expiry)
+        if key not in spot_cache:
+            close = await asyncio.to_thread(hist_provider.index_close, leg.symbol, leg.expiry)
+            spot_cache[key] = close or fallback_spot
+        settle_spot = spot_cache[key]
         if settle_spot <= 0.0:
             continue
         if leg.option_type == "CE":
-            intrinsic = max(settle_spot - float(leg.strike or settle_spot), 0.0)
+            settle_px = max(settle_spot - float(leg.strike or settle_spot), 0.0)
         elif leg.option_type == "PE":
-            intrinsic = max(float(leg.strike or settle_spot) - settle_spot, 0.0)
+            settle_px = max(float(leg.strike or settle_spot) - settle_spot, 0.0)
         else:
-            intrinsic = settle_spot
-        settle_px = round(intrinsic, 2)
+            settle_px = settle_spot
+        settle_px = round(settle_px, 2)
 
-        closing_side: OptionSide = "SELL" if leg.side == "BUY" else "BUY"
-        settle_dt = expiry_settlement_datetime(leg.expiry)
-        idem_key = uuid.uuid5(
-            uuid.NAMESPACE_URL,
-            f"sim-settle:{symbol}:{leg.leg_id}:{leg.contract_id}:{leg.expiry.isoformat()}",
-        )
-        try:
-            exec_res = await broker.execute_orders(
-                session=session,
-                req=BatchOrderRequest(
-                    idempotency_key=idem_key,
-                    trading_mode="SIMULATOR",
-                    action="SETTLED_AT_EXPIRY",
-                    slice_if_frozen=False,
-                    as_of=settle_dt,
-                    legs=[
-                        OrderLegInstruction(
-                            leg_id=leg.leg_id,
-                            contract_id=leg.contract_id,
-                            side=closing_side,
-                            lots=leg.lots,
-                            lot_size=leg.lot_size,
-                            limit_price=Decimal(f"{settle_px:.2f}"),
-                            entry_price=Decimal(f"{leg.entry_price:.2f}"),
-                        )
-                    ],
-                ),
-                idempotency_key=idem_key,
+        qty = leg.lots * leg.lot_size
+        sign = 1 if leg.side == "BUY" else -1
+        leg_delta = Decimal(f"{sign * (settle_px - leg.entry_price) * qty:.2f}")
+        order_id: uuid.UUID | None = None
+        if not dry_run:
+            closing_side: OptionSide = "SELL" if leg.side == "BUY" else "BUY"
+            idem_key = uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                f"sim-settle:{symbol}:{leg.leg_id}:{leg.contract_id}:{leg.side}:{leg.lots}:"
+                f"{leg.entry_price}",
             )
-        except KillSwitchEngagedError:
-            continue
-        if exec_res.deduplicated:
-            continue
-        leg_delta = exec_res.realized_pnl_delta
+            try:
+                exec_res = await broker.execute_orders(
+                    session=session,
+                    req=BatchOrderRequest(
+                        idempotency_key=idem_key,
+                        trading_mode="SIMULATOR",
+                        action="SETTLED_AT_EXPIRY",
+                        slice_if_frozen=False,
+                        as_of=settle_dt,
+                        legs=[
+                            OrderLegInstruction(
+                                leg_id=leg.leg_id,
+                                contract_id=leg.contract_id,
+                                side=closing_side,
+                                lots=leg.lots,
+                                lot_size=leg.lot_size,
+                                limit_price=Decimal(f"{settle_px:.2f}"),
+                                entry_price=Decimal(f"{leg.entry_price:.2f}"),
+                            )
+                        ],
+                    ),
+                    idempotency_key=idem_key,
+                )
+                order_id = exec_res.fills[0].order_id if exec_res.fills else None
+            except KillSwitchEngagedError:
+                pass  # expiry happens regardless; only the order log entry is skipped
         total_delta += leg_delta
         settled_events.append(
             SettledLegEventSchema(
@@ -254,7 +283,7 @@ async def _settle_expired_legs(
                 settlement_price=settle_px,
                 realized_pnl=float(leg_delta),
                 settled_at=settle_dt,
-                order_id=exec_res.fills[0].order_id if exec_res.fills else None,
+                order_id=order_id,
             )
         )
 
@@ -270,32 +299,21 @@ async def _load_snapshot_and_quotes(
     mock_provider: MarketDataProvider,
 ) -> tuple[OptionChainSnapshotSchema, dict, str]:
     use_parquet = await asyncio.to_thread(hist_provider.has_data_for_date, symbol, target_ist.date())
-    active_provider: MarketDataProvider = hist_provider if use_parquet else mock_provider
-    data_source = "parquet" if use_parquet else "mock_fallback"
-
+    fallback = _replay_fallback(mock_provider)
+    active_provider: MarketDataProvider = hist_provider if use_parquet else fallback
     try:
         chain, expiries = await active_provider.get_option_chain(
             symbol, expiry=chain_expiry, as_of=target_ist
         )
     except (FileNotFoundError, ValueError):
-        # Fallback if selected chain_expiry wasn't present in that historical partition
-        if use_parquet and chain_expiry is not None:
-            try:
-                chain, expiries = await active_provider.get_option_chain(
-                    symbol, expiry=None, as_of=target_ist
-                )
-            except (FileNotFoundError, ValueError):
-                chain, expiries = await mock_provider.get_option_chain(
-                    symbol, expiry=chain_expiry, as_of=target_ist
-                )
-                active_provider = mock_provider
-                data_source = "mock_fallback"
-        else:
-            chain, expiries = await mock_provider.get_option_chain(
-                symbol, expiry=chain_expiry, as_of=target_ist
-            )
-            active_provider = mock_provider
-            data_source = "mock_fallback"
+        active_provider = fallback
+        chain, expiries = await fallback.get_option_chain(
+            symbol, expiry=chain_expiry, as_of=target_ist
+        )
+    if active_provider is hist_provider:
+        data_source = "parquet"
+    else:
+        data_source = "mock_fallback" if chain.rows else "none"
 
     if active_contracts:
         if isinstance(active_provider, ParquetHistoricalProvider):
@@ -332,6 +350,7 @@ async def _load_snapshot_and_quotes(
         lot_size=chain.lot_size,
         strike_step=chain.strike_step,
         futures_contract_id=chain.futures_contract_id,
+        data_quality=chain.data_quality,  # type: ignore[arg-type]
         day_open=summary.day_open,
         spot_change=summary.spot_change,
         spot_change_pct=summary.spot_change_pct,
@@ -428,6 +447,16 @@ async def jump_simulator(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    settled_legs, realized_delta = await _settle_expired_legs(
+        session=session,
+        symbol=req.symbol,
+        new_ist=target_ist,
+        open_legs=req.open_legs,
+        hist_provider=hist_provider,
+        mock_provider=_replay_fallback(mock_provider),
+        fallback_spot=snap.spot,
+    )
+
     return SimulatorStepResponse(
         symbol=req.symbol,
         previous_as_of=target_ist,
@@ -440,8 +469,8 @@ async def jump_simulator(
         max_available_date=avail_dates[-1] if avail_dates else None,
         chain=snap,
         leg_quotes=leg_quotes,
-        settled_legs=[],
-        realized_pnl_delta=Decimal("0.00"),
+        settled_legs=settled_legs,
+        realized_pnl_delta=realized_delta,
     )
 
 
@@ -488,12 +517,12 @@ async def step_simulator(
     settled_legs, realized_delta = await _settle_expired_legs(
         session=session,
         symbol=req.symbol,
-        prev_ist=prev_ist,
         new_ist=settle_check_dt,
         open_legs=req.open_legs,
         hist_provider=hist_provider,
-        mock_provider=mock_provider,
+        mock_provider=_replay_fallback(mock_provider),
         fallback_spot=snap.spot,
+        dry_run=req.dry_run,
     )
 
     return SimulatorStepResponse(
