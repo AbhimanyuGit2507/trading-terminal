@@ -10,11 +10,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_execution_provider
+from app.api.deps import get_dhan_broker, get_execution_provider
 from app.db.models import LiveOrderModel, VirtualOrderModel
 from app.db.session import get_db_session
 from app.providers.base import ExecutionProvider
-from app.providers.dhan_broker import DhanBrokerError, HedgeExecutionAbortedError
+from app.providers.dhan_broker import DhanBrokerError, DhanExecutionProvider
 from app.providers.virtual_broker import KillSwitchEngagedError, TradingModeMismatchError
 from app.schemas.domain import (
     BatchOrderRequest,
@@ -44,12 +44,32 @@ async def execute_orders(
         return await broker.execute_orders(session, req, x_idempotency_key)
     except (KillSwitchEngagedError, TradingModeMismatchError, RiskLimitError) as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except (HedgeExecutionAbortedError, DhanBrokerError, DhanAuthError, ValueError) as exc:
+    except (DhanBrokerError, DhanAuthError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Order conflict / duplicate idempotency key.") from exc
     except SQLAlchemyError as exc:
         raise HTTPException(status_code=503, detail=f"Order database unavailable: {exc}") from exc
+
+
+@router.get("/batch/{idempotency_key}", response_model=ExecutionResultSchema)
+async def get_order_batch(
+    idempotency_key: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    dhan_broker: DhanExecutionProvider = Depends(get_dhan_broker),
+) -> ExecutionResultSchema:
+    """Where every leg sent under one key stands now. 404 means the server never received it."""
+    virtual = (
+        await session.execute(
+            select(VirtualOrderModel).where(VirtualOrderModel.idempotency_key == idempotency_key)
+        )
+    ).scalar_one_or_none()
+    if virtual is not None and "cached_result" in virtual.metadata_json:
+        return ExecutionResultSchema.model_validate(virtual.metadata_json["cached_result"])
+    result = await dhan_broker.batch_status(session, idempotency_key)
+    if result is None:
+        raise HTTPException(status_code=404, detail="No order was received under this key.")
+    return result
 
 
 @router.get("", response_model=list[OrderAuditLogSchema])

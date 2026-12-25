@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from app.core.calendar import IST, to_ist
+from app.core.calendar import IST, register_listed_contracts, to_ist
 from app.core.contracts import (
     build_future_contract_id,
     build_option_contract_id,
@@ -105,6 +105,7 @@ class DhanScripMaster:
             v: k for k, v in DEFAULT_INDEX_SECURITY_IDS.items()
         }
         self.loaded_at: datetime | None = None
+        self.listed_lots: dict[str, dict[date, int]] = {}
         self._load_lock = asyncio.Lock()
 
     def is_fresh_today(self) -> bool:
@@ -122,6 +123,7 @@ class DhanScripMaster:
             v: k for k, v in DEFAULT_INDEX_SECURITY_IDS.items()
         }
 
+        lots: dict[str, dict[date, int]] = {}
         reader = csv.DictReader(lines)
         count = 0
         for row in reader:
@@ -179,6 +181,12 @@ class DhanScripMaster:
                 cid = build_option_contract_id(
                     exch_seg, underlying, exp_date, strike_val, opt_raw  # type: ignore[arg-type]
                 )
+                try:
+                    lot = int(float(row.get("SEM_LOT_UNITS") or row.get("LOT_SIZE") or 0))
+                except ValueError:
+                    lot = 0
+                if lot > 0:
+                    lots.setdefault(underlying, {})[exp_date] = lot
 
             key = (exch_seg, sec_id)
             c2d[cid] = key
@@ -187,6 +195,7 @@ class DhanScripMaster:
 
         self.contract_to_dhan = c2d
         self.dhan_to_contract = d2c
+        self.listed_lots = lots
         self.loaded_at = datetime.now(IST)
         return count
 
@@ -195,7 +204,12 @@ class DhanScripMaster:
 
     def _load_from_file_sync(self) -> int:
         with self.cache_path.open("r", encoding="utf-8", errors="ignore") as fh:
-            return self.load_from_csv_iter(fh)
+            count = self.load_from_csv_iter(fh)
+        file_day = datetime.fromtimestamp(self.cache_path.stat().st_mtime, tz=IST).date()
+        # Only a full download is authoritative; ignore truncated or partial files.
+        if len(self.listed_lots) == len(_SUPPORTED_UNDERLYINGS):
+            register_listed_contracts(self.listed_lots, file_day)
+        return count
 
     async def ensure_loaded(
         self,

@@ -95,7 +95,7 @@ export function WhatIfControls({
             <div className="flex items-center justify-between text-[10.5px] leading-none">
               <span className="text-slate-400">Target Date</span>
               <span className="font-mono text-[10px] font-medium tabular-nums text-slate-200">
-                {formatIstDateTime(new Date(curMs).toISOString())}
+                {baseDatetimeIso ? formatIstDateTime(new Date(curMs).toISOString()) : "--"}
               </span>
             </div>
             <input

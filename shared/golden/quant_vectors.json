@@ -317,84 +317,84 @@
       ],
       "expected": {
         "breakevens": [
-          24058.27,
-          24641.73
+          24058.36,
+          24641.64
         ],
         "target_breakevens": [
-          23905.34,
-          24744.67
+          23905.74,
+          24744.28
         ],
-        "max_profit": 9212.17,
-        "max_loss": -3787.83,
+        "max_profit": 9206.32,
+        "max_loss": -3793.68,
         "max_profit_unlimited": false,
         "max_loss_unlimited": false,
         "risk_reward": 2.43,
-        "pop": 51.01,
+        "pop": 51.0,
         "net_greeks": {
           "delta": -11.91,
           "gamma": -0.0517,
           "theta": 542.61,
           "vega": -295.5
         },
-        "current_mtm_pnl": 3681.42,
-        "estimated_charges": 112.83,
+        "current_mtm_pnl": 3675.57,
+        "estimated_charges": 118.68,
         "sd_1_low": 23927.51,
         "sd_1_high": 24772.49,
         "sample_points": [
           {
             "spot": 22052.0,
-            "expiry_pnl": -3787.83,
-            "target_pnl": -3787.83
+            "expiry_pnl": -3793.68,
+            "target_pnl": -3793.68
           },
           {
             "spot": 22511.6,
-            "expiry_pnl": -3787.83,
-            "target_pnl": -3787.83
+            "expiry_pnl": -3793.68,
+            "target_pnl": -3793.68
           },
           {
             "spot": 22971.2,
-            "expiry_pnl": -3787.83,
-            "target_pnl": -3786.73
+            "expiry_pnl": -3793.68,
+            "target_pnl": -3792.58
           },
           {
             "spot": 23430.8,
-            "expiry_pnl": -3787.83,
-            "target_pnl": -3591.19
+            "expiry_pnl": -3793.68,
+            "target_pnl": -3597.04
           },
           {
             "spot": 23890.4,
-            "expiry_pnl": -3787.83,
-            "target_pnl": -217.52
+            "expiry_pnl": -3793.68,
+            "target_pnl": -223.37
           },
           {
             "spot": 24313.23,
-            "expiry_pnl": 9212.17,
-            "target_pnl": 4760.24
+            "expiry_pnl": 9206.32,
+            "target_pnl": 4754.39
           },
           {
             "spot": 24736.06,
-            "expiry_pnl": -3787.83,
-            "target_pnl": 129.65
+            "expiry_pnl": -3793.68,
+            "target_pnl": 123.8
           },
           {
             "spot": 25195.66,
-            "expiry_pnl": -3787.83,
-            "target_pnl": -3567.64
+            "expiry_pnl": -3793.68,
+            "target_pnl": -3573.49
           },
           {
             "spot": 25655.26,
-            "expiry_pnl": -3787.83,
-            "target_pnl": -3786.51
+            "expiry_pnl": -3793.68,
+            "target_pnl": -3792.36
           },
           {
             "spot": 26114.86,
-            "expiry_pnl": -3787.83,
-            "target_pnl": -3787.83
+            "expiry_pnl": -3793.68,
+            "target_pnl": -3793.68
           },
           {
             "spot": 26574.46,
-            "expiry_pnl": -3787.83,
-            "target_pnl": -3787.83
+            "expiry_pnl": -3793.68,
+            "target_pnl": -3793.68
           }
         ]
       }

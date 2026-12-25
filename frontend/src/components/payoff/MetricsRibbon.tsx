@@ -16,6 +16,10 @@ export interface MetricsRibbonProps {
   pnlUnit: PnlUnit;
   primaryLotSize: number;
   hasOpenLegs: boolean;
+  /** Profit or loss at current prices, the same figure the leg table shows. */
+  livePnl: number;
+  /** True while the chart is set to another price, time or IV. */
+  isWhatIf: boolean;
 }
 
 function formatLakhs(inr: number): string {
@@ -40,9 +44,12 @@ export function MetricsRibbon({
   pnlUnit,
   primaryLotSize,
   hasOpenLegs,
+  livePnl,
+  isWhatIf,
 }: MetricsRibbonProps) {
   const totalMargin = margin?.total_margin ?? 0;
-  const totalCurrentPnl = evaluation.current_mtm_pnl;
+  const charges = includeCharges ? evaluation.estimated_charges : 0;
+  const totalCurrentPnl = livePnl - charges;
 
   const maxProfitStr = !hasOpenLegs
     ? "—"
@@ -103,6 +110,12 @@ export function MetricsRibbon({
                   signed: true,
                 })}${formatRoiSuffix(totalCurrentPnl, totalMargin)}`
               : "₹0"}
+            {isWhatIf && hasOpenLegs && (
+              <span className="ml-1 text-[10px] font-normal text-blue-300">
+                What-if:{" "}
+                {formatPnl(evaluation.current_mtm_pnl, pnlUnit, primaryLotSize, { signed: true })}
+              </span>
+            )}
           </div>
         </div>
 

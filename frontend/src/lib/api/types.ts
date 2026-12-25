@@ -13,6 +13,8 @@ export type BrokerOrderType = NonNullable<ApiSchemas["BatchOrderRequest"]["order
 export type SimulatorStepSize = ApiSchemas["SimulatorStepRequest"]["step"];
 export type FeedStatus = NonNullable<ApiSchemas["OptionChainSnapshotSchema"]["feed_status"]>;
 
+export type DataQuality = ApiSchemas["OptionChainSnapshotSchema"]["data_quality"];
+
 export type DhanStatusResponse = ApiSchemas["DhanStatusResponse"];
 export type DhanTokenSaveRequest = ApiSchemas["DhanTokenSaveRequest"];
 export type DhanTotpGenerateRequest = ApiSchemas["DhanTotpGenerateRequest"];
@@ -22,6 +24,7 @@ export type RiskConfigUpdateRequest = ApiSchemas["RiskConfigUpdateRequest"];
 export type ExecutionModeSwitchRequest = ApiSchemas["ExecutionModeSwitchRequest"];
 export type KillSwitchTriggerResponse = ApiSchemas["KillSwitchTriggerResponse"];
 export type FundLimitResponse = ApiSchemas["FundLimitResponse"];
+export type BrokerActionResponse = ApiSchemas["BrokerActionResponse"];
 export type BrokerOrderRecord = ApiSchemas["BrokerOrderRecordSchema"];
 export type BrokerPositionRecord = ApiSchemas["BrokerPositionRecordSchema"];
 export type BrokerReconcileResponse = ApiSchemas["BrokerReconcileResponse"];
@@ -55,6 +58,12 @@ export type BacktestLegRule = ApiSchemas["BacktestLegRule"];
 export type BacktestRunRequest = ApiSchemas["BacktestRunRequest"];
 export type BacktestRunResponse = ApiSchemas["BacktestRunResponse"];
 export type BacktestTradeRecord = ApiSchemas["BacktestTradeRecord"];
+export type CondorRule = Required<ApiSchemas["CondorRule"]>;
+export type CondorTestResponse = ApiSchemas["CondorTestResponse"];
+export type SellCheck = ApiSchemas["SellCheckSchema"];
+export type EodHistoryStatus = ApiSchemas["EodHistoryStatusSchema"];
+export type PaperRule = ApiSchemas["PaperRuleSchema"];
+export type PaperTrade = ApiSchemas["PaperTradeSchema"];
 export type BacktestEquityPoint = ApiSchemas["BacktestEquityPoint"];
 export type RollingStraddleResponse = ApiSchemas["RollingStraddleResponse"];
 export type OiProfileResponse = ApiSchemas["OiProfileResponse"];
@@ -82,9 +91,8 @@ export type SettledLegEvent = ApiSchemas["SettledLegEventSchema"];
 export type SimulatorJumpRequest = ApiSchemas["SimulatorJumpRequest"];
 export type SimulatorStepRequest = ApiSchemas["SimulatorStepRequest"];
 export type SimulatorStepResponse = ApiSchemas["SimulatorStepResponse"];
-export type WsSubscribeMessage =
-  | ApiSchemas["WsSubscribeMessage"]
-  | { action: "auth"; token: string };
+export type WsSubscribeMessage = Partial<ApiSchemas["WsSubscribeMessage"]> &
+  Pick<ApiSchemas["WsSubscribeMessage"], "action">;
 export type WsTickFrame = ApiSchemas["WsTickFrameSchema"];
 
 export interface MarketScheduleResponse {

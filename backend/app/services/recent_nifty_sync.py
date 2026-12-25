@@ -53,7 +53,11 @@ def _build_and_write_yahoo_bars_sync(
     vix_by_date: dict[date, float],
     strikes_each_side: int = 12,
 ) -> int:
-    """CPU-bound vectorized SVI + Black-76 pricing and Parquet write (runs off event loop)."""
+    """Estimate option prices from the real 1-minute index level with Black-76.
+
+    Used only until recorded Dhan prices exist. Bars are stored with source="model" so every
+    screen can say so, and OI/volume stay 0 because nobody knows them.
+    """
     result = (payload.get("chart", {}).get("result") or [None])[0]
     if not result:
         return 0
@@ -61,13 +65,11 @@ def _build_and_write_yahoo_bars_sync(
     timestamps = result.get("timestamp") or []
     quote = (result.get("indicators", {}).get("quote") or [{}])[0]
     closes = quote.get("close") or []
-    volumes = quote.get("volume") or []
 
     bars: list[HistoricalOptionBar] = []
     expiry_cache: dict[date, date] = {}
     last_good_spot: float | None = None
     offsets = np.arange(-strikes_each_side, strikes_each_side + 1, dtype=np.float64)
-    dists = np.abs(offsets)
 
     for idx, ts_raw in enumerate(timestamps):
         c_raw = closes[idx] if idx < len(closes) else None
@@ -99,7 +101,6 @@ def _build_and_write_yahoo_bars_sync(
         vix = vix_by_date.get(bar_day, DEFAULT_VIX) if vix_by_date else DEFAULT_VIX
         atm_iv = max(vix / 100.0, 0.08)
         atm_k = float(round(spot / spec.strike_step) * spec.strike_step)
-        vol_base = int(volumes[idx] or 0) if idx < len(volumes) else 0
         bar_naive = dt_ist.replace(tzinfo=None)
 
         strikes_arr = atm_k + offsets * spec.strike_step
@@ -112,12 +113,6 @@ def _build_and_write_yahoo_bars_sync(
         for i in range(len(strikes_arr)):
             strike = float(strikes_arr[i])
             iv_val = round(float(ivs_arr[i]), 4)
-            oi_weight = math.exp(-0.08 * (float(dists[i]) ** 1.35))
-            if int(strike) % 500 == 0:
-                oi_weight *= 1.45
-            oi_val = round(1_250_000 * oi_weight)
-            vol_val = max(100, round((vol_base or 25_000) * oi_weight * 0.25))
-
             ce_px = round_to_tick(max(spec.tick_size, float(ce_prices[i])), spec.tick_size)
             pe_px = round_to_tick(max(spec.tick_size, float(pe_prices[i])), spec.tick_size)
 
@@ -132,11 +127,12 @@ def _build_and_write_yahoo_bars_sync(
                     high=ce_px,
                     low=ce_px,
                     close=ce_px,
-                    volume=vol_val,
-                    oi=oi_val,
+                    volume=0,
+                    oi=0,
                     iv=iv_val,
                     spot_close=spot,
                     futures_close=fut,
+                    source="model",
                 )
             )
             bars.append(
@@ -150,11 +146,12 @@ def _build_and_write_yahoo_bars_sync(
                     high=pe_px,
                     low=pe_px,
                     close=pe_px,
-                    volume=vol_val,
-                    oi=oi_val,
+                    volume=0,
+                    oi=0,
                     iv=iv_val,
                     spot_close=spot,
                     futures_close=fut,
+                    source="model",
                 )
             )
 
@@ -198,9 +195,13 @@ async def ensure_recent_nifty_parquet(
     provider = ParquetHistoricalProvider(parquet_dir)
     avail = await asyncio.to_thread(provider.get_available_dates, "NIFTY")
     target_end = latest_trading_day()
-    has_recent = bool(avail) and avail[-1] >= (target_end - timedelta(days=3))
+    recent_from = target_end - timedelta(days=3)
+    has_recent = bool(avail) and avail[-1] >= recent_from
+    has_recorded = has_recent and bool(
+        await asyncio.to_thread(provider.recorded_dates, "NIFTY", recent_from)
+    )
 
-    if client_id and access_token and (force_dhan_sync or not has_recent):
+    if client_id and access_token and (force_dhan_sync or not has_recorded):
         try:
             start_d = target_end - timedelta(days=days)
             ingestor = DhanRollingOptionIngestor(
@@ -213,14 +214,15 @@ async def ensure_recent_nifty_parquet(
                 from_date=start_d,
                 to_date=target_end,
                 strikes_each_side=10,
-                expiry_flag="WEEK",
+                expiry_flag="ALL",
             )
             logger.info(
                 "Synced recent NIFTY history from DhanHQ: bars=%d files=%d",
                 stats.bars_written,
                 stats.files_written,
             )
-            return stats.bars_written
+            if stats.bars_written > 0:
+                return stats.bars_written
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             logger.warning("Dhan recent NIFTY sync failed (%s); checking local cache", exc)
 
@@ -237,5 +239,5 @@ async def ensure_recent_nifty_parquet(
         _build_and_write_yahoo_bars_sync, parquet_dir, payload, vix_by_date
     )
     if written > 0:
-        logger.info("Cached %d recent real-spot 1m NIFTY option bars to Parquet", written)
+        logger.info("Cached %d modelled 1m NIFTY option bars (real index level) to Parquet", written)
     return written

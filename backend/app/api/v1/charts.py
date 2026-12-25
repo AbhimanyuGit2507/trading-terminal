@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime
+from collections import Counter
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import httpx
@@ -28,14 +30,65 @@ from app.schemas.domain import (
     RollingStraddlePoint,
     RollingStraddleResponse,
 )
+from app.services.historical_ingestor import source_sql, with_source_column
 
 router = APIRouter(prefix="/charts", tags=["charts"])
 
 
-def _query_parquet_rows(part_path: Path, sql: str, params: list[object]) -> list[tuple[object, ...]]:
+_MAX_LIVE_STRIKES = 8  # each strike costs two calls against Dhan's 5-per-second data limit
+
+
+def _query_day(
+    part_path: Path, columns: str, trade_date: date, min_expiry: date
+) -> tuple[list[tuple[Any, ...]], str]:
+    """One day's stored bars and whether they are recorded ("parquet") or only modelled."""
+    if not part_path.exists():
+        return [], "none"
+    start = datetime.combine(trade_date, time.min)
     with duckdb.connect(":memory:") as con:
         con.execute("SET memory_limit='96MB'; SET threads=1;")
-        return con.execute(sql, params).fetchall()
+        source = with_source_column(con, part_path)
+        rows = con.execute(
+            f"""
+            SELECT {columns}, {source_sql()} AS bar_source FROM (
+                SELECT * FROM {source}
+                WHERE timestamp_ist >= ? AND timestamp_ist < ? AND expiry >= ?
+            )
+            ORDER BY timestamp_ist, expiry
+            """,
+            [start, start + timedelta(days=1), min_expiry],
+        ).fetchall()
+    if not rows:
+        return [], "none"
+    return rows, "parquet" if any(r[-1] == "dhan" for r in rows) else "model"
+
+
+def _straddle_point(
+    ts: datetime, spot: float, strike: float, ce: float, pe: float, running: list[float], volume: int
+) -> RollingStraddlePoint:
+    straddle = round(ce + pe, 2)
+    running[0] += straddle * max(1, volume)
+    running[1] += max(1, volume)
+    return RollingStraddlePoint(
+        timestamp_ist=ts,
+        spot=round(spot, 2),
+        atm_strike=strike,
+        ce_ltp=round(ce, 2),
+        pe_ltp=round(pe, 2),
+        straddle_premium=straddle,
+        vwap=round(running[0] / running[1], 2),
+    )
+
+
+def _bars_by_epoch(payload: dict[str, Any]) -> dict[int, tuple[float, int]]:
+    """Dhan returns parallel arrays; keep the close and volume of each complete minute."""
+    closes = payload.get("close") or []
+    volumes = payload.get("volume") or []
+    out: dict[int, tuple[float, int]] = {}
+    for i, ts in enumerate(payload.get("timestamp") or []):
+        if i < len(closes) and closes[i]:
+            out[int(float(ts))] = (float(closes[i]), int(volumes[i] or 0) if i < len(volumes) else 0)
+    return out
 
 
 async def _fetch_today_intraday_straddle(
@@ -43,7 +96,7 @@ async def _fetch_today_intraday_straddle(
     target_date: date,
     market_provider: MarketDataProvider,
 ) -> RollingStraddleResponse | None:
-    """Fallback to live Dhan /v2/charts/intraday for today's session before EOD rolling-option ingestion."""
+    """Today's straddle from Dhan, following the at-the-money strike minute by minute."""
     token_mgr = getattr(market_provider, "token_manager", None)
     scrip_master = getattr(market_provider, "scrip_master", None)
     if token_mgr is None or scrip_master is None or not token_mgr.has_live_credentials():
@@ -53,97 +106,63 @@ async def _fetch_today_intraday_straddle(
 
         await scrip_master.ensure_loaded()
         chain, _ = await market_provider.get_option_chain(symbol, as_of=None)
-        if not chain.rows or chain.spot <= 0:
-            return None
-        spec = get_instrument_spec(symbol, chain.expiry)
-        atm_k = float(round(chain.spot / spec.strike_step) * spec.strike_step)
-        ce_cid = build_option_contract_id(spec.exchange, symbol, chain.expiry, atm_k, "CE")
-        pe_cid = build_option_contract_id(spec.exchange, symbol, chain.expiry, atm_k, "PE")
-        ce_map = scrip_master.to_dhan(ce_cid)
-        pe_map = scrip_master.to_dhan(pe_cid)
         idx_id = _UNDERLYING_SCRIP_ID.get(symbol.upper())
         headers = market_provider._dhan_headers()  # type: ignore[attr-defined]
-        if not ce_map or not pe_map or not idx_id or not headers:
+        if not idx_id or not headers:
             return None
 
-        from_s = f"{target_date.isoformat()} 09:15:00"
-        to_s = f"{target_date.isoformat()} 15:30:00"
-        idx_req = {
-            "securityId": str(idx_id),
-            "exchangeSegment": "IDX_I",
-            "instrument": "INDEX",
-            "interval": "1",
-            "oi": False,
-            "fromDate": from_s,
-            "toDate": to_s,
-        }
-        ce_req = {
-            "securityId": ce_map[1],
-            "exchangeSegment": ce_map[0],
-            "instrument": "OPTIDX",
-            "interval": "1",
-            "oi": False,
-            "fromDate": from_s,
-            "toDate": to_s,
-        }
-        pe_req = {
-            "securityId": pe_map[1],
-            "exchangeSegment": pe_map[0],
-            "instrument": "OPTIDX",
-            "interval": "1",
-            "oi": False,
-            "fromDate": from_s,
-            "toDate": to_s,
-        }
-        idx_r, ce_r, pe_r = await asyncio.gather(
-            market_provider._post_dhan(DHAN_INTRADAY_CHART_URL, headers, idx_req),  # type: ignore[attr-defined]
-            market_provider._post_dhan(DHAN_INTRADAY_CHART_URL, headers, ce_req),  # type: ignore[attr-defined]
-            market_provider._post_dhan(DHAN_INTRADAY_CHART_URL, headers, pe_req),  # type: ignore[attr-defined]
-        )
-        if idx_r.status_code >= 400 or ce_r.status_code >= 400 or pe_r.status_code >= 400:
-            return None
+        async def fetch(security_id: str, segment: str, instrument: str) -> dict[int, tuple[float, int]]:
+            resp = await market_provider._post_dhan(  # type: ignore[attr-defined]
+                DHAN_INTRADAY_CHART_URL,
+                headers,
+                {
+                    "securityId": str(security_id),
+                    "exchangeSegment": segment,
+                    "instrument": instrument,
+                    "interval": "1",
+                    "oi": False,
+                    "fromDate": f"{target_date.isoformat()} 09:15:00",
+                    "toDate": f"{target_date.isoformat()} 15:30:00",
+                },
+            )
+            return _bars_by_epoch(resp.json()) if resp.status_code < 400 else {}
 
-        def _by_ts(payload: dict[str, object]) -> dict[int, tuple[float, int]]:
-            ts_list = payload.get("timestamp") or []
-            c_list = payload.get("close") or []
-            v_list = payload.get("volume") or []
-            out: dict[int, tuple[float, int]] = {}
-            if isinstance(ts_list, list) and isinstance(c_list, list):
-                for i, ts_val in enumerate(ts_list):
-                    if i < len(c_list) and c_list[i] is not None:
-                        vol = int(v_list[i]) if isinstance(v_list, list) and i < len(v_list) and v_list[i] else 1
-                        out[int(float(ts_val))] = (float(c_list[i]), max(1, vol))
-            return out
-
-        spot_map = _by_ts(idx_r.json())
-        ce_ts_map = _by_ts(ce_r.json())
-        pe_ts_map = _by_ts(pe_r.json())
-        common_ts = sorted(set(spot_map.keys()) & set(ce_ts_map.keys()) & set(pe_ts_map.keys()))
-        if not common_ts:
+        spot_map = await fetch(str(idx_id), "IDX_I", "INDEX")
+        if not spot_map:
             return None
+        spec = get_instrument_spec(symbol, chain.expiry)
+        atm = {
+            ts: float(round(px / spec.strike_step) * spec.strike_step)
+            for ts, (px, _) in spot_map.items()
+        }
+        # On a wild day keep the strikes that were at the money for the longest.
+        strikes = [k for k, _ in Counter(atm.values()).most_common(_MAX_LIVE_STRIKES)]
+
+        legs: dict[tuple[float, str], dict[int, tuple[float, int]]] = {}
+        for n, (strike, opt) in enumerate((k, o) for k in strikes for o in ("CE", "PE")):
+            mapped = scrip_master.to_dhan(
+                build_option_contract_id(spec.exchange, symbol, chain.expiry, strike, opt)  # type: ignore[arg-type]
+            )
+            if mapped is None:
+                continue
+            if n:
+                await asyncio.sleep(0.22)
+            legs[(strike, opt)] = await fetch(mapped[1], mapped[0], "OPTIDX")
 
         points: list[RollingStraddlePoint] = []
-        cum_pv = 0.0
-        cum_v = 0.0
-        for epoch_s in common_ts:
-            sp_val = spot_map[epoch_s][0]
-            ce_px, ce_v = ce_ts_map[epoch_s]
-            pe_px, pe_v = pe_ts_map[epoch_s]
-            straddle = round(ce_px + pe_px, 2)
-            v_sum = max(1, ce_v + pe_v)
-            cum_pv += straddle * v_sum
-            cum_v += v_sum
+        running = [0.0, 0.0]
+        for epoch in sorted(spot_map):
+            strike = atm[epoch]
+            ce = legs.get((strike, "CE"), {}).get(epoch)
+            pe = legs.get((strike, "PE"), {}).get(epoch)
+            if ce is None or pe is None:
+                continue
+            ts = datetime.fromtimestamp(epoch, tz=IST)
             points.append(
-                RollingStraddlePoint(
-                    timestamp_ist=datetime.fromtimestamp(epoch_s, tz=IST),
-                    spot=round(sp_val, 2),
-                    atm_strike=atm_k,
-                    ce_ltp=round(ce_px, 2),
-                    pe_ltp=round(pe_px, 2),
-                    straddle_premium=straddle,
-                    vwap=round(cum_pv / cum_v, 2),
-                )
+                _straddle_point(ts, spot_map[epoch][0], strike, ce[0], pe[0], running, ce[1] + pe[1])
             )
+        if not points:
+            return None
         return RollingStraddleResponse(
             symbol=symbol,
             trade_date=target_date,
@@ -176,20 +195,13 @@ async def get_rolling_straddle(
         / f"month={target_date.month:02d}"
         / "data.parquet"
     )
-    rows: list[tuple[object, ...]] = []
-    if part_path.exists():
-        p_sql = str(part_path).replace("'", "''")
-        rows = await asyncio.to_thread(
-            _query_parquet_rows,
-            part_path,
-            f"""
-            SELECT timestamp_ist, expiry, strike, option_type, close, volume, spot_close
-            FROM read_parquet('{p_sql}')
-            WHERE CAST(timestamp_ist AS DATE) = ? AND expiry >= ?
-            ORDER BY timestamp_ist ASC, expiry ASC
-            """,
-            [target_date, target_date],
-        )
+    rows, data_source = await asyncio.to_thread(
+        _query_day,
+        part_path,
+        "timestamp_ist, expiry, strike, option_type, close, volume, spot_close",
+        target_date,
+        target_date,
+    )
 
     if not rows:
         if target_date == today_ist:
@@ -205,48 +217,34 @@ async def get_rolling_straddle(
         )
 
     chosen_exp = min(r[1] for r in rows)
-    spec = get_instrument_spec(sym, chosen_exp)
     by_ts: dict[datetime, list[tuple[float, str, float, int, float]]] = {}
-    for ts, exp, k, opt, close_px, vol, spot_c in rows:
+    for ts, exp, k, opt, close_px, vol, spot_c, _ in rows:
         if exp != chosen_exp:
             continue
         by_ts.setdefault(ts, []).append((float(k), str(opt), float(close_px), int(vol or 1), float(spot_c)))
 
     points: list[RollingStraddlePoint] = []
-    cum_pv = 0.0
-    cum_v = 0.0
-    for ts in sorted(by_ts.keys()):
+    running = [0.0, 0.0]
+    for ts in sorted(by_ts):
         bars = by_ts[ts]
         spot = bars[0][4]
-        atm_k = float(round(spot / spec.strike_step) * spec.strike_step)
-        ce_row = min((b for b in bars if b[1] == "CE"), key=lambda b: abs(b[0] - atm_k), default=None)
-        pe_row = min((b for b in bars if b[1] == "PE"), key=lambda b: abs(b[0] - atm_k), default=None)
-        if ce_row is None or pe_row is None:
+        # Both sides must exist at the same strike, or the sum isn't a straddle.
+        calls = {b[0]: b for b in bars if b[1] == "CE"}
+        puts = {b[0]: b for b in bars if b[1] == "PE"}
+        both = calls.keys() & puts.keys()
+        if not both:
             continue
-        ce_ltp = ce_row[2]
-        pe_ltp = pe_row[2]
-        straddle = round(ce_ltp + pe_ltp, 2)
-        vol_sum = max(1, ce_row[3] + pe_row[3])
-        cum_pv += straddle * vol_sum
-        cum_v += vol_sum
-        vwap = round(cum_pv / cum_v, 2)
+        strike = min(both, key=lambda k: abs(k - spot))
+        ce, pe = calls[strike], puts[strike]
         points.append(
-            RollingStraddlePoint(
-                timestamp_ist=ts.replace(tzinfo=IST),
-                spot=round(spot, 2),
-                atm_strike=ce_row[0],
-                ce_ltp=round(ce_ltp, 2),
-                pe_ltp=round(pe_ltp, 2),
-                straddle_premium=straddle,
-                vwap=vwap,
-            )
+            _straddle_point(ts.replace(tzinfo=IST), spot, strike, ce[2], pe[2], running, ce[3] + pe[3])
         )
 
     return RollingStraddleResponse(
         symbol=symbol,
         trade_date=target_date,
         expiry=chosen_exp,
-        data_source="parquet",
+        data_source=data_source,  # type: ignore[arg-type]
         points=points,
     )
 
@@ -308,27 +306,17 @@ async def get_intraday_mtm(
         / "data.parquet"
     )
     active_legs = [leg for leg in req.legs if leg.enabled and leg.status == "OPEN"]
-    if not part_path.exists() or not active_legs:
-        return IntradayMtmResponse(
-            symbol=req.symbol,
-            trade_date=req.trade_date,
-            data_source="none",
-            points=[],
+    rows, data_source = (
+        await asyncio.to_thread(
+            _query_day,
+            part_path,
+            "timestamp_ist, expiry, strike, option_type, close, spot_close, futures_close",
+            req.trade_date,
+            req.trade_date,
         )
-
-    p_sql = str(part_path).replace("'", "''")
-    rows = await asyncio.to_thread(
-        _query_parquet_rows,
-        part_path,
-        f"""
-        SELECT timestamp_ist, expiry, strike, option_type, close, spot_close, futures_close
-        FROM read_parquet('{p_sql}')
-        WHERE CAST(timestamp_ist AS DATE) = ?
-        ORDER BY timestamp_ist ASC
-        """,
-        [req.trade_date],
+        if active_legs
+        else ([], "none")
     )
-
     if not rows:
         return IntradayMtmResponse(
             symbol=req.symbol,
@@ -337,19 +325,25 @@ async def get_intraday_mtm(
             points=[],
         )
 
-    by_ts: dict[datetime, tuple[float, float, dict[tuple[date, float, str], float]]] = {}
-    for ts, exp, k, opt, close_px, spot_c, fut_c in rows:
-        if ts not in by_ts:
-            by_ts[ts] = (float(spot_c), float(fut_c), {})
-        by_ts[ts][2][(exp, float(k), str(opt))] = float(close_px)
+    # Per minute: spot, forward of each expiry, and each contract's price.
+    by_ts: dict[datetime, tuple[float, dict[date, float], dict[tuple[date, float, str], float]]] = {}
+    for ts, exp, k, opt, close_px, spot_c, fut_c, _ in rows:
+        minute = by_ts.setdefault(ts, (float(spot_c), {}, {}))
+        minute[1][exp] = float(fut_c)
+        minute[2][(exp, float(k), str(opt))] = float(close_px)
+    entered = {leg.leg_id: to_ist(leg.entry_time) if leg.entry_time else None for leg in active_legs}
 
     points: list[IntradayMtmPoint] = []
     for ts in sorted(by_ts.keys()):
-        spot_c, fut_c, px_map = by_ts[ts]
+        spot_c, forwards, px_map = by_ts[ts]
         ts_ist = to_ist(ts.replace(tzinfo=IST))
         mtm = req.realized_pnl
         for leg in active_legs:
+            started = entered[leg.leg_id]
+            if started is not None and ts_ist < started:
+                continue  # not bought or sold yet
             qty = leg.lots * leg.lot_size
+            fut_c = forwards.get(leg.expiry) or max(forwards.items())[1]
             if leg.option_type == "FUT":
                 cur_px = fut_c
             else:
@@ -375,7 +369,7 @@ async def get_intraday_mtm(
     return IntradayMtmResponse(
         symbol=req.symbol,
         trade_date=req.trade_date,
-        data_source="parquet",
+        data_source=data_source,  # type: ignore[arg-type]
         points=points,
     )
 

@@ -3,6 +3,7 @@ import { subscribeWithSelector } from "zustand/middleware";
 import { getBatchQuotes, getMarketSchedule, getOptionChain } from "@/lib/api/client";
 import type { WsConnectionStatus } from "@/lib/api/wsClient";
 import type {
+  DataQuality,
   DhanStatusResponse,
   ExchangeSegment,
   ExpiryInfo,
@@ -50,6 +51,8 @@ export interface MarketState {
   /** Multi-expiry quote cache so Calendar/Diagonal legs stay live across expiry switches */
   activeLegQuotes: Record<string, LegQuote>;
   feedStatus: FeedStatus;
+  /** REAL, or how much of the chain is model-priced rather than traded. */
+  dataQuality: DataQuality;
   dhanStatus: DhanStatusResponse | null;
   marketSchedule: MarketScheduleResponse | null;
   wsStatus: WsConnectionStatus;
@@ -66,6 +69,8 @@ export interface MarketState {
   mergeActiveLegQuotes: (quotes: Record<string, LegQuote>) => void;
   loadChain: (symbol: IndexSymbol, expiry?: string, asOf?: string) => Promise<OptionChainSnapshot>;
   refreshActiveLegQuotes: (contractIds: string[], asOf?: string) => Promise<void>;
+  /** Forget every leg price. Needed when moving between live prices and a replay. */
+  resetQuotes: () => void;
   getCurrentSnapshot: () => OptionChainSnapshot | null;
 }
 
@@ -87,7 +92,37 @@ function buildRowMap(rows: OptionChainRow[]): {
   return { strikes, rowsByStrike, maxOi };
 }
 
+function rowQuote(
+  row: OptionChainRow,
+  type: "CE" | "PE",
+  expiry: string,
+  forward: number,
+  at: string,
+  feed: FeedStatus
+): LegQuote {
+  const call = type === "CE";
+  return {
+    contract_id: call ? row.ce_contract_id : row.pe_contract_id,
+    expiry,
+    strike: row.strike,
+    option_type: type,
+    ltp: call ? row.ce_ltp : row.pe_ltp,
+    bid: call ? row.ce_bid : row.pe_bid,
+    ask: call ? row.ce_ask : row.pe_ask,
+    iv: call ? row.ce_iv : row.pe_iv,
+    delta: call ? row.ce_delta : row.pe_delta,
+    gamma: call ? row.ce_gamma : row.pe_gamma,
+    theta: call ? row.ce_theta : row.pe_theta,
+    vega: call ? row.ce_vega : row.pe_vega,
+    forward_price: forward,
+    updated_at: at,
+    // Real orders are only ever judged on live prices, never on modelled ones.
+    is_live: feed === "LIVE_DHAN" && !row.is_modelled,
+  };
+}
+
 let activeChainReqId = 0;
+let quoteEpoch = 0;
 
 export const useMarketStore = create<MarketState>()(
   subscribeWithSelector((set, get) => ({
@@ -123,6 +158,7 @@ export const useMarketStore = create<MarketState>()(
     maxOi: 1,
     activeLegQuotes: {},
     feedStatus: "MOCK_FALLBACK",
+    dataQuality: "MODELLED",
     dhanStatus: null,
     marketSchedule: null,
     wsStatus: "disconnected",
@@ -149,40 +185,10 @@ export const useMarketStore = create<MarketState>()(
         // Also refresh any matching active contracts present in the viewed snapshot
         for (const row of snapshot.rows) {
           if (nextQuotes[row.ce_contract_id]) {
-            nextQuotes[row.ce_contract_id] = {
-              contract_id: row.ce_contract_id,
-              expiry: snapshot.expiry,
-              strike: row.strike,
-              option_type: "CE",
-              ltp: row.ce_ltp,
-              bid: row.ce_bid,
-              ask: row.ce_ask,
-              iv: row.ce_iv,
-              delta: row.ce_delta,
-              gamma: row.ce_gamma,
-              theta: row.ce_theta,
-              vega: row.ce_vega,
-              forward_price: snapshot.forward_price,
-              updated_at: snapshot.as_of,
-            };
+            nextQuotes[row.ce_contract_id] = rowQuote(row, "CE", snapshot.expiry, snapshot.forward_price, snapshot.as_of, snapshot.feed_status ?? prev.feedStatus);
           }
           if (nextQuotes[row.pe_contract_id]) {
-            nextQuotes[row.pe_contract_id] = {
-              contract_id: row.pe_contract_id,
-              expiry: snapshot.expiry,
-              strike: row.strike,
-              option_type: "PE",
-              ltp: row.pe_ltp,
-              bid: row.pe_bid,
-              ask: row.pe_ask,
-              iv: row.pe_iv,
-              delta: row.pe_delta,
-              gamma: row.pe_gamma,
-              theta: row.pe_theta,
-              vega: row.pe_vega,
-              forward_price: snapshot.forward_price,
-              updated_at: snapshot.as_of,
-            };
+            nextQuotes[row.pe_contract_id] = rowQuote(row, "PE", snapshot.expiry, snapshot.forward_price, snapshot.as_of, snapshot.feed_status ?? prev.feedStatus);
           }
         }
         return {
@@ -216,6 +222,7 @@ export const useMarketStore = create<MarketState>()(
           rowsByStrike,
           maxOi,
           feedStatus: snapshot.feed_status ?? prev.feedStatus,
+          dataQuality: snapshot.data_quality ?? "REAL",
           activeLegQuotes: nextQuotes,
           error: null,
         };
@@ -245,6 +252,7 @@ export const useMarketStore = create<MarketState>()(
         indiaVix: frame.india_vix ?? cur.indiaVix,
         atmStrike: nextAtm,
         feedStatus: frame.feed_status ?? cur.feedStatus,
+        dataQuality: frame.data_quality ?? cur.dataQuality,
       };
 
       let nextQuotes = { ...cur.activeLegQuotes };
@@ -275,40 +283,10 @@ export const useMarketStore = create<MarketState>()(
           totalCallOiChange += row.ce_oi_change;
           totalPutOiChange += row.pe_oi_change;
           if (nextQuotes[row.ce_contract_id]) {
-            nextQuotes[row.ce_contract_id] = {
-              contract_id: row.ce_contract_id,
-              expiry: cur.selectedChainExpiry,
-              strike: row.strike,
-              option_type: "CE",
-              ltp: row.ce_ltp,
-              bid: row.ce_bid,
-              ask: row.ce_ask,
-              iv: row.ce_iv,
-              delta: row.ce_delta,
-              gamma: row.ce_gamma,
-              theta: row.ce_theta,
-              vega: row.ce_vega,
-              forward_price: nextFwd,
-              updated_at: tickTs,
-            };
+            nextQuotes[row.ce_contract_id] = rowQuote(row, "CE", cur.selectedChainExpiry, nextFwd, tickTs, frame.feed_status ?? cur.feedStatus);
           }
           if (nextQuotes[row.pe_contract_id]) {
-            nextQuotes[row.pe_contract_id] = {
-              contract_id: row.pe_contract_id,
-              expiry: cur.selectedChainExpiry,
-              strike: row.strike,
-              option_type: "PE",
-              ltp: row.pe_ltp,
-              bid: row.pe_bid,
-              ask: row.pe_ask,
-              iv: row.pe_iv,
-              delta: row.pe_delta,
-              gamma: row.pe_gamma,
-              theta: row.pe_theta,
-              vega: row.pe_vega,
-              forward_price: nextFwd,
-              updated_at: tickTs,
-            };
+            nextQuotes[row.pe_contract_id] = rowQuote(row, "PE", cur.selectedChainExpiry, nextFwd, tickTs, frame.feed_status ?? cur.feedStatus);
           }
         }
         updates.totalCallOi = totalCallOi;
@@ -367,10 +345,19 @@ export const useMarketStore = create<MarketState>()(
       }
     },
 
+    resetQuotes: () => {
+      quoteEpoch++;
+      activeChainReqId++;
+      set({ activeLegQuotes: {}, isLoadingChain: false });
+    },
+
     refreshActiveLegQuotes: async (contractIds, asOf) => {
       if (contractIds.length === 0) return;
+      const epoch = quoteEpoch;
       try {
         const quotes = await getBatchQuotes(contractIds, asOf);
+        // Too late: the screen has moved between live and replay, or to another replay minute.
+        if (epoch !== quoteEpoch || (asOf && asOf !== get().asOfIso)) return;
         get().mergeActiveLegQuotes(quotes);
       } catch {
         // Non-fatal: activeLegQuotes retains last known quotes if backend is offline
@@ -382,6 +369,7 @@ export const useMarketStore = create<MarketState>()(
       if (!s.selectedChainExpiry || s.strikes.length === 0) return null;
       return {
         feed_status: s.feedStatus,
+        data_quality: s.dataQuality,
         symbol: s.symbol,
         exchange: s.exchange,
         expiry: s.selectedChainExpiry,

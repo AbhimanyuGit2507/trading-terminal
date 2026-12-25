@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_dhan_broker, get_risk_guard, get_token_manager
@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.db.session import get_db_session
 from app.providers.dhan_broker import DhanBrokerError, DhanExecutionProvider
 from app.schemas.domain import (
+    BrokerActionResponse,
     BrokerOrderRecordSchema,
     BrokerPositionRecordSchema,
     BrokerReconcileResponse,
@@ -20,6 +21,7 @@ from app.schemas.domain import (
     DhanTokenSaveRequest,
     DhanTotpGenerateRequest,
     FundLimitResponse,
+    ModifyBrokerOrderRequest,
 )
 from app.services.dhan_auth import DhanAuthError, DhanTokenManager
 from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
@@ -33,7 +35,7 @@ def _resolve_env(
 ) -> Literal["SANDBOX", "LIVE"]:
     if requested is not None:
         return requested
-    return "LIVE" if risk_guard.active_execution_mode == "DHAN_LIVE" else "SANDBOX"
+    return "SANDBOX" if risk_guard.active_execution_mode == "DHAN_SANDBOX" else "LIVE"
 
 
 @router.get("/status", response_model=DhanStatusResponse)
@@ -108,9 +110,15 @@ async def generate_dhan_totp_token(
 
 @router.post("/disconnect", response_model=DhanStatusResponse)
 async def disconnect_dhan(
+    session: AsyncSession = Depends(get_db_session),
     manager: DhanTokenManager = Depends(get_token_manager),
+    risk_guard: RiskGuardService = Depends(get_risk_guard),
 ) -> DhanStatusResponse:
-    return await manager.disconnect_to_mock()
+    """Stop using Dhan. New real orders are blocked; the loss limit keeps watching open trades."""
+    status = await manager.disconnect_to_mock()
+    if risk_guard.active_execution_mode in ("DHAN_LIVE", "DHAN_SANDBOX"):
+        await risk_guard.switch_execution_mode(session, "PAPER_LIVE", confirmed=True)
+    return status
 
 
 @router.get("/funds", response_model=FundLimitResponse)
@@ -164,3 +172,49 @@ async def reconcile_dhan_orders(
         return await dhan_broker.reconcile_orders(session, resolved_env)
     except (DhanAuthError, DhanBrokerError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/orders/{order_id}", response_model=BrokerActionResponse)
+async def cancel_dhan_order(
+    order_id: str = Path(pattern=r"^[A-Za-z0-9-]{1,40}$"),
+    env: Literal["SANDBOX", "LIVE"] | None = Query(default=None),
+    dhan_broker: DhanExecutionProvider = Depends(get_dhan_broker),
+    risk_guard: RiskGuardService = Depends(get_risk_guard),
+) -> BrokerActionResponse:
+    try:
+        return await dhan_broker.cancel_order(_resolve_env(env, risk_guard), order_id)
+    except (DhanAuthError, DhanBrokerError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/orders/{order_id}", response_model=BrokerActionResponse)
+async def modify_dhan_order(
+    req: ModifyBrokerOrderRequest,
+    order_id: str = Path(pattern=r"^[A-Za-z0-9-]{1,40}$"),
+    env: Literal["SANDBOX", "LIVE"] | None = Query(default=None),
+    dhan_broker: DhanExecutionProvider = Depends(get_dhan_broker),
+    risk_guard: RiskGuardService = Depends(get_risk_guard),
+) -> BrokerActionResponse:
+    if risk_guard.daily_kill_switch_active:
+        raise HTTPException(status_code=403, detail="Kill switch is on. Unlock it first.")
+    try:
+        return await dhan_broker.modify_order(
+            _resolve_env(env, risk_guard), order_id, req.price, req.quantity
+        )
+    except (DhanAuthError, DhanBrokerError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/broker-loss-limit")
+async def set_broker_loss_limit(
+    dhan_broker: DhanExecutionProvider = Depends(get_dhan_broker),
+    risk_guard: RiskGuardService = Depends(get_risk_guard),
+) -> dict[str, str]:
+    """Copy today's max loss to Dhan's own P&L exit, which works even if this server is asleep."""
+    if risk_guard.daily_max_loss_inr <= 0:
+        raise HTTPException(status_code=400, detail="Set a daily max loss first.")
+    try:
+        status = await dhan_broker.configure_pnl_exit("LIVE", risk_guard.daily_max_loss_inr)
+    except (DhanAuthError, DhanBrokerError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": status}

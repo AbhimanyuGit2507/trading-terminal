@@ -15,6 +15,8 @@ export type PlaybackSpeed = 1 | 2 | 5 | 10;
 
 const _stepPrefetchCache = new Map<string, SimulatorStepResponse>();
 const _stepInflight = new Map<string, Promise<SimulatorStepResponse>>();
+/** Only the newest jump or step may change the screen; slower, older answers are dropped. */
+let _requestSeq = 0;
 let _queuedStep: SimulatorStepSize | null = null;
 
 function buildStepCacheKey(
@@ -54,6 +56,7 @@ function prefetchAdjacentSteps(
       chain_expiry: chainExpiry || null,
       active_contracts: activeContracts,
       open_legs: effectiveLegs,
+      dry_run: true, // a look ahead must not record any settlement
     })
       .then((res) => {
         if (!res.settled_legs || res.settled_legs.length === 0) {
@@ -83,7 +86,7 @@ export interface SimulatorState {
   expiryDates: string[];
   minDate: string | null;
   maxDate: string | null;
-  dataSource: "parquet" | "mock_fallback";
+  dataSource: "parquet" | "mock_fallback" | "none";
   endOfData: boolean;
   isPlaying: boolean;
   playbackSpeed: PlaybackSpeed;
@@ -124,22 +127,36 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
     const prevMode = get().mode;
     if (prevMode === nextMode) return;
 
+    // Replay prices must never be compared with live legs, or the other way round.
+    _requestSeq++;
+    _queuedStep = null;
+    clearSimulatorPrefetchCache();
+    useMarketStore.getState().resetQuotes();
     useStrategyStore.getState().switchWorkspaceMode(prevMode, nextMode);
-    set({ mode: nextMode, isPlaying: false, endOfData: false, error: null });
+    set({ mode: nextMode, isPlaying: false, isStepping: false, endOfData: false, error: null });
 
     const market = useMarketStore.getState();
     if (nextMode === "simulator") {
       const dates = await get().loadAvailableDates(market.symbol);
-      const preferredDate =
-        get().expiryDates[get().expiryDates.length - 1] ??
-        dates[dates.length - 1];
-      const targetIso = preferredDate
-        ? `${preferredDate}T09:20:00+05:30`
-        : get().simDatetimeIso || market.asOfIso || new Date().toISOString();
+      if (get().mode !== "simulator") return;
+      useMarketStore.setState({ selectedChainExpiry: "" }); // today's expiry is not the replay's
+      const lastDate = dates[dates.length - 1];
+      const previous = get().simDatetimeIso;
+      // Come back to the moment the user left, if there is data for it.
+      const targetIso =
+        previous && dates.includes(getIstDateStr(previous))
+          ? previous
+          : lastDate
+            ? `${lastDate}T09:20:00+05:30`
+            : market.asOfIso || new Date().toISOString();
       await get().jumpToDateTime(targetIso);
     } else {
       try {
+        useMarketStore.setState({ selectedChainExpiry: "" });
         const snap = await market.loadChain(market.symbol);
+        if (get().mode !== "builder") return;
+        const cids = useStrategyStore.getState().legs.map((l) => l.contract_id);
+        void market.refreshActiveLegQuotes(cids);
         useStrategyStore.getState().resetWhatIf(snap.spot, snap.as_of);
       } catch {
         // non-fatal if offline
@@ -181,7 +198,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       : shiftIsoDate(toDate, -30);
     const reason = minDate && maxDate
       ? `Requested historical replay beyond cached ${market.symbol} window (${minDate} to ${maxDate}). Download older candles from DhanHQ?`
-      : `No local historical Parquet data cached for ${market.symbol}. Download from DhanHQ?`;
+      : `No past data is stored for ${market.symbol} yet. Download it from Dhan?`;
     useUiStore.getState().openIngestPrompt({
       symbol: market.symbol,
       fromDate,
@@ -198,20 +215,30 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       .filter((l) => l.status === "OPEN")
       .map((l) => l.contract_id);
 
+    // On a new day follow the nearest expiry, unless a later one was picked on purpose.
+    const onNearest = market.selectedChainExpiry === market.expiries[0]?.expiry_date;
+    const newDay = getIstDateStr(targetIso) !== getIstDateStr(market.asOfIso);
+    const chainExpiry = onNearest && newDay ? "" : market.selectedChainExpiry;
+
     clearSimulatorPrefetchCache();
     _queuedStep = null;
+    const seq = ++_requestSeq;
     set({ isStepping: true, isPlaying: false, error: null });
     try {
       const res = await jumpSimulator({
         symbol: market.symbol,
         target_dt: targetIso,
-        chain_expiry: market.selectedChainExpiry || null,
+        chain_expiry: chainExpiry || null,
         active_contracts: activeContracts,
         open_legs: effectiveLegs,
       });
+      if (seq !== _requestSeq || get().mode !== "simulator") return;
       market.setSnapshot(res.chain);
       if (res.leg_quotes) {
         market.mergeActiveLegQuotes(res.leg_quotes);
+      }
+      if (res.settled_legs && res.settled_legs.length > 0) {
+        strategy.applySettledLegs(res.settled_legs, Number(res.realized_pnl_delta ?? 0));
       }
       set({
         simDatetimeIso: res.new_as_of,
@@ -231,6 +258,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
         prefetchAdjacentSteps(market.symbol, res.chain.expiry, res.new_as_of, ["+1m", "+5m"]);
       }
     } catch (err) {
+      if (seq !== _requestSeq) return;
       set({
         isStepping: false,
         error: err instanceof Error ? err.message : "Simulator jump failed",
@@ -258,16 +286,17 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       activeContracts
     );
 
+    const seq = ++_requestSeq;
     const cachedRes = _stepPrefetchCache.get(cacheKey);
     const inflightReq = cachedRes ? null : _stepInflight.get(cacheKey);
     if (!cachedRes) {
       set({ isStepping: true, error: null });
     }
     try {
+      const early = cachedRes ?? (inflightReq ? await inflightReq : null);
       const res =
-        cachedRes ??
-        (inflightReq
-          ? await inflightReq
+        early && !early.settled_legs?.length
+          ? early
           : await stepSimulator({
               symbol: market.symbol,
               current_as_of: curIso,
@@ -275,7 +304,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
               chain_expiry: market.selectedChainExpiry || null,
               active_contracts: activeContracts,
               open_legs: effectiveLegs,
-            }));
+              dry_run: false,
+            });
+      if (seq !== _requestSeq) return;
       _stepPrefetchCache.delete(cacheKey);
       market.setSnapshot(res.chain);
       if (res.leg_quotes) {
@@ -319,6 +350,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
         void get().stepTime(queued);
       }
     } catch (err) {
+      if (seq !== _requestSeq) return;
       _queuedStep = null;
       set({
         isStepping: false,

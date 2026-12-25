@@ -53,7 +53,7 @@ async def verify_auth(req: AuthVerifyRequest, request: Request) -> AuthVerifyRes
             detail="Too many invalid passcode attempts. Wait 60 seconds and retry.",
         )
     if not verify_terminal_key(req.key):
-        auth_rate_limiter.record_failure(client_ip)
+        auth_rate_limiter.record_failure(client_ip, req.key)
         raise HTTPException(status_code=401, detail="Invalid terminal passcode")
     auth_rate_limiter.reset(client_ip)
     return AuthVerifyResponse(authenticated=True)

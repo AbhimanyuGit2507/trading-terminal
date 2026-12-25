@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -14,8 +16,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 _SETTINGS_KEY = "market_schedule_v1"
+_AUTO_INGEST_SYMBOLS = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
 
 DEFAULT_HOLIDAYS: tuple[str, ...] = (
+    # 2021
+    "2021-01-26", "2021-03-11", "2021-03-29", "2021-04-02", "2021-04-14", "2021-04-21",
+    "2021-05-13", "2021-07-21", "2021-08-19", "2021-09-10", "2021-10-15", "2021-11-04",
+    "2021-11-05", "2021-11-19",
+    # 2022
+    "2022-01-26", "2022-03-01", "2022-03-18", "2022-04-14", "2022-04-15", "2022-05-03",
+    "2022-08-09", "2022-08-15", "2022-08-31", "2022-10-05", "2022-10-24", "2022-10-26",
+    "2022-11-08",
+    # 2023
+    "2023-01-26", "2023-03-07", "2023-03-30", "2023-04-04", "2023-04-07", "2023-04-14",
+    "2023-05-01", "2023-06-29", "2023-08-15", "2023-09-19", "2023-10-02", "2023-10-24",
+    "2023-11-14", "2023-11-27", "2023-12-25",
+    # 2024
+    "2024-01-22", "2024-01-26", "2024-03-08", "2024-03-25", "2024-03-29", "2024-04-11",
+    "2024-04-17", "2024-05-01", "2024-05-20", "2024-06-17", "2024-07-17", "2024-08-15",
+    "2024-10-02", "2024-11-01", "2024-11-15", "2024-11-20", "2024-12-25",
     # 2025
     "2025-02-26",
     "2025-03-14",
@@ -32,6 +51,7 @@ DEFAULT_HOLIDAYS: tuple[str, ...] = (
     "2025-11-05",
     "2025-12-25",
     # 2026
+    "2026-01-15",  # announced late: Maharashtra civic elections; NSE published no files
     "2026-01-26",
     "2026-03-03",
     "2026-03-26",
@@ -47,7 +67,13 @@ DEFAULT_HOLIDAYS: tuple[str, ...] = (
     "2026-11-10",
     "2026-11-24",
     "2026-12-25",
+    # 2027: NSE circular NSE/FAOP/78112, 22 Dec 2026
+    "2027-01-26", "2027-03-10", "2027-03-22", "2027-03-26", "2027-04-14", "2027-04-15",
+    "2027-04-19", "2027-05-17", "2027-06-16", "2027-10-29",
 )
+
+# Saves made before the shipped list was stored alongside contained exactly these years.
+_LEGACY_DEFAULT_YEARS = ("2025", "2026")
 
 
 def _parse_hhmm(val: str, fallback: time) -> time:
@@ -162,6 +188,17 @@ class MarketScheduleService:
                 str(data["last_auto_ingest_status"]) if data["last_auto_ingest_status"] else None
             )
 
+    def restore_saved(self, data: dict[str, object]) -> None:
+        """Load saved settings, keeping the user's holiday edits but adding newly shipped dates."""
+        self.apply_payload(data)
+        if not isinstance(data.get("holidays"), list):
+            return
+        shipped_then = data.get("default_holidays")
+        if not isinstance(shipped_then, list):
+            shipped_then = [d for d in DEFAULT_HOLIDAYS if d[:4] in _LEGACY_DEFAULT_YEARS]
+        removed = {str(d) for d in shipped_then} - {d.isoformat() for d in self.holidays}
+        self.holidays |= {date.fromisoformat(d) for d in DEFAULT_HOLIDAYS if d not in removed}
+
     async def _ensure_table(self, session: AsyncSession) -> None:
         await session.execute(
             text(
@@ -184,14 +221,14 @@ class MarketScheduleService:
             try:
                 data = json.loads(row[0])
                 if isinstance(data, dict):
-                    self.apply_payload(data)
+                    self.restore_saved(data)
             except ValueError as exc:
                 logger.warning("Ignoring corrupt market_schedule setting: %s", exc)
         await session.commit()
 
     async def save_to_db(self, session: AsyncSession) -> None:
         await self._ensure_table(session)
-        payload = json.dumps(self.to_dict())
+        payload = json.dumps({**self.to_dict(), "default_holidays": list(DEFAULT_HOLIDAYS)})
         await session.execute(
             text(
                 "INSERT INTO system_settings (key, value_json, updated_at) "
@@ -237,25 +274,32 @@ async def run_missed_days_catchup(lookback_trading_days: int = 5) -> None:
 
     settings = get_settings()
     hist = ParquetHistoricalProvider(settings.parquet_data_dir)
-    avail = set(hist.get_available_dates("NIFTY"))
     now_ist = datetime.now(IST)
+    days: list[date] = []
     cur = now_ist.date()
-    checked = 0
-    for _ in range(21):
-        if checked >= lookback_trading_days:
-            break
-        if sched.is_trading_day(cur):
-            is_today = cur == now_ist.date()
-            if (not is_today or now_ist.time() >= sched.auto_ingest_time()) and cur not in avail:
-                await run_daily_auto_ingest(cur)
-            checked += 1
+    while len(days) < lookback_trading_days:
+        if sched.is_trading_day(cur) and (
+            cur != now_ist.date() or now_ist.time() >= sched.auto_ingest_time()
+        ):
+            days.append(cur)
         cur -= timedelta(days=1)
+
+    # Days holding only modelled prices still count as missing.
+    have = {
+        sym: await asyncio.to_thread(hist.recorded_dates, sym, days[-1])
+        for sym in _AUTO_INGEST_SYMBOLS
+    }
+    for day in days:
+        missing = [sym for sym in _AUTO_INGEST_SYMBOLS if day not in have[sym]]
+        if missing:
+            await run_daily_auto_ingest(day, symbols=missing)
 
 
 async def run_daily_auto_ingest(
     target_date: date | None = None,
     *,
     force: bool = False,
+    symbols: Sequence[str] | None = None,
 ) -> dict[str, object]:
     """Download today's (or latest trading day's) 1m bars for all 4 indices and persist to Postgres."""
     import httpx
@@ -287,7 +331,7 @@ async def run_daily_auto_ingest(
     )
     total_bars = 0
     errors: list[str] = []
-    for sym in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"):
+    for sym in symbols or _AUTO_INGEST_SYMBOLS:
         try:
             stats = await ingestor.ingest_symbol(
                 symbol=sym,
@@ -297,6 +341,8 @@ async def run_daily_auto_ingest(
                 expiry_flag="ALL",
             )
             total_bars += stats.bars_written
+            if stats.bars_written == 0:
+                errors.append(f"{sym}: Dhan returned no data")
             if stats.bars_written > 0:
                 async with AsyncSessionLocal() as db:
                     await save_parquet_dir_to_db(db, settings.parquet_data_dir, symbol_filter=sym)
@@ -304,10 +350,14 @@ async def run_daily_auto_ingest(
             logger.warning("Auto-ingest failed for %s on %s: %s", sym, day.isoformat(), exc)
             errors.append(f"{sym}: {exc}")
 
-    sched.last_auto_ingest_date = day.isoformat()
     if errors:
-        sched.last_auto_ingest_status = f"Partial ({total_bars} bars) · {'; '.join(errors)[:200]}"
+        # Leave last_auto_ingest_date alone so the next cycle tries again.
+        sched.last_auto_ingest_status = (
+            f"{'Partial' if total_bars else 'Failed'} ({total_bars} bars) · {'; '.join(errors)[:200]}"
+        )
     else:
+        if day == now_ist.date() or sched.last_auto_ingest_date is None:
+            sched.last_auto_ingest_date = day.isoformat()
         sched.last_auto_ingest_status = f"OK ({total_bars} bars saved for {day.isoformat()})"
 
     try:

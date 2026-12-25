@@ -69,6 +69,7 @@ async def test_dhan_ingestor_mocked_response_and_iv_backfill(tmp_path: Path) -> 
             to_date=date(2026, 11, 20),
             strikes_each_side=0,  # ATM only => 2 requests (CE + PE)
             expiry_flag="WEEK",
+            expiry_codes=(1,),
         )
 
     assert stats.requests_made == 2
@@ -82,9 +83,11 @@ async def test_dhan_ingestor_mocked_response_and_iv_backfill(tmp_path: Path) -> 
         expiry=date(2026, 11, 23),
         as_of=datetime(2026, 11, 20, 10, 15, tzinfo=IST),
     )
-    assert len(chain.rows) == 1
-    assert chain.rows[0].ce_ltp == 141.0
-    assert chain.rows[0].ce_iv > 5.0
+    recorded = [r for r in chain.rows if not r.is_modelled]
+    assert len(recorded) == 1
+    assert recorded[0].ce_ltp == 141.0
+    assert recorded[0].ce_iv > 5.0
+    assert chain.data_quality == "PARTIAL"
 
 
 async def test_dh905_multi_day_fallback_to_single_day_and_all_series(tmp_path: Path) -> None:
@@ -137,6 +140,7 @@ async def test_dh905_multi_day_fallback_to_single_day_and_all_series(tmp_path: P
             to_date=date(2026, 11, 20),
             strikes_each_side=0,
             expiry_flag="ALL",
+            expiry_codes=(1,),
         )
 
     assert stats.bars_written == 8  # 2 days * 2 sides * 2 expiry flags (WEEK + MONTH)

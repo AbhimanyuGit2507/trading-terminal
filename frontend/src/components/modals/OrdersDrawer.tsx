@@ -3,15 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
 import {
+  cancelDhanOrder,
   getDhanBrokerOrders,
   getDhanPositions,
   listOrders,
+  modifyDhanOrder,
   reconcileDhanOrders,
 } from "@/lib/api/client";
 import type { BrokerOrderRecord, BrokerPositionRecord, OrderAuditLog } from "@/lib/api/types";
 import { formatIstDateTime, formatSignedInr } from "@/lib/format";
 import { useRiskStore } from "@/stores/riskStore";
 import { useUiStore } from "@/stores/uiStore";
+
+const WORKING = new Set(["PENDING", "TRANSIT", "PART_TRADED"]);
 
 type DrawerTab = "audit" | "broker";
 
@@ -30,7 +34,8 @@ export function OrdersDrawer() {
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const isOpen = activeDrawer === "orders";
-  const env: "SANDBOX" | "LIVE" = executionMode === "DHAN_LIVE" ? "LIVE" : "SANDBOX";
+  // Looking is always safe, so show the real account unless the sandbox is being used.
+  const env: "SANDBOX" | "LIVE" = executionMode === "DHAN_SANDBOX" ? "SANDBOX" : "LIVE";
 
   const refreshBrokerData = async () => {
     setLoading(true);
@@ -93,6 +98,40 @@ export function OrdersDrawer() {
     }
   };
 
+  const changeOrder = async (action: () => Promise<{ message?: string | null }>) => {
+    setLoading(true);
+    setBrokerError(null);
+    setSyncNotice(null);
+    try {
+      const res = await action();
+      await refreshBrokerData();
+      setSyncNotice(res.message || "Dhan accepted the change.");
+    } catch (err) {
+      setBrokerError(err instanceof Error ? err.message : "Dhan refused the change");
+      setLoading(false);
+    }
+  };
+
+  const handleCancelOrder = (order: BrokerOrderRecord) => {
+    if (window.confirm(`Cancel the open part of order ${order.order_id} at Dhan?`)) {
+      void changeOrder(() => cancelDhanOrder(order.order_id, env));
+    }
+  };
+
+  const handleModifyOrder = (order: BrokerOrderRecord) => {
+    const typed = window.prompt(
+      `New limit price for ${order.trading_symbol || order.order_id}`,
+      order.price.toFixed(2)
+    );
+    if (typed === null) return;
+    const price = Number(typed);
+    if (!(price >= 0.05)) {
+      setBrokerError("Enter a price of at least 0.05.");
+      return;
+    }
+    void changeOrder(() => modifyDhanOrder(order.order_id, env, { price }));
+  };
+
   const handleClose = () => {
     if (dialogRef.current) {
       dialogRef.current.returnValue = "";
@@ -127,7 +166,7 @@ export function OrdersDrawer() {
                   : "text-slate-600 dark:text-slate-400"
               }`}
             >
-              Audit Ledger
+              Order History
             </button>
             <button
               type="button"
@@ -138,7 +177,7 @@ export function OrdersDrawer() {
                   : "text-slate-600 dark:text-slate-400"
               }`}
             >
-              Broker Positions ({env})
+              Dhan Account ({env === "LIVE" ? "real money" : "sandbox"})
             </button>
           </div>
         </div>
@@ -203,11 +242,11 @@ export function OrdersDrawer() {
         <div className="terminal-scroll mt-3 max-h-[440px] overflow-auto">
           {loading ? (
             <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-              Loading order ledger…
+              Loading orders…
             </p>
           ) : orders.length === 0 ? (
             <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-              No orders logged yet. Click &ldquo;Log Order&rdquo; or &ldquo;Execute Strategy&rdquo; to see idempotent fills.
+              No orders yet. Orders you place from the Builder or Simulator appear here.
             </p>
           ) : (
             <table className="w-full border-separate border-spacing-0 text-xs tabular-nums">
@@ -221,7 +260,7 @@ export function OrdersDrawer() {
                   <th className="border-b border-slate-200 px-2 py-2 text-right dark:border-slate-800">Fill ₹</th>
                   <th className="border-b border-slate-200 px-2 py-2 text-left dark:border-slate-800">Status / Broker ID</th>
                   <th className="border-b border-slate-200 px-2 py-2 text-center dark:border-slate-800">Slice</th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-left dark:border-slate-800">Idem Key</th>
+                  <th className="border-b border-slate-200 px-2 py-2 text-left dark:border-slate-800">Ref</th>
                 </tr>
               </thead>
               <tbody>
@@ -288,12 +327,6 @@ export function OrdersDrawer() {
         </div>
       ) : (
         <div className="terminal-scroll mt-3 max-h-[440px] space-y-4 overflow-auto text-xs">
-          {brokerError && (
-            <div className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
-              {brokerError}
-            </div>
-          )}
-
           <div>
             <h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               Dhan Open &amp; Day Positions ({positions.length})
@@ -311,6 +344,7 @@ export function OrdersDrawer() {
                     <th className="px-2 py-1.5 text-right">Net Qty</th>
                     <th className="px-2 py-1.5 text-right">Buy Avg</th>
                     <th className="px-2 py-1.5 text-right">Sell Avg</th>
+                    <th className="px-2 py-1.5 text-right">LTP</th>
                     <th className="px-2 py-1.5 text-right">MTM ₹</th>
                   </tr>
                 </thead>
@@ -324,6 +358,9 @@ export function OrdersDrawer() {
                         <td className="px-2 py-1.5 text-right font-mono">{p.net_qty}</td>
                         <td className="px-2 py-1.5 text-right font-mono">{p.buy_avg.toFixed(2)}</td>
                         <td className="px-2 py-1.5 text-right font-mono">{p.sell_avg.toFixed(2)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono">
+                          {p.ltp != null ? p.ltp.toFixed(2) : "--"}
+                        </td>
                         <td
                           className={`px-2 py-1.5 text-right font-mono font-semibold ${
                             mtm >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
@@ -356,7 +393,8 @@ export function OrdersDrawer() {
                     <th className="px-2 py-1.5 text-left">Side</th>
                     <th className="px-2 py-1.5 text-right">Qty</th>
                     <th className="px-2 py-1.5 text-right">Avg Px</th>
-                    <th className="px-2 py-1.5 text-left">Status / OMS Msg</th>
+                    <th className="px-2 py-1.5 text-left">Status</th>
+                    <th className="px-2 py-1.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -380,6 +418,30 @@ export function OrdersDrawer() {
                           <div className="text-[10px] text-rose-600 dark:text-rose-400">
                             {bo.oms_error_description}
                           </div>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                        {WORKING.has(bo.order_status) && !bo.is_super_order && (
+                          <span className="inline-flex gap-1">
+                            {bo.order_type === "LIMIT" && (
+                              <button
+                                type="button"
+                                disabled={loading}
+                                onClick={() => handleModifyOrder(bo)}
+                                className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                              >
+                                Change price
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={() => handleCancelOrder(bo)}
+                              className="rounded border border-rose-500/50 bg-rose-950/40 px-2 py-0.5 text-[11px] text-rose-200 hover:bg-rose-900/60 disabled:opacity-40"
+                            >
+                              Cancel
+                            </button>
+                          </span>
                         )}
                       </td>
                     </tr>

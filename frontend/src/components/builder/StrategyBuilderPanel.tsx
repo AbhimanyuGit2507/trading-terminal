@@ -25,14 +25,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createStrategy,
   deleteStrategy,
-  executeOrders,
   getBatchQuotes,
   getOptionChain,
   listStrategies,
   updateStrategy,
 } from "@/lib/api/client";
-import type { OptionSide, StrategyLeg, StrategyResponse } from "@/lib/api/types";
-import { formatInr, formatPnl, formatShortExpiry } from "@/lib/format";
+import type { StrategyLeg, StrategyResponse } from "@/lib/api/types";
+import { formatInr, formatIstShort, formatPnl, formatShortExpiry } from "@/lib/format";
 import { normalizeEntryIv, quoteIvToDecimal } from "@/lib/quant";
 import {
   buildPresetLegs,
@@ -42,6 +41,18 @@ import {
 import { useBackendStore } from "@/stores/backendStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
+import { CommitNumberInput } from "@/components/ui/CommitNumberInput";
+import {
+  asPlan,
+  bookPnl,
+  holdsDhanWork,
+  isDhanMode,
+  isPlan,
+  isRealMoney,
+  legLabel,
+  legPnl,
+  legsToSquareOff,
+} from "@/lib/orders/book";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -49,6 +60,45 @@ interface LegContextMenuState {
   legId: string;
   x: number;
   y: number;
+}
+
+function LegStatus({ leg }: { leg: StrategyLeg }) {
+  const [text, tone] = leg.pending_action
+    ? [leg.pending_action === "EXIT" ? "Exiting…" : "Sending…", "text-amber-300"]
+    : isRealMoney(leg.placed_mode)
+      ? ["Live at Dhan", "font-semibold text-rose-300"]
+      : isDhanMode(leg.placed_mode)
+        ? ["Dhan sandbox", "text-amber-300"]
+        : leg.placed_mode
+          ? ["Paper trade", "text-emerald-400"]
+          : ["Not placed", "text-slate-500"];
+  return <div className={`text-[10px] ${tone}`}>{text}</div>;
+}
+
+function StrikeButton({
+  direction,
+  disabled,
+  title,
+  onClick,
+}: {
+  direction: 1 | -1;
+  disabled: boolean;
+  title: string;
+  onClick: () => void;
+}) {
+  const Icon = direction > 0 ? Plus : Minus;
+  return (
+    <button
+      type="button"
+      aria-label={direction > 0 ? "One strike up" : "One strike down"}
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+      className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-300 hover:border-blue-500/60 hover:text-white disabled:opacity-30"
+    >
+      <Icon className="h-3 w-3" />
+    </button>
+  );
 }
 
 export function StrategyBuilderPanel() {
@@ -60,7 +110,6 @@ export function StrategyBuilderPanel() {
   const expiries = useMarketStore((s) => s.expiries);
   const selectedChainExpiry = useMarketStore((s) => s.selectedChainExpiry);
   const activeLegQuotes = useMarketStore((s) => s.activeLegQuotes);
-  const feedStatus = useMarketStore((s) => s.feedStatus);
   const getCurrentSnapshot = useMarketStore((s) => s.getCurrentSnapshot);
 
   const strategyId = useStrategyStore((s) => s.strategyId);
@@ -85,9 +134,11 @@ export function StrategyBuilderPanel() {
   const setAutoSquareOffOnMaxLoss = useStrategyStore(
     (s) => s.setAutoSquareOffOnMaxLoss
   );
-  const checkMaxLossCircuitBreaker = useStrategyStore(
-    (s) => s.checkMaxLossCircuitBreaker
-  );
+  const profitTarget = useStrategyStore((s) => s.profitTarget);
+  const setProfitTarget = useStrategyStore((s) => s.setProfitTarget);
+  const placePlans = useStrategyStore((s) => s.placePlans);
+  const shiftLegStrike = useStrategyStore((s) => s.shiftLegStrike);
+  const requotingLegId = useStrategyStore((s) => s.requotingLegId);
   const addLeg = useStrategyStore((s) => s.addLeg);
   const replaceWithLegs = useStrategyStore((s) => s.replaceWithLegs);
   const toggleLegEnabled = useStrategyStore((s) => s.toggleLegEnabled);
@@ -96,8 +147,9 @@ export function StrategyBuilderPanel() {
   const updateLegRisk = useStrategyStore((s) => s.updateLegRisk);
   const removeLeg = useStrategyStore((s) => s.removeLeg);
   const squareOffAll = useStrategyStore((s) => s.squareOffAll);
+  const exitLegs = useStrategyStore((s) => s.exitLegs);
   const clearStrategy = useStrategyStore((s) => s.clearStrategy);
-  const loadSavedStrategy = useStrategyStore((s) => s.loadSavedStrategy);
+  const openSavedStrategy = useStrategyStore((s) => s.openSavedStrategy);
   const setLastExecutionNotice = useStrategyStore(
     (s) => s.setLastExecutionNotice
   );
@@ -146,15 +198,7 @@ export function StrategyBuilderPanel() {
   const isSim = workspaceMode === "simulator" || navMode === "simulator";
   const isRealBrokerMode =
     !isSim && (executionMode === "DHAN_SANDBOX" || executionMode === "DHAN_LIVE");
-  const tradingMode = isSim
-    ? "SIMULATOR"
-    : executionMode === "DHAN_LIVE"
-      ? "DHAN_LIVE"
-      : executionMode === "DHAN_SANDBOX"
-        ? "DHAN_SANDBOX"
-        : feedStatus === "LIVE_DHAN"
-          ? "PAPER_LIVE"
-          : "SIMULATOR";
+  const buttonMode = isSim ? "PAPER" : executionMode;
 
   const effectiveLegs = useMemo(
     () => getEffectiveLegs(legs, lotMultiplier),
@@ -165,30 +209,23 @@ export function StrategyBuilderPanel() {
     [effectiveLegs]
   );
 
-  const totalUnrealizedPnl = useMemo(() => {
-    let sum = 0;
-    for (const leg of openLegs) {
-      if (!leg.enabled) continue;
-      const q = activeLegQuotes[leg.contract_id];
-      const ltp = q?.ltp ?? leg.entry_price;
-      const qty = leg.lots * leg.lot_size;
-      sum +=
-        leg.side === "BUY"
-          ? (ltp - leg.entry_price) * qty
-          : (leg.entry_price - ltp) * qty;
-    }
-    return Math.round(sum * 100) / 100;
-  }, [openLegs, activeLegQuotes]);
-
-  const netCombinedPnl = Math.round((totalUnrealizedPnl + realizedPnl) * 100) / 100;
+  const netCombinedPnl = useMemo(
+    () => bookPnl(openLegs, realizedPnl, activeLegQuotes).total,
+    [openLegs, realizedPnl, activeLegQuotes]
+  );
+  const planCount = openLegs.filter((l) => isPlan(l) && l.enabled).length;
+  const closable = legsToSquareOff(openLegs);
+  const guardsBlind =
+    (dailyMaxLossLimit !== null || profitTarget !== null) &&
+    openLegs.some(
+      (l) =>
+        (isDhanMode(l.placed_mode) || l.placed_mode === "PAPER_LIVE") &&
+        !activeLegQuotes[l.contract_id]?.is_live
+    );
   const primaryLotSize = openLegs[0]?.lot_size ?? (lotSize || 65);
   const totalOpenLots = openLegs
-    .filter((l) => l.enabled)
+    .filter((l) => l.enabled || l.placed_mode)
     .reduce((acc, l) => acc + l.lots, 0);
-
-  useEffect(() => {
-    checkMaxLossCircuitBreaker(netCombinedPnl);
-  }, [netCombinedPnl, checkMaxLossCircuitBreaker]);
 
   useEffect(() => {
     if (!legMenu) return;
@@ -208,7 +245,8 @@ export function StrategyBuilderPanel() {
     const snap = getCurrentSnapshot();
     if (!snap || snap.rows.length === 0) {
       setLastExecutionNotice(
-        "Connect DhanHQ or select a historical date before loading a preset."
+        "Connect DhanHQ or select a historical date before loading a preset.",
+        "err"
       );
       return;
     }
@@ -230,7 +268,17 @@ export function StrategyBuilderPanel() {
       const generated = buildPresetLegs(presetKey, snap, farSnap, 1);
       if (generated.length > 0) {
         replaceWithLegs(generated, `${symbol} ${label}`);
+      } else {
+        setLastExecutionNotice(
+          `${label} can't be built here: not enough strikes or expiries have prices.`,
+          "err"
+        );
       }
+    } catch (err) {
+      setLastExecutionNotice(
+        `${label} failed: ${err instanceof Error ? err.message : "no prices"}`,
+        "err"
+      );
     } finally {
       setIsLoadingPreset(false);
     }
@@ -243,7 +291,7 @@ export function StrategyBuilderPanel() {
       const trimmedName = strategyName.trim() || `${symbol} Strategy`;
       const payload = {
         name: trimmedName,
-        symbol,
+        symbol: legs[0]?.symbol ?? closedLegs[0]?.symbol ?? symbol,
         mode: (navMode === "simulator" ? "simulator" : "builder") as
           | "builder"
           | "simulator",
@@ -256,109 +304,71 @@ export function StrategyBuilderPanel() {
       const saved = isUpdatingSame && strategyId
         ? await updateStrategy(strategyId, payload)
         : await createStrategy(payload);
-      setSavedOriginName(saved.name);
-      loadSavedStrategy(saved);
+      useStrategyStore.setState({ strategyId: saved.id, savedOriginName: saved.name });
       setSavedStrategies((prev) => [saved, ...prev.filter((s) => s.id !== saved.id)]);
-      setLastExecutionNotice(`Saved "${saved.name}" — load anytime from Presets`);
+      setLastExecutionNotice(`Saved "${saved.name}" — load anytime from Presets`, "ok");
     } catch (err) {
       setLastExecutionNotice(
-        err instanceof Error ? `Save failed: ${err.message}` : "Save failed"
+        err instanceof Error ? `Save failed: ${err.message}` : "Save failed",
+        "err"
       );
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleLoadSavedPreset = (saved: StrategyResponse) => {
-    setSavedOriginName(saved.name);
-    loadSavedStrategy(saved);
+  const handleLoadSavedPreset = async (saved: StrategyResponse) => {
+    if (await openSavedStrategy(saved.id)) setSavedOriginName(saved.name);
   };
 
   const handleDeleteSavedPreset = async (id: string, name: string) => {
+    const saved = savedStrategies.find((s) => s.id === id);
+    if (saved && holdsDhanWork(saved.legs)) {
+      setLastExecutionNotice(`"${name}" holds a position at Dhan. Exit it before deleting.`, "err");
+      return;
+    }
+    if (!window.confirm(`Delete the saved strategy "${name}"? This can't be undone.`)) return;
     try {
       await deleteStrategy(id);
       setSavedStrategies((prev) => prev.filter((s) => s.id !== id));
       if (strategyId === id) {
         setSavedOriginName("");
+        useStrategyStore.setState({ strategyId: null });
       }
       setLastExecutionNotice(`Deleted saved preset "${name}"`);
     } catch (err) {
       setLastExecutionNotice(
-        err instanceof Error ? `Delete failed: ${err.message}` : "Delete failed"
+        err instanceof Error ? `Delete failed: ${err.message}` : "Delete failed",
+        "err"
       );
     }
   };
 
-  const handlePlacePaperOrders = async () => {
-    const active = openLegs.filter((l) => l.enabled);
-    if (active.length === 0 || isExecuting) return;
-
+  const handlePlaceOrders = () => {
+    if (isExecuting) return;
     if (isRealBrokerMode) {
       setLiveOrderTicketOpen(true);
       return;
     }
+    void placePlans();
+  };
 
-    useStrategyStore.setState({ isExecuting: true });
-    try {
-      const risk = useRiskStore.getState();
-      const res = await executeOrders({
-        strategy_id: strategyId,
-        trading_mode: tradingMode,
-        action: "OPEN_LEGS",
-        product_type: risk.productType,
-        order_type: risk.orderType,
-        slice_if_frozen: true,
-        as_of: asOfIso || null,
-        legs: active.map((l) => ({
-          leg_id: l.leg_id,
-          contract_id: l.contract_id,
-          side: l.side,
-          lots: l.lots,
-          lot_size: l.lot_size,
-          product_type: l.product_type ?? risk.productType,
-          order_type: risk.orderType,
-          limit_price:
-            risk.orderType === "MARKET"
-              ? null
-              : String(activeLegQuotes[l.contract_id]?.ltp ?? l.entry_price),
-          entry_price: String(l.entry_price),
-          target_price: l.target_price != null ? String(l.target_price) : null,
-          stop_loss_price: l.stop_loss_price != null ? String(l.stop_loss_price) : null,
-          trailing_jump: l.trailing_jump != null ? String(l.trailing_jump) : null,
-        })),
-      });
-      const rejected = res.fills.filter((f) => f.status === "REJECTED" || f.status === "CANCELLED");
-      const accepted = res.fills.filter((f) => f.status !== "REJECTED" && f.status !== "CANCELLED");
-      if (accepted.length > 0) {
-        useStrategyStore
-          .getState()
-          .updateOpenLegEntriesFromFills(accepted, lotMultiplier, rejected.length > 0);
-      }
-      if (rejected.length > 0 && accepted.length === 0) {
-        setLastExecutionNotice(
-          `Order rejected: ${rejected[0]?.oms_error || rejected[0]?.status || "Rejected"}`
-        );
-      } else {
-        const suffix = rejected.length > 0 ? ` (${rejected.length} rejected)` : "";
-        setLastExecutionNotice(
-          `Executed ${accepted.length || res.fills.length} slice fill(s)${suffix} [${res.trading_mode}]`
-        );
-      }
-    } catch (err) {
-      setLastExecutionNotice(
-        err instanceof Error ? `Execution error: ${err.message}` : "Execution failed"
-      );
-    } finally {
-      useStrategyStore.setState({ isExecuting: false });
-    }
+  const confirmDrop = (dropped: StrategyLeg[]) => {
+    const atDhan = dropped.filter((l) => l.pending_action || isDhanMode(l.placed_mode));
+    return (
+      atDhan.length === 0 ||
+      window.confirm(
+        `${atDhan.map(legLabel).join(", ")} was sent to Dhan. Removing it here does NOT close it: the position stays open at Dhan. Remove it from this screen anyway?`
+      )
+    );
   };
 
   const handleDuplicateLeg = (leg: StrategyLeg) => {
     const baseLeg = legs.find((l) => l.leg_id === leg.leg_id);
     if (!baseLeg) return;
     addLeg({
-      ...baseLeg,
-      leg_id: crypto.randomUUID(),
+      ...asPlan(baseLeg),
+      entry_price: activeLegQuotes[baseLeg.contract_id]?.ltp || baseLeg.entry_price,
     });
     setLastExecutionNotice(`Duplicated ${baseLeg.strike ?? "FUT"} ${baseLeg.option_type}`);
     setLegMenu(null);
@@ -372,39 +382,60 @@ export function StrategyBuilderPanel() {
       return;
     }
     const baseLeg = legs.find((l) => l.leg_id === leg.leg_id);
-    if (!baseLeg) return;
+    if (!baseLeg || baseLeg.pending_action) return;
+    if (isDhanMode(baseLeg.placed_mode)) {
+      setLastExecutionNotice(
+        "This position is at Dhan. Exit it first, then add and place the next expiry.",
+        "info"
+      );
+      setLegMenu(null);
+      return;
+    }
 
     const newContractId =
       baseLeg.option_type === "FUT"
         ? `${baseLeg.exchange ?? exchange}:${baseLeg.symbol}:${nextExpObj.expiry_date}:FUT`
         : `${baseLeg.exchange ?? exchange}:${baseLeg.symbol}:${nextExpObj.expiry_date}:${baseLeg.strike}:${baseLeg.option_type}`;
 
-    let nextPrice = baseLeg.entry_price;
+    setLegMenu(null);
+    let nextPrice = 0;
     let nextIv = baseLeg.entry_iv;
+    let nextForward = baseLeg.forward_at_base;
     try {
-      const quotes = await getBatchQuotes([newContractId], asOfIso || undefined);
+      const quotes = await getBatchQuotes([newContractId], isSim ? asOfIso : undefined);
       const q = quotes[newContractId];
       if (q) {
-        nextPrice = q.ltp > 0 ? q.ltp : nextPrice;
+        nextPrice = q.ltp;
         nextIv = quoteIvToDecimal(q.iv, normalizeEntryIv(nextIv, 0.14));
+        nextForward = q.forward_price;
       }
     } catch {
-      // fallback to existing premium if offline
+      // handled below: no price means no rollover
+    }
+    if (!(nextPrice > 0)) {
+      setLastExecutionNotice("No price is available for the next expiry, so nothing was rolled.", "err");
+      return;
     }
 
-    removeLeg(baseLeg.leg_id);
+    if (baseLeg.placed_mode) {
+      // An executed paper leg is really exited first, so its profit or loss is booked.
+      const exit = await exitLegs([{ legId: baseLeg.leg_id }], { reason: "Rollover" });
+      if (!exit.ok || exit.pending) return;
+    } else {
+      removeLeg(baseLeg.leg_id);
+    }
     addLeg({
-      ...baseLeg,
-      leg_id: crypto.randomUUID(),
+      ...asPlan(baseLeg),
+      forward_at_base: nextForward,
       expiry: nextExpObj.expiry_date,
       contract_id: newContractId,
       entry_price: nextPrice,
       entry_iv: nextIv,
     });
     setLastExecutionNotice(
-      `Rolled ${baseLeg.strike ?? "FUT"} ${baseLeg.option_type} to ${formatShortExpiry(nextExpObj.expiry_date)} @ ₹${nextPrice.toFixed(1)}`
+      `Rolled ${baseLeg.strike ?? "FUT"} ${baseLeg.option_type} to ${formatShortExpiry(nextExpObj.expiry_date)} @ ₹${nextPrice.toFixed(1)}`,
+      "ok"
     );
-    setLegMenu(null);
   };
 
   const legForMenu = legMenu
@@ -414,8 +445,8 @@ export function StrategyBuilderPanel() {
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#111827]">
       {/* 1. Compact Single-Line Toolbar */}
-      <div className="terminal-scroll flex shrink-0 flex-nowrap items-center justify-between gap-1.5 overflow-x-auto whitespace-nowrap border-b border-slate-800 px-2 py-1.5">
-        <div className="flex flex-nowrap items-center gap-1">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 whitespace-nowrap border-b border-slate-800 px-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={togglePresetsOpen}
@@ -560,18 +591,31 @@ export function StrategyBuilderPanel() {
             >
               MaxL₹
             </label>
-            <input
+            <CommitNumberInput
               id="daily-max-loss-input"
-              type="number"
-              min={0}
+              label="Maximum loss in rupees for this strategy"
+              title="Close everything when the loss reaches this amount. Press Enter to set it."
               step={500}
               placeholder="Off"
-              value={dailyMaxLossLimit ?? ""}
-              onChange={(e) => {
-                const val = Number(e.target.value);
-                setDailyMaxLossLimit(val > 0 ? val : null);
-              }}
-              className="w-11 bg-transparent font-mono text-[10px] font-semibold text-white focus:outline-none"
+              value={dailyMaxLossLimit}
+              onCommit={setDailyMaxLossLimit}
+              className="w-14 bg-transparent font-mono text-[10px] font-semibold text-white focus:outline-none"
+            />
+            <label
+              htmlFor="profit-target-input"
+              className="border-l border-slate-700 pl-1 text-[9px] font-semibold uppercase text-slate-400"
+            >
+              Tgt₹
+            </label>
+            <CommitNumberInput
+              id="profit-target-input"
+              label="Profit target in rupees for this strategy"
+              title="Close everything when the profit reaches this amount. Press Enter to set it."
+              step={500}
+              placeholder="Off"
+              value={profitTarget}
+              onCommit={setProfitTarget}
+              className="w-14 bg-transparent font-mono text-[10px] font-semibold text-white focus:outline-none"
             />
             <label
               className="inline-flex cursor-pointer items-center gap-0.5 border-l border-slate-700 pl-1 text-[9px] text-slate-300"
@@ -589,7 +633,7 @@ export function StrategyBuilderPanel() {
         </div>
 
         {/* Execution Buttons */}
-        <div className="flex shrink-0 flex-nowrap items-center gap-1">
+        <div className="ml-auto flex shrink-0 flex-nowrap items-center gap-1">
           {riskState?.daily_kill_switch_active ? (
             <span className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold text-rose-300">
               <AlertTriangle className="h-3 w-3" />
@@ -598,12 +642,17 @@ export function StrategyBuilderPanel() {
           ) : (
             <button
               type="button"
-              onClick={() => void handlePlacePaperOrders()}
-              disabled={isExecuting || openLegs.length === 0}
+              onClick={handlePlaceOrders}
+              disabled={isExecuting || planCount === 0}
+              title={
+                planCount === 0
+                  ? "Every ticked leg is already executed"
+                  : `Place ${planCount} planned leg(s)`
+              }
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold text-white disabled:opacity-40 ${
-                executionMode === "DHAN_LIVE"
+                buttonMode === "DHAN_LIVE"
                   ? "bg-rose-600 hover:bg-rose-500"
-                  : executionMode === "DHAN_SANDBOX"
+                  : buttonMode === "DHAN_SANDBOX"
                   ? "bg-amber-600 hover:bg-amber-500"
                   : "bg-emerald-600 hover:bg-emerald-500"
               }`}
@@ -613,9 +662,11 @@ export function StrategyBuilderPanel() {
               ) : (
                 <Play className="h-2.5 w-2.5" />
               )}
-              {executionMode === "DHAN_LIVE"
+              {isExecuting
+                ? "Sending…"
+                : buttonMode === "DHAN_LIVE"
                 ? "Place LIVE"
-                : executionMode === "DHAN_SANDBOX"
+                : buttonMode === "DHAN_SANDBOX"
                 ? "Place SANDBOX"
                 : "Execute"}
             </button>
@@ -624,19 +675,17 @@ export function StrategyBuilderPanel() {
             type="button"
             onClick={() => {
               if (
-                isRealBrokerMode &&
-                executionMode === "DHAN_LIVE" &&
-                typeof window !== "undefined" &&
+                closable.some((l) => isRealMoney(l.placed_mode)) &&
                 !window.confirm(
-                  "REAL-MONEY SQUARE OFF: Close ALL active open positions on DhanHQ LIVE?"
+                  `REAL MONEY: close ${closable.map(legLabel).join(", ")} on Dhan now?`
                 )
               ) {
                 return;
               }
               void squareOffAll();
             }}
-            disabled={isExecuting || openLegs.length === 0}
-            title="Square Off All open legs"
+            disabled={isExecuting || closable.length === 0}
+            title="Close every open leg of this strategy"
             className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
           >
             <Square className="h-2.5 w-2.5" />
@@ -644,7 +693,9 @@ export function StrategyBuilderPanel() {
           </button>
           <button
             type="button"
-            onClick={clearStrategy}
+            onClick={() => {
+              if (confirmDrop(openLegs)) clearStrategy();
+            }}
             disabled={legs.length === 0 && closedLegs.length === 0}
             className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-40"
           >
@@ -758,13 +809,14 @@ export function StrategyBuilderPanel() {
               <tr className="border-b border-slate-800">
                 <th className="w-7 px-2 py-1.5 text-center">On</th>
                 <th className="w-10 px-1 py-1.5 text-center">B/S</th>
-                <th className="px-2 py-1.5 text-left">Instrument</th>
+                <th className="whitespace-nowrap px-2 py-1.5 text-left">Date &amp; Time</th>
+                <th className="px-2 py-1.5 text-left">Strike</th>
                 <th className="px-2 py-1.5 text-center">
                   {displayQtyMode === "lots" ? "Lots" : "Qty"}
                 </th>
                 <th className="px-2 py-1.5 text-right">Entry ₹</th>
                 <th className="px-2 py-1.5 text-right">LTP ₹</th>
-                <th className="px-2 py-1.5 text-center">Super SL / Tgt</th>
+                <th className="px-2 py-1.5 text-center">SL / Target ₹</th>
                 <th className="px-2 py-1.5 text-right">MTM P&amp;L</th>
                 <th className="px-2 py-1.5 text-right">Actions</th>
               </tr>
@@ -774,10 +826,12 @@ export function StrategyBuilderPanel() {
                 const quote = activeLegQuotes[leg.contract_id];
                 const ltp = quote?.ltp ?? leg.entry_price;
                 const qty = leg.lots * leg.lot_size;
-                const mtm =
-                  leg.side === "BUY"
-                    ? (ltp - leg.entry_price) * qty
-                    : (leg.entry_price - ltp) * qty;
+                const mtm = legPnl(leg, ltp);
+                const plan = isPlan(leg);
+                const atDhan = isDhanMode(leg.placed_mode);
+                const lockedNote = leg.pending_action
+                  ? "An order for this leg is still being confirmed"
+                  : "Already executed. Use Exit to close it.";
                 const baseLots =
                   legs.find((l) => l.leg_id === leg.leg_id)?.lots ?? 1;
 
@@ -793,7 +847,7 @@ export function StrategyBuilderPanel() {
                       });
                     }}
                     className={`transition-colors hover:bg-slate-800/40 ${
-                      !leg.enabled ? "opacity-45" : ""
+                      !leg.enabled && !leg.placed_mode ? "opacity-45" : ""
                     }`}
                   >
                     <td className="px-2 py-1.5 text-center">
@@ -808,7 +862,8 @@ export function StrategyBuilderPanel() {
                       <button
                         type="button"
                         onClick={() => flipLegSide(leg.leg_id)}
-                        title="Click to flip Buy / Sell"
+                        disabled={!plan}
+                        title={plan ? "Click to flip Buy / Sell" : lockedNote}
                         className={`h-5 w-5 rounded text-[10px] font-bold ${
                           leg.side === "BUY"
                             ? "border border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
@@ -818,23 +873,51 @@ export function StrategyBuilderPanel() {
                         {leg.side === "BUY" ? "B" : "S"}
                       </button>
                     </td>
-                    <td className="px-2 py-1.5">
-                      <div className="font-mono font-semibold text-slate-100">
-                        {leg.option_type === "FUT"
-                          ? `${leg.symbol} FUT`
-                          : `${leg.strike} ${leg.option_type}`}
+                    <td className="whitespace-nowrap px-2 py-1.5">
+                      <div className="font-mono text-slate-200">
+                        {formatIstShort(leg.entry_time)}
+                      </div>
+                      <LegStatus leg={leg} />
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5">
+                      <div className="flex items-center gap-1 font-mono font-semibold text-slate-100">
+                        {leg.option_type === "FUT" ? (
+                          legLabel(leg)
+                        ) : (
+                          <>
+                            <StrikeButton
+                              direction={-1}
+                              disabled={!plan || requotingLegId !== null}
+                              title={plan ? "One strike down" : lockedNote}
+                              onClick={() => void shiftLegStrike(leg.leg_id, -1)}
+                            />
+                            <span
+                              className={requotingLegId === leg.leg_id ? "animate-pulse" : ""}
+                            >
+                              {legLabel(leg)}
+                            </span>
+                            <StrikeButton
+                              direction={1}
+                              disabled={!plan || requotingLegId !== null}
+                              title={plan ? "One strike up" : lockedNote}
+                              onClick={() => void shiftLegStrike(leg.leg_id, 1)}
+                            />
+                          </>
+                        )}
                       </div>
                       <div className="text-[10px] text-slate-400">
-                        {formatShortExpiry(leg.expiry)} ·{" "}
-                        {(normalizeEntryIv(leg.entry_iv, 0.14) * 100).toFixed(1)}% IV
+                        {leg.symbol} · {formatShortExpiry(leg.expiry)}
                       </div>
                     </td>
                     <td className="px-2 py-1.5 text-center">
                       <div className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 font-mono text-[11px]">
                         <button
                           type="button"
+                          aria-label="One lot less"
+                          disabled={!plan}
+                          title={plan ? "One lot less" : lockedNote}
                           onClick={() => updateLegLots(leg.leg_id, baseLots - 1)}
-                          className="px-0.5 text-slate-400 hover:text-white"
+                          className="px-0.5 text-slate-400 hover:text-white disabled:opacity-30"
                         >
                           -
                         </button>
@@ -843,8 +926,11 @@ export function StrategyBuilderPanel() {
                         </span>
                         <button
                           type="button"
+                          aria-label="One lot more"
+                          disabled={!plan}
+                          title={plan ? "One lot more" : lockedNote}
                           onClick={() => updateLegLots(leg.leg_id, baseLots + 1)}
-                          className="px-0.5 text-slate-400 hover:text-white"
+                          className="px-0.5 text-slate-400 hover:text-white disabled:opacity-30"
                         >
                           +
                         </button>
@@ -858,39 +944,31 @@ export function StrategyBuilderPanel() {
                     </td>
                     <td className="px-2 py-1.5 text-center">
                       <div className="inline-flex items-center gap-1">
-                        <input
-                          type="number"
-                          min="0.05"
-                          step="0.05"
+                        <CommitNumberInput
+                          label="Leg stop loss price"
                           placeholder="SL"
-                          aria-label="Leg Stop Loss Price"
-                          value={leg.stop_loss_price ?? ""}
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            const num = Number(raw);
-                            updateLegRisk(leg.leg_id, {
-                              stop_loss_price:
-                                raw !== "" && Number.isFinite(num) && num > 0 ? num : null,
-                            });
-                          }}
-                          className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center font-mono text-[10px] text-rose-300 placeholder:text-slate-600 focus:border-rose-500 focus:outline-none"
+                          value={leg.stop_loss_price ?? null}
+                          disabled={atDhan || Boolean(leg.pending_action)}
+                          title={
+                            atDhan
+                              ? "Change this leg's stop in the Dhan app"
+                              : "Option price at which to exit with a loss. Press Enter to set."
+                          }
+                          onCommit={(v) => updateLegRisk(leg.leg_id, { stop_loss_price: v })}
+                          className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center font-mono text-[10px] text-rose-300 placeholder:text-slate-600 focus:border-rose-500 focus:outline-none disabled:opacity-40"
                         />
-                        <input
-                          type="number"
-                          min="0.05"
-                          step="0.05"
+                        <CommitNumberInput
+                          label="Leg target price"
                           placeholder="Tgt"
-                          aria-label="Leg Target Price"
-                          value={leg.target_price ?? ""}
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            const num = Number(raw);
-                            updateLegRisk(leg.leg_id, {
-                              target_price:
-                                raw !== "" && Number.isFinite(num) && num > 0 ? num : null,
-                            });
-                          }}
-                          className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center font-mono text-[10px] text-emerald-300 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+                          value={leg.target_price ?? null}
+                          disabled={atDhan || Boolean(leg.pending_action)}
+                          title={
+                            atDhan
+                              ? "Change this leg's target in the Dhan app"
+                              : "Option price at which to take profit. Press Enter to set."
+                          }
+                          onCommit={(v) => updateLegRisk(leg.leg_id, { target_price: v })}
+                          className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center font-mono text-[10px] text-emerald-300 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none disabled:opacity-40"
                         />
                       </div>
                     </td>
@@ -909,8 +987,9 @@ export function StrategyBuilderPanel() {
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
+                          disabled={Boolean(leg.pending_action)}
                           onClick={() => openPartialExitModal(leg.leg_id)}
-                          className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-500/25"
+                          className="disabled:opacity-40 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-500/25"
                         >
                           Exit
                         </button>
@@ -967,6 +1046,12 @@ export function StrategyBuilderPanel() {
           )}
         </div>
 
+        {guardsBlind && (
+          <span className="text-[11px] font-semibold text-amber-300">
+            Loss limit and target are paused: no live prices for these legs
+          </span>
+        )}
+
         <div className="flex items-center gap-3 font-mono text-xs">
           {realizedPnl !== 0 && (
             <span className="text-slate-400">
@@ -1012,6 +1097,10 @@ export function StrategyBuilderPanel() {
                   {c.side} {c.strike ?? "FUT"} {c.option_type} (
                   {c.lots_closed} lots) · {c.entry_price.toFixed(1)} →{" "}
                   {c.exit_price.toFixed(1)}
+                  <span className="text-slate-500">
+                    {" "}
+                    · {formatIstShort(c.entry_time)} → {formatIstShort(c.closed_at)}
+                  </span>
                 </span>
                 <span
                   className={
@@ -1049,11 +1138,12 @@ export function StrategyBuilderPanel() {
           </button>
           <button
             type="button"
+            disabled={!isPlan(legForMenu)}
             onClick={() => {
               flipLegSide(legForMenu.leg_id);
               setLegMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-800"
+            className="disabled:opacity-40 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-800"
           >
             <RefreshCw className="h-3.5 w-3.5 text-amber-400" />
             Flip {legForMenu.side === "BUY" ? "BUY → SELL" : "SELL → BUY"}
@@ -1080,8 +1170,8 @@ export function StrategyBuilderPanel() {
           <button
             type="button"
             onClick={() => {
-              removeLeg(legForMenu.leg_id);
               setLegMenu(null);
+              if (confirmDrop([legForMenu])) removeLeg(legForMenu.leg_id);
             }}
             className="mt-0.5 flex w-full items-center gap-2 rounded border-t border-slate-800 px-2 py-1.5 text-left text-rose-400 hover:bg-rose-950/40"
           >

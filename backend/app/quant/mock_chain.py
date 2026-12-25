@@ -52,6 +52,7 @@ class MockOptionRow:
     pe_vega: float
     pe_oi: int
     pe_oi_change: int
+    is_modelled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +71,7 @@ class MockChainData:
     futures_contract_id: str
     rows: list[MockOptionRow]
     day_open: float = 0.0
+    data_quality: str = "REAL"
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,4 +294,5 @@ def generate_mock_option_chain(
         futures_contract_id=build_future_contract_id(spec.exchange, sym, expiry),
         rows=rows,
         day_open=round(spot, 2),
+        data_quality="MODELLED",
     )

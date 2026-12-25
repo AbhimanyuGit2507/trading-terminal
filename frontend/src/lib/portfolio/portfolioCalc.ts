@@ -1,3 +1,4 @@
+import { getEffectiveLegs } from "@/lib/orders/book";
 import type { LegQuote, StrategyLeg, StrategyResponse } from "@/lib/api/types";
 import { normalizeEntryIv } from "@/lib/quant";
 
@@ -61,9 +62,8 @@ export function evaluateStrategyPortfolio(
   );
   const metaMult = Number.isFinite(metaMultRaw) && metaMultRaw >= 1 ? Math.floor(metaMultRaw) : 1;
 
-  for (const rawLeg of strategy.legs) {
-    if (!rawLeg.enabled || rawLeg.status !== "OPEN") continue;
-    const leg = metaMult > 1 ? { ...rawLeg, lots: rawLeg.lots * metaMult } : rawLeg;
+  for (const leg of getEffectiveLegs(strategy.legs, metaMult)) {
+    if ((!leg.enabled && !leg.placed_mode) || leg.status !== "OPEN") continue;
     const signedQty = leg.lots * leg.lot_size * (leg.side === "BUY" ? 1 : -1);
     const quote = quotesByContract[leg.contract_id];
     const hasLiveQuote = quote?.ltp != null && quote.ltp > 0;

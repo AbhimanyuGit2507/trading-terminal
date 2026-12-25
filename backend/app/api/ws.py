@@ -63,7 +63,7 @@ async def websocket_stream(
                 auth_rate_limiter.reset(client_host)
                 authenticated = True
             else:
-                auth_rate_limiter.record_failure(client_host)
+                auth_rate_limiter.record_failure(client_host, header_token)
                 await websocket.send_json(
                     WsTickFrameSchema(type="error", message="Unauthorized").model_dump(mode="json")
                 )
@@ -142,7 +142,8 @@ async def websocket_stream(
                 await websocket.close(code=4401, reason="Authentication required")
                 return
             if auth_msg.action != "auth" or not verify_terminal_key(auth_msg.token):
-                auth_rate_limiter.record_failure(client_host)
+                if auth_msg.token:
+                    auth_rate_limiter.record_failure(client_host, auth_msg.token)
                 await websocket.send_json(
                     WsTickFrameSchema(type="error", message="Unauthorized").model_dump(mode="json")
                 )

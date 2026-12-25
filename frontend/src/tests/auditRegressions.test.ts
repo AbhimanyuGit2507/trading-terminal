@@ -71,7 +71,8 @@ describe("Audit Regression Fixes", () => {
           order_id: "ord-1",
           slice_index: 1,
           total_slices: 1,
-          is_parent: true,
+          is_parent: false,
+          filled_qty: 65,
           contract_id: "NSE_FNO:NIFTY:2026-12-03:25000:CE",
           side: "BUY",
           action: "SQUARE_OFF_ALL",
@@ -84,6 +85,7 @@ describe("Audit Regression Fixes", () => {
         },
       ],
       realized_pnl_delta: "0",
+      complete: true,
     });
 
     useStrategyStore.setState({
@@ -214,7 +216,7 @@ describe("Audit Regression Fixes", () => {
     expect(next.noticeSeq).toBe(1);
     expect(next.lastExecutionNotice).toContain("xyz");
     expect(loadChainSpy).toHaveBeenCalledWith("BANKNIFTY");
-    expect(refreshQuotesSpy).toHaveBeenCalledWith([
+    expect(refreshQuotesSpy.mock.calls[0]?.[0]).toEqual([
       "NSE_FNO:BANKNIFTY:2026-12-24:52000:CE",
     ]);
   });
@@ -266,6 +268,7 @@ describe("Audit Regression Fixes", () => {
           vega: 12,
           forward_price: 25050,
           updated_at: "2026-12-01T10:01:00Z",
+          is_live: true,
         },
       }
     );

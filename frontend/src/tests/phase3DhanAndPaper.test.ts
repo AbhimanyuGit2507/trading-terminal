@@ -43,6 +43,8 @@ describe("Phase 3: Dhan API status pill & Daily Max-Loss Circuit Breaker", () =>
         mode: "LIVE_DHAN",
         account_name: "Avi Dhan",
         seconds_remaining: 18 * 3600 + 60,
+        trading_ready: true,
+        data_ready: true,
       },
       "connected"
     );
@@ -51,11 +53,20 @@ describe("Phase 3: Dhan API status pill & Daily Max-Loss Circuit Breaker", () =>
 
     const expired = formatDhanPill(
       "TOKEN_EXPIRED",
-      { connected: false, mode: "TOKEN_EXPIRED" },
+      { connected: false, mode: "TOKEN_EXPIRED", trading_ready: false, data_ready: false },
       "connected"
     );
     expect(expired.label).toBe("Token Expired — Paste Token");
     expect(expired.tone).toBe("rose");
+
+    // A good token without a price subscription must never be called expired (OBS6).
+    const blocked = formatDhanPill(
+      "DATA_API_BLOCKED",
+      { connected: true, mode: "DATA_API_BLOCKED", trading_ready: true, data_ready: false },
+      "connected"
+    );
+    expect(blocked.label).toBe("Dhan: Prices Off");
+    expect(blocked.label).not.toContain("Expired");
 
     const disconnected = formatDhanPill("DISCONNECTED", null, "disconnected");
     expect(disconnected.label).toBe("Connect Dhan API");
@@ -106,6 +117,7 @@ describe("Phase 3: Dhan API status pill & Daily Max-Loss Circuit Breaker", () =>
           vega: 8,
           forward_price: 24375,
           updated_at: "2026-11-25T09:30:00+05:30",
+          is_live: true,
         },
       },
     });

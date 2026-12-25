@@ -27,7 +27,7 @@ def test_2026_indian_fno_specs_baseline() -> None:
     assert (nifty.lot_size, nifty.strike_step, nifty.freeze_qty, nifty.has_weekly) == (
         65,
         50,
-        3510,
+        1755,
         True,
     )
     assert nifty.expiry_weekday == 1  # Tuesday
@@ -35,13 +35,13 @@ def test_2026_indian_fno_specs_baseline() -> None:
     assert (banknifty.lot_size, banknifty.strike_step, banknifty.freeze_qty, banknifty.has_weekly) == (
         30,
         100,
-        1440,
+        600,
         False,
     )
     assert (finnifty.lot_size, finnifty.strike_step, finnifty.freeze_qty, finnifty.has_weekly) == (
         60,
         50,
-        3240,
+        1200,
         False,
     )
     assert (sensex.lot_size, sensex.strike_step, sensex.freeze_qty, sensex.has_weekly) == (

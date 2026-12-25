@@ -10,7 +10,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -20,12 +20,15 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.deps import (
     get_dhan_broker,
+    get_eod_history,
     get_market_provider,
+    get_paper_engine,
     get_risk_guard,
     get_token_manager,
 )
 from app.api.v1 import (
     analytics,
+    automation,
     backtest,
     broker,
     charts,
@@ -37,17 +40,18 @@ from app.api.v1 import (
     system,
 )
 from app.api.ws import router as ws_router
+from app.core.calendar import shift_to_previous_trading_day
 from app.core.config import get_settings
 from app.core.logging_config import configure_logging
 from app.core.security import (
     auth_rate_limiter,
     get_client_ip,
     is_auth_required,
+    redact_secrets,
     verify_terminal_key,
 )
 from app.db.session import AsyncSessionLocal, engine, get_db_session
-from app.providers.dhan_broker import DhanBrokerError, resolve_dhan_env
-from app.services.dhan_auth import DhanAuthError
+from app.services.eod_history import load_index_closes
 from app.services.market_schedule import (
     IST,
     get_market_schedule,
@@ -65,35 +69,76 @@ settings = get_settings()
 
 
 async def _mtm_circuit_breaker_loop() -> None:
-    """Poll net MTM every 1 second during market hours and enforce daily max loss."""
+    """Enforce the daily loss limit on the real account, whatever mode the screen is in.
+
+    Runs every second with positions open and every five without. Also settles the status of
+    live orders Dhan had not finished, and retries an emergency exit that did not get flat.
+    """
     risk_guard = get_risk_guard()
     dhan_broker = get_dhan_broker()
+    tokens = get_token_manager()
+    failures = 0
+    next_reconcile = 0.0
+    next_arm_check = 0.0
+    delay = 1.0
     while True:
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(delay)
+        delay = 5.0
         try:
-            if (
-                risk_guard.active_execution_mode not in ("DHAN_SANDBOX", "DHAN_LIVE")
-                or risk_guard.daily_kill_switch_active
-                or not is_market_hours_ist()
-            ):
+            if not is_market_hours_ist():
+                risk_guard.breaker_error = None
+                continue
+            now = time.monotonic()
+            if now >= next_arm_check:
+                next_arm_check = now + 30.0
+                try:
+                    async with AsyncSessionLocal() as session:
+                        await risk_guard.refresh_live_armed(session)
+                except Exception as exc:  # noqa: BLE001
+                    # The loss limit needs only Dhan. Keep the last known answer and carry on.
+                    logger.error("Order history unavailable: %s", redact_secrets(str(exc)))
+            sandbox = risk_guard.active_execution_mode == "DHAN_SANDBOX"
+            if not (risk_guard.live_armed or sandbox):
+                continue
+            if not tokens.client_id or not tokens.access_token or tokens.token_expired:
+                if risk_guard.live_armed:
+                    risk_guard.breaker_error = (
+                        "Loss limit is NOT being watched: the Dhan token is missing or expired."
+                    )
+                continue
+            if risk_guard.exit_incomplete and risk_guard.daily_kill_switch_active:
+                async with AsyncSessionLocal() as session:
+                    await risk_guard.retry_incomplete_exit(session)
                 continue
 
-            env = resolve_dhan_env(risk_guard.active_execution_mode)
+            env = "LIVE" if risk_guard.live_armed else "SANDBOX"
             positions = await dhan_broker.fetch_positions(env)
             net_mtm = sum(p.realized_profit + p.unrealized_profit for p in positions)
+            delay = 1.0 if any(p.net_qty for p in positions) else 5.0
+            failures = 0
+            risk_guard.breaker_error = None
+            risk_guard.note_open_after_kill(any(p.net_qty for p in positions))
             async with AsyncSessionLocal() as session:
                 await risk_guard.evaluate_mtm_and_enforce(session, net_mtm, env=env)
+            if now >= next_reconcile:
+                next_reconcile = now + 10.0
+                try:
+                    async with AsyncSessionLocal() as session:
+                        if await dhan_broker.has_unsettled_orders(session, env):
+                            await dhan_broker.reconcile_orders(session, env)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("Could not update order history: %s", redact_secrets(str(exc)))
         except asyncio.CancelledError:
             raise
-        except (
-            httpx.HTTPError,
-            SQLAlchemyError,
-            DhanAuthError,
-            DhanBrokerError,
-            OSError,
-            ValueError,
-        ) as exc:  # pragma: no cover - defensive loop guard
-            logger.debug("MTM breaker poll skipped: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - whatever goes wrong, this loop must never stop
+            failures += 1
+            delay = 2.0
+            if failures >= 5:
+                risk_guard.breaker_error = (
+                    f"Loss limit is NOT being watched: Dhan checks keep failing ({redact_secrets(str(exc))[:160]})."
+                )
+                if failures % 30 == 5:
+                    logger.error("MTM breaker cannot read positions: %s", redact_secrets(str(exc)))
 
 
 async def _daily_auto_ingest_loop() -> None:
@@ -119,6 +164,38 @@ async def _daily_auto_ingest_loop() -> None:
             logger.warning("Daily auto-ingest check failed: %s", exc)
 
 
+async def _paper_trading_loop() -> None:
+    """Once a minute: value open paper trades, and decide near the close. Never sends orders."""
+    engine_ = get_paper_engine()
+    while True:
+        await asyncio.sleep(60.0)
+        try:
+            await engine_.tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - this loop must keep running
+            logger.error("Paper trading check failed: %s", redact_secrets(str(exc)))
+
+
+async def _nse_daily_prices_loop() -> None:
+    """Keep NSE's daily closing prices current, once the user has downloaded them."""
+    history = get_eod_history()
+    while True:
+        try:
+            stored = await asyncio.to_thread(load_index_closes, history.parquet_dir)
+            now = datetime.now(IST)
+            # NSE publishes the day's files in the evening.
+            newest = now.date() if now.hour >= 18 else now.date() - timedelta(days=1)
+            newest = shift_to_previous_trading_day(newest)
+            if stored and stored[-1][0] < newest and history.start(stored[-1][0], newest):
+                await history.wait()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - this loop must keep running
+            logger.warning("NSE daily price check failed: %s", exc)
+        await asyncio.sleep(1200.0)
+
+
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     token_mgr = get_token_manager()
@@ -126,6 +203,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     risk_guard = get_risk_guard()
     monitor_task: asyncio.Task[None] | None = None
     auto_ingest_task: asyncio.Task[None] | None = None
+    automation_tasks: list[asyncio.Task[None]] = []
 
     if get_db_session not in app_instance.dependency_overrides:
         from pathlib import Path
@@ -145,6 +223,10 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                 risk_guard.kill_switch_reason = "Startup PostgreSQL state unavailable; fail-safe engaged"
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
         auto_ingest_task = asyncio.create_task(_daily_auto_ingest_loop())
+        automation_tasks = [
+            asyncio.create_task(_paper_trading_loop()),
+            asyncio.create_task(_nse_daily_prices_loop()),
+        ]
 
         async def _startup_sync_and_catchup() -> None:
             written = await ensure_recent_nifty_parquet(
@@ -190,6 +272,11 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         auto_ingest_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await auto_ingest_task
+    for task in automation_tasks:
+        task.cancel()
+    await asyncio.gather(*automation_tasks, return_exceptions=True)
+    if automation_tasks:
+        await get_eod_history().stop()
     await market_provider.stop()
     if get_db_session not in app_instance.dependency_overrides:
         await engine.dispose()
@@ -242,8 +329,10 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
                 content={"detail": "Too many invalid authentication attempts. Wait 60 seconds and retry."},
                 headers={"X-Request-ID": req_id},
             )
-        if not verify_terminal_key(_extract_terminal_key(request)):
-            auth_rate_limiter.record_failure(client_ip)
+        candidate = _extract_terminal_key(request)
+        if not verify_terminal_key(candidate):
+            if candidate:  # a request without any passcode is not a guess
+                auth_rate_limiter.record_failure(client_ip, candidate)
             access_logger.warning("req=%s 401 UNAUTHORIZED %s %s ip=%s", req_id, request.method, path, client_ip)
             return JSONResponse(
                 status_code=401,
@@ -326,6 +415,7 @@ async def health(request: Request) -> dict[str, str | bool]:
 
 app.include_router(market.router, prefix=settings.api_v1_prefix)
 app.include_router(analytics.router, prefix=settings.api_v1_prefix)
+app.include_router(automation.router, prefix=settings.api_v1_prefix)
 app.include_router(backtest.router, prefix=settings.api_v1_prefix)
 app.include_router(charts.router, prefix=settings.api_v1_prefix)
 app.include_router(orders.router, prefix=settings.api_v1_prefix)

@@ -103,6 +103,7 @@ async def get_option_chain(
         strike_step=chain.strike_step,
         futures_contract_id=chain.futures_contract_id,
         feed_status=feed_status,
+        data_quality=chain.data_quality,  # type: ignore[arg-type]
         day_open=summary.day_open,
         spot_change=summary.spot_change,
         spot_change_pct=summary.spot_change_pct,

@@ -19,7 +19,25 @@ TradingMode = Literal[
 ExecutionMode = Literal["SIMULATOR", "PAPER_LIVE", "DHAN_SANDBOX", "DHAN_LIVE"]
 ProductType = Literal["MARGIN", "INTRADAY"]
 BrokerOrderType = Literal["LIMIT", "MARKET"]
-FeedStatus = Literal["LIVE_DHAN", "MOCK_FALLBACK", "TOKEN_EXPIRED", "DISCONNECTED"]
+FeedStatus = Literal[
+    "LIVE_DHAN", "DATA_API_BLOCKED", "MOCK_FALLBACK", "TOKEN_EXPIRED", "DISCONNECTED"
+]
+# REAL: every price was recorded or streamed. PARTIAL: some strikes are model prices.
+# MODELLED: all prices come from Black-76 on the real index level, not from trades.
+DataQuality = Literal["REAL", "PARTIAL", "MODELLED"]
+# UNKNOWN: Dhan never confirmed whether it received the order, so it must not be sent again blindly.
+OrderStatus = Literal[
+    "SUBMITTING",
+    "UNKNOWN",
+    "PENDING",
+    "TRANSIT",
+    "PART_TRADED",
+    "TRADED",
+    "FILLED",
+    "REJECTED",
+    "CANCELLED",
+    "EXPIRED",
+]
 OrderLifecycleAction = Literal[
     "OPEN_LEGS",
     "ADD_LOTS",
@@ -86,6 +104,7 @@ class LegQuoteSchema(BaseModel):
     vega: float
     forward_price: float
     updated_at: datetime
+    is_live: bool = False  # true only for a current price streamed or fetched from Dhan
 
 
 class QuoteBatchRequest(BaseModel):
@@ -122,6 +141,7 @@ class OptionChainRowSchema(BaseModel):
     pe_vega: float
     pe_oi: int
     pe_oi_change: int
+    is_modelled: bool = False
 
 
 class OptionChainSnapshotSchema(BaseModel):
@@ -138,6 +158,7 @@ class OptionChainSnapshotSchema(BaseModel):
     strike_step: int
     futures_contract_id: str
     feed_status: FeedStatus = "DISCONNECTED"
+    data_quality: DataQuality = "REAL"
     day_open: float = 0.0
     spot_change: float = 0.0
     spot_change_pct: float = 0.0
@@ -175,6 +196,11 @@ class StrategyLegSchema(BaseModel):
     target_price: float | None = Field(default=None, ge=0.0)
     stop_loss_price: float | None = Field(default=None, ge=0.0)
     trailing_jump: float | None = Field(default=None, ge=0.0)
+    entry_time: datetime | None = None  # when the entry price was taken (market or replay time)
+    placed_mode: TradingMode | None = None  # where the leg was executed; None = still a plan
+    pending_action: Literal["OPEN", "EXIT"] | None = None  # order sent, result not final yet
+    pending_key: UUID | None = None  # idempotency key of that order
+    pending_lots: int | None = Field(default=None, ge=1)
 
 
 class ClosedLegRecordSchema(BaseModel):
@@ -191,6 +217,7 @@ class ClosedLegRecordSchema(BaseModel):
     exit_price: float
     realized_pnl: float
     closed_at: datetime
+    entry_time: datetime | None = None
 
 
 class WhatIfParamsSchema(BaseModel):
@@ -291,10 +318,12 @@ class OrderFillSchema(BaseModel):
     action: str
     lots: int
     quantity: int
-    fill_price: Decimal
-    status: Literal["PENDING", "TRANSIT", "TRADED", "FILLED", "REJECTED", "CANCELLED"]
+    fill_price: Decimal  # average traded price once filled, otherwise the price asked for
+    filled_qty: int = 0
+    status: OrderStatus
     broker_order_id: str | None = None
     is_super_order: bool = False
+    product_type: str | None = None
     oms_error: str | None = None
     executed_at: datetime
 
@@ -306,6 +335,8 @@ class ExecutionResultSchema(BaseModel):
     action: OrderLifecycleAction
     realized_pnl_delta: Decimal = Decimal("0.00")
     fills: list[OrderFillSchema]
+    complete: bool = True  # False when some legs were not sent, failed, or are still unconfirmed
+    message: str | None = None
 
 
 class OrderAuditLogSchema(BaseModel):
@@ -323,6 +354,7 @@ class OrderAuditLogSchema(BaseModel):
     quantity: int
     limit_price: Decimal | None = None
     fill_price: Decimal | None = None
+    filled_qty: int | None = None
     status: str
     broker_order_id: str | None = None
     is_super_order: bool = False
@@ -390,7 +422,7 @@ class AvailableDatesResponse(BaseModel):
     expiry_dates: list[date]
     min_date: date | None = None
     max_date: date | None = None
-    data_source: Literal["parquet", "mock_fallback"]
+    data_source: Literal["parquet", "mock_fallback", "none"]
 
 
 class SimulatorJumpRequest(BaseModel):
@@ -408,13 +440,14 @@ class SimulatorStepRequest(BaseModel):
     chain_expiry: date | None = None
     active_contracts: list[str] = Field(default_factory=list)
     open_legs: list[StrategyLegSchema] = Field(default_factory=list)
+    dry_run: bool = False  # look ahead without writing settlement orders
 
 
 class SimulatorStepResponse(BaseModel):
     symbol: IndexSymbol
     previous_as_of: datetime
     new_as_of: datetime
-    data_source: Literal["parquet", "mock_fallback"] = "parquet"
+    data_source: Literal["parquet", "mock_fallback", "none"] = "parquet"
     end_of_data: bool = False
     requires_download: bool = False
     requested_date: date | None = None
@@ -447,6 +480,7 @@ class WsTickFrameSchema(BaseModel):
     atm_strike: float | None = None
     chain_deltas: list[OptionChainRowSchema] = Field(default_factory=list)
     leg_quotes: dict[str, LegQuoteSchema] = Field(default_factory=dict)
+    data_quality: DataQuality = "REAL"
     message: str | None = None
 
 
@@ -470,6 +504,8 @@ class DhanStatusResponse(BaseModel):
     expires_at: datetime | None = None
     seconds_remaining: int | None = None
     message: str | None = None
+    trading_ready: bool = False  # token works for orders, funds and positions
+    data_ready: bool = False  # token works and Dhan is serving market data
 
 
 class RiskStateResponse(BaseModel):
@@ -485,6 +521,9 @@ class RiskStateResponse(BaseModel):
     limit_buffer_ticks: int = 2
     trades_today: int = 0
     net_mtm_inr: float = 0.0
+    live_protection_armed: bool = False  # the loss limit is watching the real Dhan account
+    breaker_error: str | None = None
+    exit_incomplete: bool = False
 
 
 class RiskConfigUpdateRequest(BaseModel):
@@ -514,6 +553,9 @@ class KillSwitchTriggerResponse(BaseModel):
     cancelled_orders: int
     exited_positions: int
     fallback_exits: int
+    flat: bool = True  # True only when Dhan confirmed no open positions remain
+    environments: list[str] = Field(default_factory=list)
+    remaining_positions: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     triggered_at: datetime
     reason: str
@@ -534,6 +576,7 @@ class BrokerOrderRecordSchema(BaseModel):
     transaction_type: str
     exchange_segment: str
     security_id: str
+    contract_id: str | None = None
     trading_symbol: str | None = None
     product_type: str | None = None
     order_type: str | None = None
@@ -557,6 +600,20 @@ class BrokerPositionRecordSchema(BaseModel):
     realized_profit: float = 0.0
     unrealized_profit: float = 0.0
     multiplier: int = 1
+    contract_id: str | None = None
+    lot_size: int | None = None
+    ltp: float | None = None
+
+
+class ModifyBrokerOrderRequest(BaseModel):
+    price: Decimal = Field(gt=Decimal(0))
+    quantity: int | None = Field(default=None, ge=1)
+
+
+class BrokerActionResponse(BaseModel):
+    order_id: str
+    order_status: str
+    message: str | None = None
 
 
 class BrokerReconcileResponse(BaseModel):
@@ -641,6 +698,11 @@ class BacktestLegRule(BaseModel):
     stop_loss_pct: float | None = Field(default=None, gt=0.0, le=500.0)
     target_pct: float | None = Field(default=None, gt=0.0, le=500.0)
     trail_sl_pct: float | None = Field(default=None, gt=0.0, le=500.0)
+    # Wait and trade: enter only once the premium has moved this far from its entry-time price.
+    wait_trade_pct: float | None = Field(default=None, ge=-90.0, le=500.0)
+    # After a stop: COST waits for the original entry price, ASAP enters at once on a new strike.
+    reentry: Literal["NONE", "COST", "ASAP"] = "NONE"
+    max_reentries: int = Field(default=1, ge=1, le=10)
 
 
 class BacktestRunRequest(BaseModel):
@@ -656,6 +718,13 @@ class BacktestRunRequest(BaseModel):
     overall_target_inr: float | None = Field(default=None, gt=0.0)
     include_charges: bool = False
     legs: list[BacktestLegRule] = Field(min_length=1)
+    expiry_rule: Literal["CURRENT", "NEXT", "MONTHLY"] = "CURRENT"
+    days_to_expiry: list[int] | None = None  # trading days left at entry, 0 = expiry day
+    slippage_pct: float = Field(default=0.0, ge=0.0, le=10.0)  # adverse, on every entry and exit
+    move_sl_to_cost: bool = False  # after one leg's stop is hit, the other stops move to entry
+    lock_profit_trigger_inr: float | None = Field(default=None, gt=0.0)
+    lock_profit_floor_inr: float = Field(default=0.0, ge=0.0)
+    allow_modelled: bool = False  # also test days that only have estimated prices
 
 
 class BacktestTradeRecord(BaseModel):
@@ -670,6 +739,8 @@ class BacktestTradeRecord(BaseModel):
     net_pnl: float
     exit_reason: str
     legs_summary: str
+    exit_date: date | None = None
+    estimated: bool = False  # some prices were modelled because no trade was recorded
 
 
 class BacktestEquityPoint(BaseModel):
@@ -697,6 +768,9 @@ class BacktestRunResponse(BaseModel):
     roi_pct: float
     estimated_capital: float
     equity_curve: list[BacktestEquityPoint]
+    days_tested: int = 0
+    skipped_days: dict[str, int] = Field(default_factory=dict)  # reason -> number of days
+    warnings: list[str] = Field(default_factory=list)
     trades: list[BacktestTradeRecord]
 
 
@@ -714,7 +788,7 @@ class RollingStraddleResponse(BaseModel):
     symbol: IndexSymbol
     trade_date: date
     expiry: date | None = None
-    data_source: Literal["parquet", "dhan_intraday", "none"]
+    data_source: Literal["parquet", "model", "dhan_intraday", "none"]
     points: list[RollingStraddlePoint]
 
 
@@ -755,5 +829,173 @@ class IntradayMtmPoint(BaseModel):
 class IntradayMtmResponse(BaseModel):
     symbol: IndexSymbol
     trade_date: date
-    data_source: Literal["parquet", "none"]
+    data_source: Literal["parquet", "model", "none"]
     points: list[IntradayMtmPoint]
+
+
+class CondorRule(BaseModel):
+    """A weekly NIFTY iron condor: sell a call and a put far from the index, buy both further out."""
+
+    days_before_expiry: int = Field(default=3, ge=1, le=6)  # trading days, entered near the close
+    strike_distance: float = Field(default=1.5, ge=0.5, le=3.0)  # x the expected move to expiry
+    wing_points: int = Field(default=200, ge=50, le=1000, multiple_of=50)
+    # Enter only if implied minus recent actual volatility is at least this (points). None: always.
+    min_iv_edge: float | None = Field(default=0.0, ge=-20.0, le=30.0)
+    max_vix: float | None = Field(default=None, gt=0.0, le=100.0)
+    # Close when the loss reaches this multiple of the credit received. None: no stop.
+    stop_loss_x: float | None = Field(default=2.0, gt=0.0, le=20.0)
+    target_pct: float | None = Field(default=None, gt=0.0, le=100.0)  # % of the credit kept
+    lots: int = Field(default=1, ge=1, le=50)
+
+
+class MonthlyEdgeSchema(BaseModel):
+    month: date
+    edge: float
+
+
+class SellCheckSchema(BaseModel):
+    """Are options paying enough to sell right now?"""
+
+    as_of: datetime
+    expiry: date
+    trading_days_left: float
+    spot: float
+    vix: float | None
+    implied_vol: float  # percent a year, from this expiry's own option prices
+    realised_vol: float  # percent a year, from the last 20 daily closes
+    edge: float  # implied minus realised, in points
+    expected_move: float  # index points to expiry
+    edge_percentile: float | None  # share of stored days with a smaller edge, 0-100
+    source: Literal["live", "nse_close"]
+    history: list[MonthlyEdgeSchema]
+
+
+class CondorLegSchema(BaseModel):
+    option_type: Literal["CE", "PE"]
+    side: OptionSide
+    strike: float
+    entry_price: float
+    exit_price: float | None = None
+
+
+class CondorTradeSchema(BaseModel):
+    expiry: date
+    entry_date: date
+    exit_date: date
+    spot_entry: float
+    spot_exit: float
+    credit: float  # points received per share
+    max_risk: float  # most this trade could lose, in rupees, before charges
+    gross_pnl: float
+    charges: float
+    net_pnl: float
+    exit_reason: str
+    edge: float
+    legs: list[CondorLegSchema]
+
+
+class CondorStatsSchema(BaseModel):
+    trades: int
+    wins: int
+    win_rate_pct: float
+    net_pnl: float
+    avg_win: float
+    avg_loss: float
+    worst_trade: float
+    max_drawdown: float
+    profit_factor: float | None
+
+
+class CondorYearSchema(BaseModel):
+    year: int
+    trades: int
+    net_pnl: float
+
+
+class CondorVariantSchema(BaseModel):
+    days_before_expiry: int
+    strike_distance: float
+    wing_points: int
+    filtered: bool
+    trades: int
+    earlier_pnl: float
+    last_year_pnl: float
+    max_drawdown: float
+
+
+class CondorTestRequest(BaseModel):
+    rule: CondorRule = Field(default_factory=CondorRule)
+    from_date: date | None = None
+    to_date: date | None = None
+
+
+class CondorTestResponse(BaseModel):
+    from_date: date
+    to_date: date
+    last_year_from: date
+    lot_size: int
+    overall: CondorStatsSchema
+    earlier: CondorStatsSchema  # everything before the last 12 months
+    last_year: CondorStatsSchema
+    without_filter: CondorStatsSchema
+    worse_fills: CondorStatsSchema  # the same rule with three times the assumed slippage
+    years: list[CondorYearSchema]
+    variants: list[CondorVariantSchema]
+    skipped: dict[str, int]
+    trades: list[CondorTradeSchema]
+
+
+class EodHistoryStatusSchema(BaseModel):
+    first_day: date | None
+    last_day: date | None
+    days: int
+    running: bool
+    done_days: int
+    total_days: int
+    message: str
+
+
+class PaperTradeSchema(BaseModel):
+    id: UUID
+    expiry: date
+    status: Literal["OPEN", "CLOSED"]
+    quantity: int
+    credit: float
+    edge: float
+    legs: list[CondorLegSchema]
+    spot_entry: float
+    opened_at: datetime
+    open_pnl: float | None
+    marked_at: datetime | None
+    closed_at: datetime | None
+    exit_reason: str | None
+    charges: float | None
+    net_pnl: float | None
+    tested_pnl: float | None  # the same week in the closing-price test, for comparison
+
+
+class PaperLogSchema(BaseModel):
+    at: datetime
+    kind: Literal["ENTERED", "SKIPPED", "EXITED", "PROBLEM"]
+    message: str
+
+
+class PaperRuleSchema(BaseModel):
+    id: UUID
+    name: str
+    rule: CondorRule
+    active: bool
+    created_at: datetime
+    trading_days: int  # trading days completed since it started
+    net_pnl: float
+    trades: list[PaperTradeSchema]
+    log: list[PaperLogSchema]
+
+
+class PaperRuleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    rule: CondorRule = Field(default_factory=CondorRule)
+
+
+class PaperRuleUpdate(BaseModel):
+    active: bool

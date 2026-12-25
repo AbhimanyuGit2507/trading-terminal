@@ -65,6 +65,22 @@ export function formatIstDateTime(iso: string): string {
   }).format(d) + " IST";
 }
 
+/** "03 Nov, 09:16" in Indian time. */
+export function formatIstShort(iso: string | null | undefined): string {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return "--";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("day")} ${get("month").slice(0, 3)}, ${get("hour")}:${get("minute")}`;
+}
+
 export function getIstDateStr(dateOrIso?: Date | string | null): string {
   const dt =
     dateOrIso == null

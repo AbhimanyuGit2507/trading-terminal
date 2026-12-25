@@ -120,8 +120,10 @@ class DhanMarginProvider:
                 }
                 resp = await client.post(DHAN_MARGIN_URL, json=body, headers=headers)
                 if resp.status_code in (401, 403):
-                    self.token_manager.mark_token_expired("Dhan margin auth rejected (401/403).")
-                    raise PermissionError("Token expired")
+                    await self.token_manager.handle_rejection(
+                        resp, data_api=False, http_client=self._external_client
+                    )
+                    raise PermissionError("Dhan refused the margin request")
                 resp.raise_for_status()
                 data = resp.json()
                 return (

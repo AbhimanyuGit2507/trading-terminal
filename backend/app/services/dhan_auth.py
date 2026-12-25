@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from sqlalchemy import select
@@ -16,10 +17,23 @@ from app.core.network import create_dhan_httpx_client
 from app.core.security import decrypt_secret, encrypt_secret, redact_secrets
 from app.db.models import BrokerCredentialModel
 from app.schemas.domain import DhanStatusResponse, FeedStatus
+from app.services.dhan_errors import (
+    DATA_PLAN_MESSAGE,
+    DATA_REFUSED_MESSAGE,
+    NO_API_ACCESS_CODES,
+    RATE_LIMIT_CODES,
+    parse_dhan_error,
+)
 
 DHAN_PROFILE_URL = "https://api.dhan.co/v2/profile"
 DHAN_RENEW_URL = "https://api.dhan.co/v2/RenewToken"
 DHAN_GENERATE_TOTP_URL = "https://auth.dhan.co/app/generateAccessToken"
+
+# How long to stop asking for market data after Dhan refuses it, and how often to re-check a token.
+DATA_BLOCK_RETRY_S = 300.0
+TOKEN_VERIFY_TTL_S = 60.0
+
+AuthVerdict = Literal["TOKEN_EXPIRED", "DATA_BLOCKED", "RATE_LIMITED", "UNKNOWN"]
 
 
 class DhanAuthError(RuntimeError):
@@ -58,6 +72,12 @@ def _parse_dhan_expiry(raw: Any) -> datetime:
     return datetime.now(UTC) + timedelta(hours=24)
 
 
+def _data_plan_inactive(profile: dict[str, Any]) -> bool:
+    """True only when /v2/profile explicitly says the Data API plan is not active."""
+    plan = str(profile.get("dataPlan") or "").strip().lower()
+    return plan in ("deactive", "deactivated", "inactive", "expired")
+
+
 HotReloadCallback = Callable[[str | None, str | None, bool], Awaitable[None]]
 
 
@@ -73,6 +93,10 @@ class DhanTokenManager:
         self.force_mock_override: bool = False
         self.token_expired: bool = False
         self.last_message: str | None = None
+        self.data_block_reason: str | None = None
+        self.data_block_code: str | None = None
+        self._data_retry_at: float = 0.0
+        self._last_verify: tuple[float, bool | None] | None = None
         self._listeners: list[HotReloadCallback] = []
 
     def register_reload_listener(self, cb: HotReloadCallback) -> None:
@@ -148,6 +172,8 @@ class DhanTokenManager:
         self.expires_at = expires_at
         self.force_mock_override = False
         self.token_expired = False
+        self._last_verify = None
+        self.mark_data_ok()
 
     async def validate_and_save_token(
         self,
@@ -189,7 +215,9 @@ class DhanTokenManager:
             ucc=str(ucc) if ucc else None,
             expires_at=expires_at,
         )
-        self.last_message = "Connected to DhanHQ live market feed."
+        self.last_message = "Connected to DhanHQ."
+        if _data_plan_inactive(data):
+            self.mark_data_blocked("806", DATA_PLAN_MESSAGE)
         await self._notify_listeners()
         return self.get_status()
 
@@ -296,6 +324,84 @@ class DhanTokenManager:
         self.token_expired = True
         self.last_message = reason
 
+    def mark_data_blocked(self, code: str | None, reason: str) -> None:
+        """Dhan refuses market data although the token works: pause data only, keep trading usable."""
+        self.data_block_code = code
+        self.data_block_reason = reason
+        self._data_retry_at = time.monotonic() + DATA_BLOCK_RETRY_S
+
+    def mark_data_ok(self) -> None:
+        self.data_block_code = None
+        self.data_block_reason = None
+        self._data_retry_at = 0.0
+
+    def market_data_ready(self) -> bool:
+        """Live credentials exist and Dhan has not recently refused market data."""
+        return self.has_live_credentials() and time.monotonic() >= self._data_retry_at
+
+    async def verify_token(self, http_client: httpx.AsyncClient | None = None) -> bool | None:
+        """Ask /v2/profile whether the token works. None means Dhan could not be asked."""
+        if not self.client_id or not self.access_token:
+            return False
+        now = time.monotonic()
+        if self._last_verify is not None and now - self._last_verify[0] < TOKEN_VERIFY_TTL_S:
+            return self._last_verify[1]
+        token = self.access_token
+        headers = {
+            "access-token": token,
+            "client-id": self.client_id,
+            "Accept": "application/json",
+        }
+        verdict: bool | None = None
+        plan_inactive = False
+        try:
+            if http_client is not None:
+                resp = await http_client.get(DHAN_PROFILE_URL, headers=headers)
+            else:
+                async with create_dhan_httpx_client(timeout=10.0) as client:
+                    resp = await client.get(DHAN_PROFILE_URL, headers=headers)
+            if resp.status_code in (401, 403):
+                verdict = False
+            elif resp.status_code < 400:
+                verdict = True
+                body = resp.json()
+                plan_inactive = isinstance(body, dict) and _data_plan_inactive(body)
+        except (httpx.HTTPError, ValueError):
+            pass
+        if token != self.access_token:
+            return None  # a new token was saved while we were asking
+        self._last_verify = (now, verdict)
+        if plan_inactive:
+            self.mark_data_blocked("806", DATA_PLAN_MESSAGE)
+        return verdict
+
+    async def handle_rejection(
+        self,
+        resp: httpx.Response,
+        *,
+        data_api: bool,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> AuthVerdict:
+        """Work out what a 4xx from Dhan's live API really means before blaming the token."""
+        err = parse_dhan_error(resp)
+        if err.code in RATE_LIMIT_CODES or resp.status_code == 429:
+            return "RATE_LIMITED"
+        if data_api and err.code in NO_API_ACCESS_CODES:
+            self.mark_data_blocked(err.code, DATA_PLAN_MESSAGE)
+            return "DATA_BLOCKED"
+        if resp.status_code not in (401, 403):
+            return "UNKNOWN"
+
+        verdict = await self.verify_token(http_client)
+        if verdict is False:
+            self.mark_token_expired("Dhan says this access token is invalid or expired.")
+            return "TOKEN_EXPIRED"
+        if data_api:
+            if self.data_block_reason is None or time.monotonic() >= self._data_retry_at:
+                self.mark_data_blocked(err.code, DATA_REFUSED_MESSAGE)
+            return "DATA_BLOCKED"
+        return "UNKNOWN"
+
     def has_live_credentials(self) -> bool:
         settings = get_settings()
         if settings.market_data_source == "mock" or self.force_mock_override:
@@ -324,7 +430,7 @@ class DhanTokenManager:
         elif self.token_expired:
             mode = "TOKEN_EXPIRED"
         elif self.client_id and self.access_token:
-            mode = "LIVE_DHAN"
+            mode = "DATA_API_BLOCKED" if self.data_block_reason else "LIVE_DHAN"
             connected = True
         else:
             mode = "MOCK_FALLBACK"
@@ -332,6 +438,10 @@ class DhanTokenManager:
         secs_rem: int | None = None
         if exp_utc is not None:
             secs_rem = max(0, int((exp_utc - now_utc).total_seconds()))
+        if mode == "TOKEN_EXPIRED":
+            secs_rem = 0  # never show "expired" next to time remaining
+
+        message = self.data_block_reason if mode == "DATA_API_BLOCKED" else self.last_message
 
         return DhanStatusResponse(
             connected=connected,
@@ -341,5 +451,7 @@ class DhanTokenManager:
             ucc=self.ucc,
             expires_at=exp_utc,
             seconds_remaining=secs_rem,
-            message=self.last_message,
+            message=message,
+            trading_ready=connected,
+            data_ready=mode == "LIVE_DHAN",
         )

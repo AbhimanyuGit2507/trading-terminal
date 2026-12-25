@@ -74,6 +74,7 @@ describe("portfolioCalc", () => {
         vega: 8,
         forward_price: 25620,
         updated_at: "2026-11-23T10:00:00+05:30",
+        is_live: true,
       },
       "NIFTY:2026-11-26:25600:PE": {
         contract_id: "NIFTY:2026-11-26:25600:PE",
@@ -90,6 +91,7 @@ describe("portfolioCalc", () => {
         vega: 8,
         forward_price: 25620,
         updated_at: "2026-11-23T10:00:00+05:30",
+        is_live: true,
       },
     };
 

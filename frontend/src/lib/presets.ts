@@ -45,6 +45,7 @@ function makeLegFromRow(
     expiry: string;
     lot_size: number;
     forward_price: number;
+    as_of: string;
   }
 ): StrategyLeg {
   const isCall = optionType === "CE";
@@ -62,6 +63,7 @@ function makeLegFromRow(
     entry_price: isCall ? row.ce_ltp : row.pe_ltp,
     entry_iv: (isCall ? row.ce_iv : row.pe_iv) / 100.0,
     forward_at_base: snapshot.forward_price,
+    entry_time: snapshot.as_of,
     enabled: true,
     status: "OPEN",
   };

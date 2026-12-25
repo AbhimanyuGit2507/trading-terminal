@@ -1,17 +1,64 @@
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
-import { executeOrders } from "@/lib/api/client";
+import {
+  ApiError,
+  createStrategy,
+  executeOrders,
+  getBatchQuotes,
+  getOrderBatch,
+  getStrategy,
+  updateStrategy,
+  wasRefused,
+} from "@/lib/api/client";
 import type {
   ClosedLegRecord,
+  ExecutionResult,
   IndexSymbol,
+  LegQuote,
   MarginBreakdown,
   OptionSide,
   SettledLegEvent,
+  StrategyCreateRequest,
   StrategyLeg,
   StrategyResponse,
+  TradingMode,
 } from "@/lib/api/types";
+import {
+  type Book,
+  type BookChange,
+  applyResult,
+  bookPnl,
+  buildExitRequest,
+  getEffectiveLegs,
+  holdsDhanWork,
+  isDhanMode,
+  isPlan,
+  legsToSquareOff,
+  markPending,
+  pendingKeys,
+  releasePending,
+  round2,
+  touchedExit,
+} from "@/lib/orders/book";
+import { quoteIvToDecimal } from "@/lib/quant";
 import { useMarketStore } from "./marketStore";
 import { useRiskStore } from "./riskStore";
+
+export { getEffectiveLegs };
+
+export type NoticeTone = "info" | "ok" | "err";
+
+/** How an order attempt ended. `pending` means it was sent and is still being confirmed. */
+export interface OrderOutcome {
+  ok: boolean;
+  pending: boolean;
+  message: string;
+}
+
+export interface PlaceOptions {
+  /** Price to send per leg for a limit order. Leave out to fill paper orders at the market. */
+  limitPrices?: Record<string, number>;
+}
 
 export interface WhatIfState {
   targetSpot: number;
@@ -29,6 +76,7 @@ export interface ModeWorkspaceSnapshot {
   closedLegs: ClosedLegRecord[];
   realizedPnl: number;
   lotMultiplier: number;
+  profitTarget: number | null;
   margin: MarginBreakdown | null;
   whatIf: WhatIfState;
   dailyMaxLossLimit: number | null;
@@ -45,6 +93,7 @@ function createEmptyWorkspace(): ModeWorkspaceSnapshot {
     closedLegs: [],
     realizedPnl: 0,
     lotMultiplier: 1,
+    profitTarget: null,
     margin: null,
     whatIf: {
       targetSpot: 24350,
@@ -74,23 +123,24 @@ export interface StrategyState {
   dailyMaxLossLimit: number | null;
   autoSquareOffOnMaxLoss: boolean;
   maxLossTriggered: boolean;
+  profitTarget: number | null;
   lastExecutionNotice: string | null;
+  noticeTone: NoticeTone;
   noticeSeq: number;
+  requotingLegId: string | null;
   whatIf: WhatIfState;
   workspacesByMode: Record<"builder" | "simulator", ModeWorkspaceSnapshot>;
 
-  updateOpenLegEntriesFromFills: (
-    fills: Array<{ contract_id: string; fill_price: string | number; status: string; quantity: number }>,
-    lotMultiplierUsed: number,
-    hasRejected?: boolean
-  ) => void;
   setSavedOriginName: (name: string) => void;
 
   setStrategyName: (name: string) => void;
   setLotMultiplier: (factor: number) => void;
   setDailyMaxLossLimit: (limit: number | null) => void;
   setAutoSquareOffOnMaxLoss: (enabled: boolean) => void;
+  setProfitTarget: (target: number | null) => void;
   checkMaxLossCircuitBreaker: (totalPnl: number) => void;
+  /** Leg stops and targets, strategy target and loss limit. Runs on every price update. */
+  evaluateGuards: () => void;
   setMargin: (margin: MarginBreakdown | null) => void;
   setIsLoadingMargin: (loading: boolean) => void;
   setWhatIf: (patch: Partial<WhatIfState>) => void;
@@ -109,22 +159,274 @@ export interface StrategyState {
     >
   ) => void;
   removeLeg: (legId: string) => void;
-  partialExitLeg: (legId: string, lotsToExit: number, exitPriceOverride?: number) => Promise<void>;
-  squareOffAll: () => Promise<void>;
+  shiftLegStrike: (legId: string, direction: 1 | -1) => Promise<void>;
+  placePlans: (opts?: PlaceOptions) => Promise<OrderOutcome>;
+  exitLegs: (
+    requests: Array<{ legId: string; lots?: number }>,
+    opts?: { price?: number; reason?: string }
+  ) => Promise<OrderOutcome>;
+  partialExitLeg: (
+    legId: string,
+    lotsToExit: number,
+    exitPriceOverride?: number
+  ) => Promise<OrderOutcome>;
+  squareOffAll: (reason?: string) => Promise<OrderOutcome>;
+  /** Ask the server about orders whose result we don't have yet. Sends nothing. */
+  syncPendingOrders: () => Promise<void>;
   applySettledLegs: (events: SettledLegEvent[], realizedDelta: number) => void;
   clearStrategy: () => void;
-  loadSavedStrategy: (saved: StrategyResponse) => void;
-  setLastExecutionNotice: (msg: string | null) => void;
+  /** False if refused because it would drop orders that are open or still being confirmed. */
+  loadSavedStrategy: (saved: StrategyResponse) => boolean;
+  /** Open a saved strategy from a fresh copy, because lists on screen can be out of date. */
+  openSavedStrategy: (id: string) => Promise<boolean>;
+  setLastExecutionNotice: (msg: string | null, tone?: NoticeTone) => void;
 }
 
-function round2(v: number): number {
-  return Math.round(v * 100) / 100;
+const LOST_ORDER_GRACE_MS = 90_000;
+const GUARD_RETRY_MS = 10_000;
+const BUSY: OrderOutcome = {
+  ok: false,
+  pending: false,
+  message: "Another order is still being sent. Wait for it to finish.",
+};
+const missingSince = new Map<string, number>();
+let guardRetryAt = 0;
+let targetFired = false; // the profit target started an exit that is not finished yet
+let isSyncing = false;
+
+function paperMode(workspaceMode: "builder" | "simulator"): TradingMode {
+  if (workspaceMode === "simulator") return "SIMULATOR";
+  return useMarketStore.getState().feedStatus === "LIVE_DHAN" ? "PAPER_LIVE" : "SIMULATOR";
 }
 
-export function getEffectiveLegs(legs: StrategyLeg[], lotMultiplier: number): StrategyLeg[] {
-  const mult = Math.max(1, Math.floor(lotMultiplier));
-  if (mult === 1) return legs;
-  return legs.map((l) => ({ ...l, lots: l.lots * mult }));
+/** In replay, quotes must be read at the replay time, never at today's price. */
+function refreshQuotes(contractIds: string[]): void {
+  if (contractIds.length === 0) return;
+  const market = useMarketStore.getState();
+  const replay = useStrategyStore.getState().workspaceMode === "simulator";
+  void market.refreshActiveLegQuotes(contractIds, replay ? market.asOfIso : undefined);
+}
+
+function nowIso(): string {
+  return useMarketStore.getState().asOfIso || new Date().toISOString();
+}
+
+function strategyPayload(s: ModeWorkspaceSnapshot, mode: "builder" | "simulator") {
+  return {
+    name: s.strategyName.trim() || "Untitled Strategy",
+    symbol: (s.legs[0]?.symbol ??
+      s.closedLegs[0]?.symbol ??
+      useMarketStore.getState().symbol) as IndexSymbol,
+    mode,
+    legs: s.legs,
+    closed_legs: s.closedLegs,
+    realized_pnl: s.realizedPnl,
+    metadata: { saved_from: mode, lot_multiplier: s.lotMultiplier },
+  } satisfies StrategyCreateRequest;
+}
+
+function snapshotOf(s: StrategyState): ModeWorkspaceSnapshot {
+  return {
+    strategyId: s.strategyId,
+    strategyName: s.strategyName,
+    savedOriginName: s.savedOriginName,
+    legs: s.legs,
+    closedLegs: s.closedLegs,
+    realizedPnl: s.realizedPnl,
+    lotMultiplier: s.lotMultiplier,
+    profitTarget: s.profitTarget,
+    margin: s.margin,
+    whatIf: s.whatIf,
+    dailyMaxLossLimit: s.dailyMaxLossLimit,
+    autoSquareOffOnMaxLoss: s.autoSquareOffOnMaxLoss,
+    maxLossTriggered: s.maxLossTriggered,
+  };
+}
+
+/** Both workspaces as they stand now, for keeping them across a page refresh. */
+export function currentWorkspaces(): Record<"builder" | "simulator", ModeWorkspaceSnapshot> {
+  const s = useStrategyStore.getState();
+  return { ...s.workspacesByMode, [s.workspaceMode]: snapshotOf(s) };
+}
+
+/**
+ * Change the book that holds this order. The user may have switched between Builder and
+ * Simulator while it was in flight, so it isn't always the one on screen.
+ */
+function changeBook(key: string, fn: (book: Book) => Book): "builder" | "simulator" | null {
+  const s = useStrategyStore.getState();
+  const has = (legs: StrategyLeg[]) => legs.some((l) => l.pending_key === key);
+  if (has(s.legs)) {
+    useStrategyStore.setState(fn(s));
+    return s.workspaceMode;
+  }
+  for (const mode of ["builder", "simulator"] as const) {
+    const ws = s.workspacesByMode[mode];
+    if (mode !== s.workspaceMode && has(ws.legs)) {
+      const { legs, closedLegs, realizedPnl } = fn(ws);
+      useStrategyStore.setState({
+        workspacesByMode: {
+          ...s.workspacesByMode,
+          [mode]: { ...ws, legs, closedLegs, realizedPnl },
+        },
+      });
+      return mode;
+    }
+  }
+  return null;
+}
+
+const unstored = new Set<"builder" | "simulator">();
+
+/** Keep the stored copy in step with executed trades. Real Dhan trades are always stored. */
+async function storeBook(mode: "builder" | "simulator"): Promise<void> {
+  unstored.delete(mode);
+  const ws = currentWorkspaces()[mode];
+  const real = ws.legs.some((l) => isDhanMode(l.placed_mode) || l.pending_action);
+  if (!ws.strategyId && !real) return;
+  const payload = strategyPayload(ws, mode);
+  try {
+    if (ws.strategyId) {
+      try {
+        await updateStrategy(ws.strategyId, payload);
+        return;
+      } catch (err) {
+        // Deleted elsewhere: store it again as a new one instead of losing the trade.
+        if (!(err instanceof ApiError) || err.status !== 404) throw err;
+      }
+    }
+    const saved = await createStrategy(payload);
+    const s = useStrategyStore.getState();
+    const ids = { strategyId: saved.id, savedOriginName: saved.name };
+    if (s.workspaceMode === mode && s.strategyId === ws.strategyId) {
+      useStrategyStore.setState(ids);
+    } else if (s.workspaceMode !== mode) {
+      useStrategyStore.setState({
+        workspacesByMode: {
+          ...s.workspacesByMode,
+          [mode]: { ...s.workspacesByMode[mode], ...ids },
+        },
+      });
+    }
+  } catch {
+    // The browser copy is still kept; it is stored again on the next trade or before leaving it.
+    unstored.add(mode);
+  }
+}
+
+function describe(change: BookChange, action: "OPEN" | "EXIT", mode: string): OrderOutcome {
+  const where = isDhanMode(mode) ? (mode === "DHAN_LIVE" ? "Dhan LIVE" : "Dhan sandbox") : "paper";
+  const money = `${change.realized >= 0 ? "+" : "-"}₹${Math.abs(change.realized).toFixed(2)}`;
+  const done =
+    action === "OPEN"
+      ? `Executed ${change.filledLots} lot(s) on ${where}`
+      : `Exited ${change.filledLots} lot(s) on ${where} (${money})`;
+  if (change.problems.length === 0) return { ok: true, pending: false, message: done };
+  const detail = change.problems.join("; ");
+  return {
+    ok: false,
+    pending: false,
+    message: change.filledLots > 0 ? `${done}. ${detail}` : `Order failed: ${detail}`,
+  };
+}
+
+/** An automatic exit did not close everything, so the limits must be able to fire again. */
+function rearmGuards(mode: "builder" | "simulator"): void {
+  guardRetryAt = Date.now() + GUARD_RETRY_MS;
+  targetFired = false;
+  const s = useStrategyStore.getState();
+  if (s.workspaceMode === mode) {
+    useStrategyStore.setState({ maxLossTriggered: false });
+  } else {
+    useStrategyStore.setState({
+      workspacesByMode: {
+        ...s.workspacesByMode,
+        [mode]: { ...s.workspacesByMode[mode], maxLossTriggered: false },
+      },
+    });
+  }
+}
+
+function settleBatch(key: string, action: "OPEN" | "EXIT", result: ExecutionResult): OrderOutcome {
+  let change: BookChange | null = null;
+  const where = changeBook(key, (book) => {
+    change = applyResult(book, key, result);
+    return change.book;
+  });
+  missingSince.delete(key);
+  const applied = change as BookChange | null;
+  if (!where || !applied) return { ok: true, pending: false, message: "Order already recorded." };
+  if (applied.changed) void storeBook(where);
+  const legs = currentWorkspaces()[where].legs;
+  if (legs.some((l) => l.pending_key === key)) {
+    return {
+      ok: true,
+      pending: true,
+      message: "Order sent. Waiting for Dhan to fill it.",
+    };
+  }
+  const outcome = describe(applied, action, result.trading_mode);
+  if (action === "EXIT") {
+    if (!outcome.ok) rearmGuards(where);
+    else if (targetFired) {
+      targetFired = false;
+      useStrategyStore.setState({ profitTarget: null });
+    }
+  }
+  return outcome;
+}
+
+/** A refusal means nothing was sent. For real orders, check that before believing it. */
+async function refusedOutcome(
+  key: string,
+  action: "OPEN" | "EXIT",
+  mode: TradingMode,
+  err: ApiError
+): Promise<OrderOutcome> {
+  if (isDhanMode(mode) && err.status !== 401) {
+    try {
+      return settleBatch(key, action, await getOrderBatch(key));
+    } catch (lookup) {
+      if (!(lookup instanceof ApiError) || lookup.status !== 404) {
+        return {
+          ok: false,
+          pending: true,
+          message: `${err.message} Checking whether any order went through. Don't send it again.`,
+        };
+      }
+    }
+  }
+  const where = changeBook(key, (book) => releasePending(book, key));
+  if (where && isDhanMode(mode)) void storeBook(where);
+  if (where && action === "EXIT") rearmGuards(where);
+  return { ok: false, pending: false, message: `Order failed: ${err.message}` };
+}
+
+/** Send one batch under one key. If the answer is lost, legs stay pending and are looked up. */
+async function sendBatch(
+  action: "OPEN" | "EXIT",
+  mode: TradingMode,
+  lotsByLeg: Map<string, number>,
+  build: (legs: StrategyLeg[]) => Parameters<typeof executeOrders>[0]
+): Promise<OrderOutcome> {
+  const key = crypto.randomUUID();
+  const store = useStrategyStore;
+  store.setState(markPending(store.getState(), lotsByLeg, action, key));
+  const workspace = store.getState().workspaceMode;
+  if (isDhanMode(mode)) await storeBook(workspace);
+  const legs = store.getState().legs.filter((l) => l.pending_key === key);
+  try {
+    const result = await executeOrders({ ...build(legs), idempotency_key: key }, key);
+    return settleBatch(key, action, result);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "no answer from the server";
+    if (wasRefused(err)) return refusedOutcome(key, action, mode, err as ApiError);
+    return {
+      ok: false,
+      pending: true,
+      message: `No answer yet (${reason}). Checking whether the order went through. Don't send it again.`,
+    };
+  }
 }
 
 export const useStrategyStore = create<StrategyState>()(
@@ -143,8 +445,11 @@ export const useStrategyStore = create<StrategyState>()(
     dailyMaxLossLimit: null,
     autoSquareOffOnMaxLoss: true,
     maxLossTriggered: false,
+    profitTarget: null,
     lastExecutionNotice: null,
+    noticeTone: "info",
     noticeSeq: 0,
+    requotingLegId: null,
     whatIf: {
       targetSpot: 24350,
       targetDatetimeIso: new Date().toISOString(),
@@ -169,77 +474,91 @@ export const useStrategyStore = create<StrategyState>()(
         maxLossTriggered: false,
       }),
     setAutoSquareOffOnMaxLoss: (autoSquareOffOnMaxLoss) => set({ autoSquareOffOnMaxLoss }),
+    setProfitTarget: (target) =>
+      set({ profitTarget: target !== null && target > 0 ? Math.round(target) : null }),
+
     checkMaxLossCircuitBreaker: (totalPnl) => {
       const cur = get();
-      if (
-        cur.dailyMaxLossLimit === null ||
-        cur.dailyMaxLossLimit <= 0 ||
-        cur.maxLossTriggered ||
-        cur.legs.filter((l) => l.enabled && l.status === "OPEN").length === 0
-      ) {
+      const limit = cur.dailyMaxLossLimit;
+      if (limit === null || limit <= 0 || cur.maxLossTriggered) return;
+      if (totalPnl > -limit || legsToSquareOff(cur.legs).length === 0) return;
+      const loss = `Max loss hit: ₹${Math.abs(totalPnl).toFixed(0)} against your ₹${limit} limit.`;
+      if (!cur.autoSquareOffOnMaxLoss) {
+        set({ maxLossTriggered: true });
+        get().setLastExecutionNotice(`${loss} Auto exit is off, so nothing was closed.`, "err");
         return;
       }
-      if (totalPnl <= -cur.dailyMaxLossLimit) {
-        set((s) => ({
-          maxLossTriggered: true,
-          noticeSeq: s.noticeSeq + 1,
-          lastExecutionNotice: `MAX LOSS BREACHED (₹${Math.abs(totalPnl).toFixed(0)} >= ₹${cur.dailyMaxLossLimit}) — ${cur.autoSquareOffOnMaxLoss ? "Auto Paper Square-Off triggered!" : "Alert active!"}`,
-        }));
-        if (cur.autoSquareOffOnMaxLoss && !cur.isExecuting) {
-          void get().squareOffAll();
+      // Never mark the limit as handled while the exit can't start, or it would not run at all.
+      if (cur.isExecuting || Date.now() < guardRetryAt) return;
+      set({ maxLossTriggered: true });
+      get().setLastExecutionNotice(`${loss} Closing all legs.`, "err");
+      void get()
+        .squareOffAll("Max loss")
+        .then((res) => {
+          if (!res.ok && !res.pending) {
+            guardRetryAt = Date.now() + GUARD_RETRY_MS;
+            set({ maxLossTriggered: false });
+          }
+        });
+    },
+
+    evaluateGuards: () => {
+      const cur = get();
+      if (cur.isExecuting || cur.legs.length === 0) return;
+      const quotes = useMarketStore.getState().activeLegQuotes;
+      // Modelled or stale prices must never close a position that was opened at live prices.
+      const blind = cur.legs.some(
+        (l) =>
+          (isDhanMode(l.placed_mode) || l.placed_mode === "PAPER_LIVE") &&
+          !quotes[l.contract_id]?.is_live
+      );
+      if (blind) return;
+      const pnl = bookPnl(
+        getEffectiveLegs(cur.legs, cur.lotMultiplier),
+        cur.realizedPnl,
+        quotes
+      ).guarded;
+      get().checkMaxLossCircuitBreaker(pnl);
+      if (get().isExecuting || Date.now() < guardRetryAt) return;
+
+      const retryLater = (res: OrderOutcome) => {
+        if (!res.ok && !res.pending) guardRetryAt = Date.now() + GUARD_RETRY_MS;
+      };
+      if (
+        cur.profitTarget !== null &&
+        pnl >= cur.profitTarget &&
+        legsToSquareOff(cur.legs).length > 0
+      ) {
+        targetFired = true;
+        void get().squareOffAll("Profit target").then(retryLater);
+        return;
+      }
+      // Dhan holds the stop and target of its own super orders; paper legs are watched here.
+      const replay = cur.workspaceMode === "simulator";
+      for (const leg of cur.legs) {
+        const watched = leg.placed_mode ? !isDhanMode(leg.placed_mode) : replay && leg.enabled;
+        if (!watched || leg.pending_action || leg.status !== "OPEN") continue;
+        const reason = touchedExit(leg, quotes[leg.contract_id]?.ltp ?? 0);
+        if (reason) {
+          void get().exitLegs([{ legId: leg.leg_id }], { reason }).then(retryLater);
+          return;
         }
       }
     },
+
     setMargin: (margin) => set({ margin }),
     setIsLoadingMargin: (isLoadingMargin) => set({ isLoadingMargin }),
-    setLastExecutionNotice: (lastExecutionNotice) =>
-      set((s) => ({ lastExecutionNotice, noticeSeq: lastExecutionNotice ? s.noticeSeq + 1 : s.noticeSeq })),
-
-    updateOpenLegEntriesFromFills: (fills, lotMultiplierUsed, hasRejected = false) => {
-      const mult = Math.max(1, Math.floor(lotMultiplierUsed));
-      const qtyWeightByCid: Record<string, { num: number; den: number }> = {};
-      for (const f of fills) {
-        if (f.status === "REJECTED" || f.status === "CANCELLED") continue;
-        const px = Number(f.fill_price);
-        if (!Number.isFinite(px) || px <= 0 || f.quantity <= 0) continue;
-        const acc = qtyWeightByCid[f.contract_id] ?? { num: 0, den: 0 };
-        acc.num += px * f.quantity;
-        acc.den += f.quantity;
-        qtyWeightByCid[f.contract_id] = acc;
-      }
-      if (Object.keys(qtyWeightByCid).length === 0) return;
-      set((state) => ({
-        lotMultiplier: hasRejected ? state.lotMultiplier : 1,
-        legs: state.legs.map((l) => {
-          if (l.status !== "OPEN" || !l.enabled) return l;
-          const agg = qtyWeightByCid[l.contract_id];
-          if (!agg || agg.den <= 0) return l;
-          return {
-            ...l,
-            lots: l.lots * mult,
-            entry_price: round2(agg.num / agg.den),
-          };
-        }),
-      }));
-    },
+    setLastExecutionNotice: (lastExecutionNotice, noticeTone = "info") =>
+      set((s) => ({
+        lastExecutionNotice,
+        noticeTone,
+        noticeSeq: lastExecutionNotice ? s.noticeSeq + 1 : s.noticeSeq,
+      })),
 
     switchWorkspaceMode: (fromMode, toMode) => {
       if (fromMode === toMode) return;
       const cur = get();
-      const savedFrom: ModeWorkspaceSnapshot = {
-        strategyId: cur.strategyId,
-        strategyName: cur.strategyName,
-        savedOriginName: cur.savedOriginName,
-        legs: cur.legs,
-        closedLegs: cur.closedLegs,
-        realizedPnl: cur.realizedPnl,
-        lotMultiplier: cur.lotMultiplier,
-        margin: cur.margin,
-        whatIf: cur.whatIf,
-        dailyMaxLossLimit: cur.dailyMaxLossLimit,
-        autoSquareOffOnMaxLoss: cur.autoSquareOffOnMaxLoss,
-        maxLossTriggered: cur.maxLossTriggered,
-      };
+      const savedFrom = snapshotOf(cur);
       const target = cur.workspacesByMode[toMode];
       set({
         workspaceMode: toMode,
@@ -250,6 +569,7 @@ export const useStrategyStore = create<StrategyState>()(
         closedLegs: target.closedLegs,
         realizedPnl: target.realizedPnl,
         lotMultiplier: target.lotMultiplier,
+        profitTarget: target.profitTarget ?? null,
         margin: target.margin,
         whatIf: target.whatIf,
         dailyMaxLossLimit: target.dailyMaxLossLimit,
@@ -296,12 +616,13 @@ export const useStrategyStore = create<StrategyState>()(
       });
     },
 
-    addLeg: (leg) => {
+    addLeg: (rawLeg) => {
+      const leg: StrategyLeg = { ...rawLeg, entry_time: rawLeg.entry_time ?? nowIso() };
       let shouldRefreshQuote = true;
       set((state) => {
         const sameIdx = state.legs.findIndex(
           (l) =>
-            l.status === "OPEN" &&
+            isPlan(l) &&
             l.contract_id === leg.contract_id &&
             l.side === leg.side
         );
@@ -322,7 +643,7 @@ export const useStrategyStore = create<StrategyState>()(
 
         const oppIdx = state.legs.findIndex(
           (l) =>
-            l.status === "OPEN" &&
+            isPlan(l) &&
             l.contract_id === leg.contract_id &&
             l.side !== leg.side
         );
@@ -360,6 +681,7 @@ export const useStrategyStore = create<StrategyState>()(
             lots: flippedLots,
             entry_price: leg.entry_price,
             entry_iv: leg.entry_iv,
+            entry_time: leg.entry_time,
             enabled: true,
           };
           return {
@@ -371,11 +693,18 @@ export const useStrategyStore = create<StrategyState>()(
         return { legs: [...state.legs, leg] };
       });
       if (shouldRefreshQuote) {
-        void useMarketStore.getState().refreshActiveLegQuotes([leg.contract_id]);
+        refreshQuotes([leg.contract_id]);
       }
     },
 
-    replaceWithLegs: (legs, strategyName) => {
+    replaceWithLegs: (incoming, strategyName) => {
+      const legs = incoming.map((l) => ({ ...l, entry_time: l.entry_time ?? nowIso() }));
+      if (holdsDhanWork(get().legs)) {
+        // A preset must never wipe open Dhan positions off the screen: add it beside them.
+        set((state) => ({ legs: [...state.legs, ...legs] }));
+        refreshQuotes(legs.map((l) => l.contract_id));
+        return;
+      }
       const m = useMarketStore.getState();
       set((state) => ({
         strategyId: null,
@@ -393,10 +722,7 @@ export const useStrategyStore = create<StrategyState>()(
           timePinned: false,
         },
       }));
-      const cids = legs.map((l) => l.contract_id);
-      if (cids.length > 0) {
-        void useMarketStore.getState().refreshActiveLegQuotes(cids);
-      }
+      refreshQuotes(legs.map((l) => l.contract_id));
     },
 
     toggleLegEnabled: (legId) =>
@@ -409,12 +735,12 @@ export const useStrategyStore = create<StrategyState>()(
     flipLegSide: (legId) =>
       set((state) => {
         const target = state.legs.find((l) => l.leg_id === legId);
-        if (!target) return state;
+        if (!target || !isPlan(target)) return state;
         const nextSide: OptionSide = target.side === "BUY" ? "SELL" : "BUY";
         const mergeTarget = state.legs.find(
           (l) =>
             l.leg_id !== legId &&
-            l.status === "OPEN" &&
+            isPlan(l) &&
             l.contract_id === target.contract_id &&
             l.side === nextSide
         );
@@ -444,7 +770,7 @@ export const useStrategyStore = create<StrategyState>()(
       const safeLots = Math.max(1, Math.floor(lots));
       set((state) => ({
         legs: state.legs.map((l) =>
-          l.leg_id === legId ? { ...l, lots: safeLots } : l
+          l.leg_id === legId && isPlan(l) ? { ...l, lots: safeLots } : l
         ),
       }));
     },
@@ -460,268 +786,251 @@ export const useStrategyStore = create<StrategyState>()(
         legs: state.legs.filter((l) => l.leg_id !== legId),
       })),
 
-    partialExitLeg: async (legId, lotsToExit, exitPriceOverride) => {
-      const state = get();
-      const leg = state.legs.find((l) => l.leg_id === legId);
-      if (!leg || lotsToExit < 1) return;
-
-      const mult = Math.max(1, state.lotMultiplier);
-      const effectiveOpenLots = leg.lots * mult;
-      const clampedExitLots = Math.min(effectiveOpenLots, Math.floor(lotsToExit));
+    shiftLegStrike: async (legId, direction) => {
+      const leg = get().legs.find((l) => l.leg_id === legId);
+      if (!leg || leg.strike == null || get().requotingLegId) return;
+      if (!isPlan(leg)) {
+        get().setLastExecutionNotice(
+          "This leg is already executed. Exit it first, then add the new strike.",
+          "info"
+        );
+        return;
+      }
       const market = useMarketStore.getState();
-      const risk = useRiskStore.getState();
-      const liveQuote = market.activeLegQuotes[leg.contract_id];
-      const closingSide: OptionSide = leg.side === "BUY" ? "SELL" : "BUY";
+      const inChain =
+        leg.symbol === market.symbol && leg.expiry === market.selectedChainExpiry
+          ? market.strikes
+          : [];
+      const at = inChain.indexOf(leg.strike);
+      const step =
+        market.instruments.find((i) => i.symbol === leg.symbol)?.strike_step ??
+        (leg.symbol === market.symbol ? market.strikeStep : 0);
+      const strike = at >= 0 ? inChain[at + direction] : step ? leg.strike + direction * step : 0;
+      if (!strike) {
+        get().setLastExecutionNotice("No further strike is available on this side.", "info");
+        return;
+      }
+      const parts = leg.contract_id.split(":");
+      const contractId = [...parts.slice(0, 3), String(strike), leg.option_type].join(":");
 
-      const tradingMode =
-        state.workspaceMode === "simulator"
-          ? "SIMULATOR"
-          : risk.executionMode === "DHAN_LIVE" || risk.executionMode === "DHAN_SANDBOX"
-            ? risk.executionMode
-            : market.feedStatus === "LIVE_DHAN"
-              ? "PAPER_LIVE"
-              : "SIMULATOR";
-
-      set({ isExecuting: true });
-      try {
-        const res = await executeOrders({
-          strategy_id: state.strategyId,
-          trading_mode: tradingMode,
-          action: clampedExitLots === effectiveOpenLots ? "SQUARE_OFF_ALL" : "PARTIAL_EXIT",
-          product_type: leg.product_type ?? risk.productType,
-          order_type: risk.orderType,
-          slice_if_frozen: true,
-          as_of: market.asOfIso || null,
-          legs: [
-            {
-              leg_id: leg.leg_id,
-              contract_id: leg.contract_id,
-              side: closingSide,
-              lots: clampedExitLots,
-              lot_size: leg.lot_size,
-              product_type: leg.product_type ?? risk.productType,
-              order_type: risk.orderType,
-              limit_price:
-                exitPriceOverride !== undefined && exitPriceOverride > 0
-                  ? String(exitPriceOverride)
-                  : liveQuote
-                    ? String(liveQuote.ltp)
-                    : String(leg.entry_price),
-              entry_price: String(leg.entry_price),
-            },
-          ],
-        });
-
-        const activeFills = res.fills.filter(
-          (f) => f.status !== "REJECTED" && f.status !== "CANCELLED"
-        );
-        if (res.fills.length > 0 && activeFills.length === 0) {
-          const rejErr = res.fills[0]?.oms_error || "Exit order rejected by broker.";
-          set((cur) => ({
-            isExecuting: false,
-            noticeSeq: cur.noticeSeq + 1,
-            lastExecutionNotice: `Exit failed: ${rejErr}`,
-          }));
-          return;
-        }
-
-        const totalFillQty = activeFills.reduce((sum, f) => sum + f.quantity, 0);
-        const weightedFillPx =
-          totalFillQty > 0
-            ? activeFills.reduce((sum, f) => sum + Number(f.fill_price) * f.quantity, 0) /
-              totalFillQty
-            : (liveQuote?.ltp ?? leg.entry_price);
-        const fillPx = round2(weightedFillPx);
-        const computedDelta = round2(
-          (leg.side === "BUY" ? fillPx - leg.entry_price : leg.entry_price - fillPx) *
-            clampedExitLots *
-            leg.lot_size
-        );
-        const serverDelta = Number(res.realized_pnl_delta);
-        const delta =
-          Number.isFinite(serverDelta) && Math.abs(serverDelta) > 0
-            ? serverDelta
-            : computedDelta;
-
-        const closedRecord: ClosedLegRecord = {
-          leg_id: leg.leg_id,
-          contract_id: leg.contract_id,
-          symbol: leg.symbol as IndexSymbol,
-          expiry: leg.expiry,
-          strike: leg.strike ?? null,
-          option_type: leg.option_type,
-          side: leg.side,
-          lots_closed: clampedExitLots,
-          lot_size: leg.lot_size,
-          entry_price: leg.entry_price,
-          exit_price: fillPx,
-          realized_pnl: delta,
-          closed_at: activeFills[0]?.executed_at ?? new Date().toISOString(),
-        };
-
-        set((cur) => {
-          const remainingEffective = effectiveOpenLots - clampedExitLots;
-          let nextMultiplier = cur.lotMultiplier;
-          let nextLegs: StrategyLeg[];
-
-          if (remainingEffective <= 0) {
-            nextLegs = cur.legs.filter((l) => l.leg_id !== legId);
-          } else if (remainingEffective % mult === 0) {
-            nextLegs = cur.legs.map((l) =>
-              l.leg_id === legId ? { ...l, lots: remainingEffective / mult } : l
-            );
-          } else {
-            // Normalize all open legs to base 1x when partial exit splits a multiplied block unevenly
-            nextMultiplier = 1;
-            nextLegs = cur.legs.map((l) =>
-              l.leg_id === legId
-                ? { ...l, lots: remainingEffective }
-                : { ...l, lots: l.lots * mult }
-            );
-          }
-
-          return {
-            legs: nextLegs,
-            lotMultiplier: nextMultiplier,
-            closedLegs: [closedRecord, ...cur.closedLegs],
-            realizedPnl: round2(cur.realizedPnl + delta),
-            isExecuting: false,
-            noticeSeq: cur.noticeSeq + 1,
-            lastExecutionNotice: `Exited ${clampedExitLots} lot(s) @ ₹${fillPx.toFixed(2)} (${delta >= 0 ? "+" : ""}₹${delta.toFixed(2)})`,
-          };
-        });
-      } catch (err) {
-        set((cur) => ({
-          isExecuting: false,
-          noticeSeq: cur.noticeSeq + 1,
-          lastExecutionNotice:
-            err instanceof Error ? `Exit failed: ${err.message}` : "Partial exit failed",
+      const move = (price: number, iv: number, forward: number) =>
+        set((s) => ({
+          legs: s.legs.map((l) =>
+            l.leg_id === legId && isPlan(l)
+              ? {
+                  ...l,
+                  strike,
+                  contract_id: contractId,
+                  entry_price: price,
+                  entry_iv: quoteIvToDecimal(iv, l.entry_iv ?? 0.14),
+                  entry_time: nowIso(),
+                  forward_at_base: forward > 0 ? forward : l.forward_at_base,
+                  // The old strike's stop and target prices mean nothing here.
+                  stop_loss_price: null,
+                  target_price: null,
+                  trailing_jump: null,
+                }
+              : l
+          ),
         }));
+
+      const row = at >= 0 ? market.rowsByStrike[strike] : undefined;
+      const rowPrice = row ? (leg.option_type === "CE" ? row.ce_ltp : row.pe_ltp) : 0;
+      if (row && rowPrice > 0) {
+        move(rowPrice, leg.option_type === "CE" ? row.ce_iv : row.pe_iv, market.forwardPrice);
+        refreshQuotes([contractId]);
+        return;
+      }
+      set({ requotingLegId: legId });
+      try {
+        const replay = get().workspaceMode === "simulator";
+        const quotes: Record<string, LegQuote> = await getBatchQuotes(
+          [contractId],
+          replay ? market.asOfIso : undefined
+        );
+        const q = quotes[contractId];
+        if (!q || !(q.ltp > 0)) throw new Error("no price");
+        useMarketStore.getState().mergeActiveLegQuotes(quotes);
+        move(q.ltp, q.iv, q.forward_price);
+      } catch {
+        get().setLastExecutionNotice(`No price is available for ${strike} ${leg.option_type}.`, "err");
+      } finally {
+        set({ requotingLegId: null });
       }
     },
 
-    squareOffAll: async () => {
+    placePlans: async (opts) => {
       const state = get();
-      const mult = Math.max(1, state.lotMultiplier);
-      const openLegs = state.legs.filter((l) => l.status === "OPEN" && l.enabled);
-      if (openLegs.length === 0) return;
+      if (state.isExecuting) return BUSY;
+      const risk = useRiskStore.getState();
+      const market = useMarketStore.getState();
+      const mode: TradingMode =
+        state.workspaceMode === "builder" && isDhanMode(risk.executionMode)
+          ? risk.executionMode
+          : paperMode(state.workspaceMode);
+      const plans = getEffectiveLegs(state.legs, state.lotMultiplier).filter(
+        (l) => isPlan(l) && l.enabled && l.status === "OPEN"
+      );
+      if (plans.length === 0) {
+        const message = "Nothing to place: every ticked leg is already executed.";
+        get().setLastExecutionNotice(message, "info");
+        return { ok: false, pending: false, message };
+      }
+      const dhan = isDhanMode(mode);
+      set({
+        isExecuting: true,
+        legs: getEffectiveLegs(state.legs, state.lotMultiplier),
+        lotMultiplier: 1,
+      });
+      try {
+        const res = await sendBatch(
+          "OPEN",
+          mode,
+          new Map(plans.map((l) => [l.leg_id, l.lots])),
+          (legs) => ({
+            strategy_id: get().strategyId,
+            trading_mode: mode,
+            action: "OPEN_LEGS",
+            product_type: risk.productType,
+            order_type: dhan ? risk.orderType : "MARKET",
+            limit_buffer_ticks: dhan ? risk.limitBufferTicks : null,
+            slice_if_frozen: true,
+            as_of: market.asOfIso || null,
+            legs: legs.map((l) => {
+              const limit =
+                opts?.limitPrices?.[l.leg_id] ??
+                // Replay fills at the price on screen; live paper fills at the real bid or ask.
+                (mode === "SIMULATOR"
+                  ? (market.activeLegQuotes[l.contract_id]?.ltp ?? l.entry_price)
+                  : null);
+              return {
+                leg_id: l.leg_id,
+                contract_id: l.contract_id,
+                side: l.side,
+                lots: l.pending_lots ?? l.lots,
+                lot_size: l.lot_size,
+                product_type: dhan ? risk.productType : (l.product_type ?? risk.productType),
+                order_type: dhan ? risk.orderType : "MARKET",
+                limit_price: dhan && risk.orderType === "MARKET" ? null : limit,
+                entry_price: l.entry_price,
+                target_price: dhan ? l.target_price : null,
+                stop_loss_price: dhan ? l.stop_loss_price : null,
+                trailing_jump: dhan ? l.trailing_jump : null,
+              };
+            }),
+          })
+        );
+        get().setLastExecutionNotice(res.message, res.pending ? "info" : res.ok ? "ok" : "err");
+        return res;
+      } finally {
+        set({ isExecuting: false });
+      }
+    },
 
+    exitLegs: async (requests, opts) => {
+      if (get().isExecuting) return BUSY;
+      const start = get();
+      const legs = getEffectiveLegs(start.legs, start.lotMultiplier);
+      const groups = new Map<TradingMode, Map<string, number>>();
+      for (const { legId, lots } of requests) {
+        const leg = legs.find((l) => l.leg_id === legId);
+        if (!leg || leg.pending_action || leg.status !== "OPEN") continue;
+        // An exit goes where the leg was opened, whatever mode the screen is in now.
+        const mode: TradingMode =
+          start.workspaceMode === "simulator"
+            ? "SIMULATOR"
+            : isDhanMode(leg.placed_mode)
+              ? (leg.placed_mode as TradingMode)
+              : paperMode(start.workspaceMode);
+        const group = groups.get(mode) ?? new Map<string, number>();
+        group.set(legId, Math.min(leg.lots, Math.max(1, Math.floor(lots ?? leg.lots))));
+        groups.set(mode, group);
+      }
+      if (groups.size === 0) {
+        return { ok: false, pending: false, message: "There is nothing to exit." };
+      }
+
+      set({ isExecuting: true, legs, lotMultiplier: 1 });
       const market = useMarketStore.getState();
       const risk = useRiskStore.getState();
-      const tradingMode =
-        state.workspaceMode === "simulator"
-          ? "SIMULATOR"
-          : risk.executionMode === "DHAN_LIVE" || risk.executionMode === "DHAN_SANDBOX"
-            ? risk.executionMode
-            : market.feedStatus === "LIVE_DHAN"
-              ? "PAPER_LIVE"
-              : "SIMULATOR";
-      set({ isExecuting: true });
+      const outcomes: OrderOutcome[] = [];
       try {
-        const res = await executeOrders({
-          strategy_id: state.strategyId,
-          trading_mode: tradingMode,
-          action: "SQUARE_OFF_ALL",
-          product_type: risk.productType,
-          order_type: risk.orderType,
-          slice_if_frozen: true,
-          as_of: market.asOfIso || null,
-          legs: openLegs.map((leg) => {
-            const q = market.activeLegQuotes[leg.contract_id];
-            return {
-              leg_id: leg.leg_id,
-              contract_id: leg.contract_id,
-              side: (leg.side === "BUY" ? "SELL" : "BUY") as OptionSide,
-              lots: leg.lots * mult,
-              lot_size: leg.lot_size,
-              product_type: leg.product_type ?? risk.productType,
-              order_type: risk.orderType,
-              limit_price: q ? String(q.ltp) : String(leg.entry_price),
-              entry_price: String(leg.entry_price),
-            };
-          }),
-        });
-
-        const nowIso = new Date().toISOString();
-        const closedIds = new Set<string>();
-        const rejectedLabels: string[] = [];
-        const newClosed: ClosedLegRecord[] = [];
-        let computedDeltaTotal = 0;
-
-        for (const leg of openLegs) {
-          const legFills = res.fills.filter((f) => f.contract_id === leg.contract_id);
-          const goodFills = legFills.filter(
-            (f) => f.status !== "REJECTED" && f.status !== "CANCELLED"
+        for (const [mode, lotsByLeg] of groups) {
+          const whole = legs.every(
+            (l) => !lotsByLeg.has(l.leg_id) || lotsByLeg.get(l.leg_id) === l.lots
           );
-          if (legFills.length > 0 && goodFills.length === 0) {
-            rejectedLabels.push(
-              `${leg.strike ?? leg.symbol} ${leg.option_type} (${legFills[0].oms_error || legFills[0].status})`
-            );
-            continue;
-          }
-          closedIds.add(leg.leg_id);
-          const totalQty = goodFills.reduce((s, f) => s + f.quantity, 0);
-          const exitPx =
-            totalQty > 0
-              ? round2(
-                  goodFills.reduce((s, f) => s + Number(f.fill_price) * f.quantity, 0) /
-                    totalQty
-                )
-              : (market.activeLegQuotes[leg.contract_id]?.ltp ?? leg.entry_price);
-          const effLots = leg.lots * mult;
-          const qty = effLots * leg.lot_size;
-          const legPnl = round2(
-            leg.side === "BUY"
-              ? (exitPx - leg.entry_price) * qty
-              : (leg.entry_price - exitPx) * qty
+          outcomes.push(
+            await sendBatch("EXIT", mode, lotsByLeg, (batch) =>
+              buildExitRequest(batch, {
+                strategyId: get().strategyId,
+                mode,
+                whole,
+                asOf: market.asOfIso || null,
+                orderType: risk.orderType,
+                productType: risk.productType,
+                quotes: market.activeLegQuotes,
+                price: opts?.price,
+              })
+            )
           );
-          computedDeltaTotal += legPnl;
-          newClosed.push({
-            leg_id: leg.leg_id,
-            contract_id: leg.contract_id,
-            symbol: leg.symbol as IndexSymbol,
-            expiry: leg.expiry,
-            strike: leg.strike ?? null,
-            option_type: leg.option_type,
-            side: leg.side,
-            lots_closed: effLots,
-            lot_size: leg.lot_size,
-            entry_price: leg.entry_price,
-            exit_price: exitPx,
-            realized_pnl: legPnl,
-            closed_at: goodFills[0]?.executed_at ?? nowIso,
-          });
         }
+      } finally {
+        set((s) => ({ isExecuting: false, margin: s.legs.length === 0 ? null : s.margin }));
+      }
+      const res: OrderOutcome = {
+        ok: outcomes.every((o) => o.ok),
+        pending: outcomes.some((o) => o.pending),
+        message:
+          (opts?.reason ? `${opts.reason}: ` : "") + outcomes.map((o) => o.message).join(" · "),
+      };
+      get().setLastExecutionNotice(res.message, res.pending ? "info" : res.ok ? "ok" : "err");
+      return res;
+    },
 
-        const serverDelta = Number(res.realized_pnl_delta);
-        const delta =
-          Number.isFinite(serverDelta) && Math.abs(serverDelta) > 0
-            ? serverDelta
-            : round2(computedDeltaTotal);
+    partialExitLeg: (legId, lotsToExit, exitPriceOverride) =>
+      get().exitLegs(
+        [{ legId, lots: lotsToExit }],
+        exitPriceOverride && exitPriceOverride > 0 ? { price: exitPriceOverride } : undefined
+      ),
 
-        set((cur) => {
-          const remainingLegs = cur.legs.filter((l) => !closedIds.has(l.leg_id));
-          return {
-            legs: remainingLegs,
-            lotMultiplier: remainingLegs.length === 0 ? 1 : cur.lotMultiplier,
-            closedLegs: [...newClosed, ...cur.closedLegs],
-            realizedPnl: round2(cur.realizedPnl + delta),
-            isExecuting: false,
-            margin: remainingLegs.length === 0 ? null : cur.margin,
-            noticeSeq: cur.noticeSeq + 1,
-            lastExecutionNotice:
-              rejectedLabels.length > 0
-                ? `Square-off partial/rejected: ${rejectedLabels.join("; ")}`
-                : `Squared off ${newClosed.length} leg(s) · Realized ${delta >= 0 ? "+" : ""}₹${delta.toFixed(2)}`,
-          };
-        });
-      } catch (err) {
-        set((cur) => ({
-          isExecuting: false,
-          noticeSeq: cur.noticeSeq + 1,
-          lastExecutionNotice:
-            err instanceof Error ? `Square-off failed: ${err.message}` : "Square-off failed",
-        }));
+    squareOffAll: (reason) =>
+      get().exitLegs(
+        legsToSquareOff(get().legs).map((l) => ({ legId: l.leg_id })),
+        { reason }
+      ),
+
+    syncPendingOrders: async () => {
+      // While a batch is being sent, its own answer settles it.
+      if (isSyncing || get().isExecuting) return;
+      isSyncing = true;
+      try {
+        for (const ws of Object.values(currentWorkspaces())) {
+          for (const key of pendingKeys(ws.legs)) {
+            const action = ws.legs.find((l) => l.pending_key === key)?.pending_action ?? "OPEN";
+            try {
+              const res = settleBatch(key, action, await getOrderBatch(key));
+              if (!res.pending) get().setLastExecutionNotice(res.message, res.ok ? "ok" : "err");
+            } catch (err) {
+              if (!(err instanceof ApiError) || err.status !== 404) continue;
+              const since = missingSince.get(key) ?? Date.now();
+              missingSince.set(key, since);
+              // Allow for a request still held up on a waking server before giving up on it.
+              if (Date.now() - since < LOST_ORDER_GRACE_MS) continue;
+              missingSince.delete(key);
+              const where = changeBook(key, (book) => releasePending(book, key));
+              if (where) void storeBook(where);
+              if (where && action === "EXIT") rearmGuards(where);
+              get().setLastExecutionNotice(
+                action === "EXIT"
+                  ? "The exit never reached the server. The position is still open."
+                  : "The order never reached the server. Nothing was placed.",
+                "err"
+              );
+            }
+          }
+        }
+      } finally {
+        isSyncing = false;
       }
     },
 
@@ -735,6 +1044,7 @@ export const useStrategyStore = create<StrategyState>()(
         realizedPnl: 0,
         lotMultiplier: 1,
         margin: null,
+        profitTarget: null,
         maxLossTriggered: false,
         lastExecutionNotice: null,
       }),
@@ -756,6 +1066,7 @@ export const useStrategyStore = create<StrategyState>()(
         exit_price: ev.settlement_price,
         realized_pnl: ev.realized_pnl,
         closed_at: ev.settled_at,
+        entry_time: get().legs.find((l) => l.leg_id === ev.leg_id)?.entry_time ?? null,
       }));
       set((cur) => ({
         legs: cur.legs.filter((l) => !settledIds.has(l.leg_id)),
@@ -763,11 +1074,30 @@ export const useStrategyStore = create<StrategyState>()(
         realizedPnl: round2(cur.realizedPnl + realizedDelta),
         lotMultiplier: cur.legs.every((l) => settledIds.has(l.leg_id)) ? 1 : cur.lotMultiplier,
         noticeSeq: cur.noticeSeq + 1,
+        noticeTone: "ok",
         lastExecutionNotice: `Auto-settled ${events.length} expired leg(s) at 15:30 IST · Realized ${realizedDelta >= 0 ? "+" : ""}₹${realizedDelta.toFixed(2)}`,
       }));
     },
 
     loadSavedStrategy: (saved) => {
+      const cur = get();
+      if (saved.id === cur.strategyId && holdsDhanWork(cur.legs)) {
+        // What is on screen is newer than any stored copy.
+        cur.setLastExecutionNotice(`"${saved.name}" is already open.`, "info");
+        return true;
+      }
+      if (saved.id !== cur.strategyId) {
+        const unsettled = cur.legs.some((l) => l.pending_action);
+        if (unsettled || (!cur.strategyId && holdsDhanWork(cur.legs))) {
+          cur.setLastExecutionNotice(
+            unsettled
+              ? "An order is still being confirmed. Wait for it before opening another strategy."
+              : "Save this strategy first: it holds positions placed at Dhan.",
+            "err"
+          );
+          return false;
+        }
+      }
       const metaMult = Number(
         (saved.metadata as Record<string, unknown> | undefined)?.lot_multiplier ?? 1
       );
@@ -779,16 +1109,32 @@ export const useStrategyStore = create<StrategyState>()(
         closedLegs: saved.closed_legs ?? [],
         realizedPnl: Number(saved.realized_pnl ?? 0),
         lotMultiplier: Number.isFinite(metaMult) && metaMult >= 1 ? Math.floor(metaMult) : 1,
+        profitTarget: null,
+        maxLossTriggered: false,
         noticeSeq: state.noticeSeq + 1,
+        noticeTone: "ok",
         lastExecutionNotice: `Loaded "${saved.name}"`,
       }));
       const market = useMarketStore.getState();
       if (saved.symbol && saved.symbol !== market.symbol) {
         void market.loadChain(saved.symbol);
       }
-      const cids = (saved.legs ?? []).map((l) => l.contract_id);
-      if (cids.length > 0) {
-        void useMarketStore.getState().refreshActiveLegQuotes(cids);
+      refreshQuotes((saved.legs ?? []).map((l) => l.contract_id));
+      return true;
+    },
+
+    openSavedStrategy: async (id) => {
+      const cur = get();
+      try {
+        if (id !== cur.strategyId && unstored.has(cur.workspaceMode)) {
+          await storeBook(cur.workspaceMode);
+          if (unstored.has(cur.workspaceMode)) throw new Error("your open trades aren't saved yet");
+        }
+        return get().loadSavedStrategy(await getStrategy(id));
+      } catch (err) {
+        const why = err instanceof Error ? err.message : "no answer from the server";
+        get().setLastExecutionNotice(`Could not open that strategy: ${why}.`, "err");
+        return false;
       }
     },
   }))

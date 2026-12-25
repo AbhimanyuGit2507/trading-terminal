@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRiskStore } from "@/stores/riskStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 
@@ -18,33 +18,34 @@ export function ToastViewport() {
   const noticeSeq = useStrategyStore((s) => s.noticeSeq);
   const riskError = useRiskStore((s) => s.lastRiskError);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+
+  const show = useCallback((text: string, tone: ToastItem["tone"]) => {
+    const id = nextToastId++;
+    setToasts((prev) => [...prev.slice(-2), { id, text, tone }]);
+    // Problems stay long enough to read; they matter more than confirmations.
+    const timer = setTimeout(
+      () => {
+        timers.current.delete(timer);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      },
+      tone === "err" ? 12_000 : 4_500
+    );
+    timers.current.add(timer);
+  }, []);
 
   useEffect(() => {
-    if (!notice) return;
-    const low = notice.toLowerCase();
-    const tone: ToastItem["tone"] =
-      low.includes("failed") || low.includes("error") || low.includes("breached") || low.includes("rejected")
-        ? "err"
-        : low.includes("saved") || low.includes("executed") || low.includes("rolled") || low.includes("submitted") || low.includes("squared") || low.includes("exited")
-          ? "ok"
-          : "info";
-    const id = nextToastId++;
-    setToasts((prev) => [...prev.slice(-2), { id, text: notice, tone }]);
-    const timer = setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
-    return () => clearTimeout(timer);
-  }, [notice, noticeSeq]);
+    const active = timers.current;
+    return () => active.forEach(clearTimeout);
+  }, []);
 
   useEffect(() => {
-    if (!riskError) return;
-    const id = nextToastId++;
-    setToasts((prev) => [...prev.slice(-2), { id, text: riskError, tone: "err" }]);
-    const timer = setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
-    return () => clearTimeout(timer);
-  }, [riskError]);
+    if (notice) show(notice, useStrategyStore.getState().noticeTone);
+  }, [notice, noticeSeq, show]);
+
+  useEffect(() => {
+    if (riskError) show(riskError, "err");
+  }, [riskError, show]);
 
   if (toasts.length === 0) return null;
 

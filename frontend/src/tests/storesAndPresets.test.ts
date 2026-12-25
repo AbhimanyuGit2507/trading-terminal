@@ -8,6 +8,7 @@ function makeMockChain(expiry: string, basePrice = 150): OptionChainSnapshot {
   const strikes = [24150, 24200, 24250, 24300, 24350, 24400, 24450, 24500, 24550, 24600, 24650];
   return {
     feed_status: "MOCK_FALLBACK",
+    data_quality: "REAL",
     symbol: "NIFTY",
     exchange: "NSE_FNO",
     expiry,
@@ -75,6 +76,7 @@ function makeMockChain(expiry: string, basePrice = 150): OptionChainSnapshot {
       pe_vega: 14,
       pe_oi: 1400000,
       pe_oi_change: 18000,
+      is_modelled: false,
     })),
   };
 }
@@ -126,12 +128,14 @@ describe("Presets and Multi-Expiry Zustand Store", () => {
         vega: 28,
         forward_price: 24490,
         updated_at: "2026-11-25T10:00:00+05:30",
+        is_live: true,
       },
     });
 
     market.applyTickFrame({
       type: "tick",
       feed_status: "MOCK_FALLBACK",
+      data_quality: "REAL",
       symbol: "NIFTY",
       chain_expiry: "2026-12-01",
       as_of: "2026-11-25T10:01:00+05:30",
@@ -157,6 +161,7 @@ describe("Presets and Multi-Expiry Zustand Store", () => {
           vega: 28,
           forward_price: 24505,
           updated_at: "2026-11-25T10:01:00+05:30",
+          is_live: true,
         },
       },
       message: null,

@@ -41,6 +41,7 @@ import {
   timeToExpiryYears,
   type QuantLeg,
 } from "@/lib/quant";
+import { bookPnl } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
 import { type PayoffRightTab, useUiStore } from "@/stores/uiStore";
@@ -67,10 +68,11 @@ function toQuantLeg(
         ? quoteIvToDecimal(activeQuote.iv, safeLegIv)
         : safeLegIv,
     strike: leg.strike ?? null,
+    // The curve starts from now, so use today's forward, not the one from when the leg was added.
     forward_at_base:
-      leg.forward_at_base != null && leg.forward_at_base > 0
-        ? leg.forward_at_base
-        : activeQuote?.forward_price ?? spot,
+      activeQuote?.forward_price != null && activeQuote.forward_price > 0
+        ? activeQuote.forward_price
+        : leg.forward_at_base || spot,
     current_price:
       activeQuote?.ltp != null && activeQuote.ltp > 0
         ? activeQuote.ltp
@@ -165,8 +167,9 @@ export function PayoffPanel() {
   const [subError, setSubError] = useState<string | null>(null);
 
   const effectiveLegs = useMemo(
-    () => getEffectiveLegs(legs, lotMultiplier),
-    [legs, lotMultiplier]
+    // One index at a time: a NIFTY leg can't be drawn against BANKNIFTY's price.
+    () => getEffectiveLegs(legs, lotMultiplier).filter((l) => l.symbol === symbol),
+    [legs, lotMultiplier, symbol]
   );
 
   const activeOpenLegs = useMemo(
@@ -190,6 +193,7 @@ export function PayoffPanel() {
 
   const forwardPrice = useMarketStore((s) => s.forwardPrice);
   const futuresPrice = useMarketStore((s) => s.futuresPrice);
+  const futuresContractId = useMarketStore((s) => s.futuresContractId);
 
   const resolveLegQuote = useCallback(
     (l: StrategyLeg) => {
@@ -199,7 +203,7 @@ export function PayoffPanel() {
         const fut = futuresPrice > 0 ? futuresPrice : l.forward_at_base ?? spot;
         return {
           iv: 0,
-          ltp: l.entry_price,
+          ltp: l.contract_id === futuresContractId ? fut : l.entry_price,
           forward_price: fut,
         };
       }
@@ -215,7 +219,7 @@ export function PayoffPanel() {
       }
       return undefined;
     },
-    [activeLegQuotes, selectedChainExpiry, rowsByStrike, forwardPrice, futuresPrice, spot]
+    [activeLegQuotes, selectedChainExpiry, rowsByStrike, forwardPrice, futuresPrice, futuresContractId, spot]
   );
 
   const quantLegs = useMemo(
@@ -304,29 +308,25 @@ export function PayoffPanel() {
 
   const greeksBreakdown = useMemo(() => {
     if (rightTab !== "greeks" || activeOpenLegs.length === 0) return null;
-    const baseQuantLegs = legs.map((l) =>
-      toQuantLeg(l, effectiveSpot, resolveLegQuote(l))
-    );
+    // These already carry their real size, so nothing is multiplied again.
     return computeLegGreeksBreakdown({
       spot: effectiveSpot,
       targetSpot: effectiveTargetSpot,
-      legs: baseQuantLegs,
+      legs: quantLegs,
       baseDtIso,
       targetDtIso: clampedTargetDtIso,
       ivShiftPct: whatIf.ivShiftPct,
-      lotMultiplier,
+      lotMultiplier: 1,
     });
   }, [
     rightTab,
     activeOpenLegs.length,
-    legs,
+    quantLegs,
     effectiveSpot,
     effectiveTargetSpot,
-    resolveLegQuote,
     clampedTargetDtIso,
     whatIf.ivShiftPct,
     baseDtIso,
-    lotMultiplier,
   ]);
 
   // Margin hydration from backend analytics engine (bucketed against 100ms WS tick starvation)
@@ -1552,7 +1552,15 @@ export function PayoffPanel() {
         pnlUnit={pnlUnit}
         primaryLotSize={primaryLotSize}
         hasOpenLegs={activeOpenLegs.length > 0}
+        livePnl={bookPnl(effectiveLegs, realizedPnl, activeLegQuotes).total}
+        isWhatIf={whatIf.spotPinned || whatIf.timePinned || whatIf.ivShiftPct !== 0}
       />
+      {effectiveLegs.length < legs.length && (
+        <p className="shrink-0 border-b border-slate-800 bg-amber-950/40 px-2.5 py-1 text-[11px] text-amber-200">
+          Only {symbol} legs are drawn here. {legs.length - effectiveLegs.length} leg(s) of another
+          index are left out.
+        </p>
+      )}
 
       {/* Main Content Area */}
       {rightTab === "graph" && (
@@ -1589,7 +1597,7 @@ export function PayoffPanel() {
             spot={effectiveSpot}
             targetSpot={effectiveTargetSpot}
             targetDatetimeIso={clampedTargetDtIso}
-            baseDatetimeIso={baseDtIso}
+            baseDatetimeIso={asOfIso}
             nearestExpiry={nearestExpiry}
             ivShiftPct={whatIf.ivShiftPct}
             onChangeTargetSpot={(nextSpot) => setWhatIf({ targetSpot: nextSpot })}

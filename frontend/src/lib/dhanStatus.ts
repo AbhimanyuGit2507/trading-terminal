@@ -27,7 +27,17 @@ export function formatDhanPill(
     return {
       label: `Dhan Live (${timeSuffix})`,
       tone: wsStatus === "connected" ? "emerald" : "amber",
-      title: `DhanHQ v2.5 Live Paper Mode${accountLabel} — WS ${wsStatus}. Click to manage token.`,
+      title: `Live Dhan prices${accountLabel} — WS ${wsStatus}. Click to manage token.`,
+    };
+  }
+
+  if (effectiveMode === "DATA_API_BLOCKED") {
+    return {
+      label: "Dhan: Prices Off",
+      tone: "amber",
+      title:
+        dhanStatus?.message ??
+        "Your Dhan token works, but Dhan refused live prices for this account. Click for details.",
     };
   }
 

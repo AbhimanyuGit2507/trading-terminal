@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { ExecutionMode, IndexSymbol } from "@/lib/api/types";
 import { formatDhanPill } from "@/lib/dhanStatus";
+import { getIstDateStr } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -29,6 +30,7 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
   { key: "portfolio", label: "Portfolio" },
   { key: "option_chain", label: "Option Chain" },
   { key: "charts", label: "Charts" },
+  { key: "automation", label: "Automation" },
 ];
 
 export function TopBar() {
@@ -77,23 +79,27 @@ export function TopBar() {
   const isKillArmed = useRiskStore((s) => s.isKillArmed);
   const isTriggeringKill = useRiskStore((s) => s.isTriggeringKill);
   const requestModeSwitch = useRiskStore((s) => s.requestModeSwitch);
-  const setExecutionModeLocal = useRiskStore((s) => s.setExecutionModeLocal);
   const armOrTriggerKillSwitch = useRiskStore((s) => s.armOrTriggerKillSwitch);
 
   const handleSymbolChange = async (nextSym: IndexSymbol) => {
     if (nextSym === symbol) return;
     if (navMode === "simulator" || simMode === "simulator") {
-      useMarketStore.setState({ symbol: nextSym });
+      // The old index's expiry means nothing for the new one.
+      useMarketStore.setState({ symbol: nextSym, selectedChainExpiry: "" });
       const dates = await loadAvailableDates(nextSym);
-      if (dates.length > 0) {
-        await jumpToDateTime(`${dates[dates.length - 1]}T09:20:00+05:30`);
-      } else {
-        await loadChain(nextSym);
-      }
+      const sameMoment = dates.includes(getIstDateStr(simDatetimeIso)) ? simDatetimeIso : null;
+      const target =
+        sameMoment ??
+        (dates.length > 0 ? `${dates[dates.length - 1]}T09:20:00+05:30` : simDatetimeIso);
+      if (target) await jumpToDateTime(target);
       return;
     }
-    const snap = await loadChain(nextSym, undefined, undefined);
-    resetWhatIf(snap.spot, snap.as_of);
+    try {
+      const snap = await loadChain(nextSym, undefined, undefined);
+      resetWhatIf(snap.spot, snap.as_of);
+    } catch {
+      // loadChain already shows the error above the workspace
+    }
   };
 
   const handleNavClick = async (nextNav: NavMode) => {
@@ -120,7 +126,7 @@ export function TopBar() {
   };
 
   const handleExecModeClick = async (next: ExecutionMode) => {
-    if (next !== "PAPER_LIVE" && !dhanStatus?.connected && feedStatus !== "LIVE_DHAN") {
+    if (next !== "PAPER_LIVE" && !dhanStatus?.connected && !dhanStatus?.trading_ready) {
       setLastExecutionNotice(
         `Connect your DhanHQ Client ID & daily token first to switch to ${
           next === "DHAN_LIVE" ? "Live" : "Sandbox"
@@ -139,7 +145,8 @@ export function TopBar() {
         res.error ??
           (next === "PAPER_LIVE"
             ? "Unable to switch backend execution mode to Paper."
-            : "Connect DhanHQ token before switching to Sandbox.")
+            : "Connect DhanHQ token before switching to Sandbox."),
+        "err"
       );
       if (next !== "PAPER_LIVE") {
         setActiveDrawer("dhan");
@@ -150,11 +157,25 @@ export function TopBar() {
   const handleKillSwitchClick = async () => {
     const res = await armOrTriggerKillSwitch("Manual KILL SWITCH clicked from TopBar");
     if (res.triggered) {
-      setLastExecutionNotice(
-        `KILL SWITCH EXECUTED: Cancelled ${res.triggered.cancelled_orders} order(s), exited ${res.triggered.exited_positions} position batch(es), ${res.triggered.fallback_exits} fallback market exit(s).`
-      );
+      const t = res.triggered;
+      // When something is still open, the risk store already shows the red warning.
+      if (t.flat) {
+        setLastExecutionNotice(
+          `Kill switch done: all positions closed, ${t.cancelled_orders} order(s) cancelled. New orders are blocked.`,
+          "ok"
+        );
+      } else if ((t.environments ?? []).length === 0) {
+        setLastExecutionNotice(
+          "Kill switch is on: new orders are blocked. This app has placed no live orders, so your Dhan account was not touched.",
+          "info"
+        );
+      }
+      void useStrategyStore.getState().syncPendingOrders();
     } else if (res.error) {
-      setLastExecutionNotice(`Kill switch error: ${res.error}`);
+      setLastExecutionNotice(
+        `Kill switch failed: ${res.error}. Close your positions in the Dhan app now.`,
+        "err"
+      );
     }
   };
 
@@ -185,7 +206,7 @@ export function TopBar() {
             </div>
           </div>
 
-          {/* 5 Core StockMock Navigation Modes */}
+          {/* Primary Platform Modes */}
           <nav
             aria-label="Primary Platform Modes"
             className="relative flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-0.5"
@@ -252,31 +273,33 @@ export function TopBar() {
             })}
           </nav>
 
-          {/* Index / Stock Selector */}
-          <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
-            {SYMBOLS.map((sym) => {
-              const active = sym === symbol;
-              return (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => void handleSymbolChange(sym)}
-                  className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
-                    active
-                      ? "bg-blue-600 text-white shadow-sm"
-                      : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                  }`}
-                >
-                  {sym}
-                </button>
-              );
-            })}
-          </div>
+          {/* Index / Stock Selector (Automation is NIFTY only) */}
+          {navMode !== "automation" && (
+            <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
+              {SYMBOLS.map((sym) => {
+                const active = sym === symbol;
+                return (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => void handleSymbolChange(sym)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                      active
+                        ? "bg-blue-600 text-white shadow-sm"
+                        : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                    }`}
+                  >
+                    {sym}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Right: Execution Environment + Kill Switch + Saved + Orders + Dhan Token */}
         <div className="flex flex-wrap items-center gap-2">
-          {navMode !== "backtest" && navMode !== "simulator" && (
+          {navMode !== "backtest" && navMode !== "simulator" && navMode !== "automation" && (
             <div
               className="flex items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5"
               role="group"
@@ -391,6 +414,17 @@ export function TopBar() {
           </button>
         </div>
       </div>
+
+      {(riskState?.exit_incomplete || riskState?.breaker_error) && (
+        <div
+          role="alert"
+          className="border-t border-rose-500 bg-rose-700 px-4 py-1.5 text-xs font-semibold text-white"
+        >
+          {riskState.exit_incomplete
+            ? "The emergency exit has not finished. Some positions may still be open. The server keeps retrying; check the Dhan app now."
+            : `Loss protection can't check your Dhan account right now: ${riskState.breaker_error}`}
+        </div>
+      )}
     </header>
   );
 }

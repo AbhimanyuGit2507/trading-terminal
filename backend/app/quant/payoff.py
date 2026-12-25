@@ -276,6 +276,7 @@ def evaluate_payoff(
                 side=leg.side,
                 option_type=leg.option_type,
                 exchange=leg.exchange,
+                on_date=base_dt.date(),
             ).total
 
     net_offset = realized_pnl - charges
@@ -313,7 +314,8 @@ def evaluate_payoff(
     nearest_expiry = min(leg.expiry for leg in active_legs)
     nearest_exp_dt = expiry_settlement_datetime(nearest_expiry)
     max_t = max(time_to_expiry_years(base_dt, leg.expiry) for leg in active_legs)
-    nearest_t = max(time_to_expiry_years(base_dt, nearest_expiry), 1.0 / 365.0)
+    # On expiry day only hours are left; one minute is the floor, not a whole day.
+    nearest_t = max(time_to_expiry_years(base_dt, nearest_expiry), 1.0 / (365.0 * 24.0 * 60.0))
 
     grid = _build_spot_grid(spot, active_legs, atm_iv, max_t)
 

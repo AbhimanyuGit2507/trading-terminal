@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "StockMock Indian F&O Terminal API",
+    "title": "TradeFastly Indian F&O Terminal API",
     "version": "0.2.0"
   },
   "paths": {
@@ -333,6 +333,264 @@
         }
       }
     },
+    "/api/v1/automation/history": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "History Status",
+        "operationId": "history_status_api_v1_automation_history_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EodHistoryStatusSchema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/history/download": {
+      "post": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Download History",
+        "description": "Fetch every missing day since 2021 from NSE's free daily files.",
+        "operationId": "download_history_api_v1_automation_history_download_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EodHistoryStatusSchema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/condor/test": {
+      "post": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Condor Test",
+        "operationId": "condor_test_api_v1_automation_condor_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CondorTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CondorTestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/sell-check": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Sell Check",
+        "description": "Compare what options charge for movement with how much NIFTY has really been moving.",
+        "operationId": "sell_check_api_v1_automation_sell_check_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SellCheckSchema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/paper": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "List Paper Rules",
+        "operationId": "list_paper_rules_api_v1_automation_paper_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PaperRuleSchema"
+                  },
+                  "type": "array",
+                  "title": "Response List Paper Rules Api V1 Automation Paper Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Start Paper Rule",
+        "operationId": "start_paper_rule_api_v1_automation_paper_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperRuleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperRuleSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/paper/{rule_id}": {
+      "patch": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Update Paper Rule",
+        "description": "Pause or resume. A paused rule opens nothing new; its open trade still runs to its exit.",
+        "operationId": "update_paper_rule_api_v1_automation_paper__rule_id__patch",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperRuleUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperRuleSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Delete Paper Rule",
+        "operationId": "delete_paper_rule_api_v1_automation_paper__rule_id__delete",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/backtest/run": {
       "post": {
         "tags": [
@@ -380,7 +638,7 @@
           "charts"
         ],
         "summary": "Get Rolling Straddle",
-        "description": "Compute minute-by-minute ATM Combined Straddle Premium + Spot + VWAP from real Parquet.",
+        "description": "Compute minute-by-minute ATM Combined Straddle Premium + Spot + VWAP from real Parquet or live intraday.",
         "operationId": "get_rolling_straddle_api_v1_charts_rolling_straddle_get",
         "parameters": [
           {
@@ -620,6 +878,50 @@
         }
       }
     },
+    "/api/v1/orders/batch/{idempotency_key}": {
+      "get": {
+        "tags": [
+          "orders"
+        ],
+        "summary": "Get Order Batch",
+        "description": "Where every leg sent under one key stands now. 404 means the server never received it.",
+        "operationId": "get_order_batch_api_v1_orders_batch__idempotency_key__get",
+        "parameters": [
+          {
+            "name": "idempotency_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Idempotency Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionResultSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orders": {
       "get": {
         "tags": [
@@ -678,6 +980,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 10000,
               "minimum": 0,
               "default": 0,
               "title": "Offset"
@@ -1077,6 +1380,92 @@
         }
       }
     },
+    "/api/v1/simulator/ingest/start": {
+      "post": {
+        "tags": [
+          "simulator"
+        ],
+        "summary": "Start Ingest Job",
+        "description": "Start a background multi-month/multi-year historical ingestion job (non-blocking).",
+        "operationId": "start_ingest_job_api_v1_simulator_ingest_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HistoryIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJobStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/ingest/status": {
+      "get": {
+        "tags": [
+          "simulator"
+        ],
+        "summary": "Get Ingest Job Status",
+        "description": "Return live progress of the active or most recent background historical ingestion job.",
+        "operationId": "get_ingest_job_status_api_v1_simulator_ingest_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJobStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/ingest/cancel": {
+      "post": {
+        "tags": [
+          "simulator"
+        ],
+        "summary": "Cancel Ingest Job",
+        "description": "Cancel an in-progress historical ingestion job, preserving already-written Parquet partitions.",
+        "operationId": "cancel_ingest_job_api_v1_simulator_ingest_cancel_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJobStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/broker/dhan/status": {
       "get": {
         "tags": [
@@ -1207,6 +1596,7 @@
           "broker"
         ],
         "summary": "Disconnect Dhan",
+        "description": "Stop using Dhan. New real orders are blocked; the loss limit keeps watching open trades.",
         "operationId": "disconnect_dhan_api_v1_broker_dhan_disconnect_post",
         "responses": {
           "200": {
@@ -1442,6 +1832,166 @@
         }
       }
     },
+    "/api/v1/broker/dhan/orders/{order_id}": {
+      "delete": {
+        "tags": [
+          "broker"
+        ],
+        "summary": "Cancel Dhan Order",
+        "operationId": "cancel_dhan_order_api_v1_broker_dhan_orders__order_id__delete",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,40}$",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "env",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "SANDBOX",
+                    "LIVE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Env"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "broker"
+        ],
+        "summary": "Modify Dhan Order",
+        "operationId": "modify_dhan_order_api_v1_broker_dhan_orders__order_id__put",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,40}$",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "env",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "SANDBOX",
+                    "LIVE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Env"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModifyBrokerOrderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/dhan/broker-loss-limit": {
+      "post": {
+        "tags": [
+          "broker"
+        ],
+        "summary": "Set Broker Loss Limit",
+        "description": "Copy today's max loss to Dhan's own P&L exit, which works even if this server is asleep.",
+        "operationId": "set_broker_loss_limit_api_v1_broker_dhan_broker_loss_limit_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Set Broker Loss Limit Api V1 Broker Dhan Broker Loss Limit Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/risk/status": {
       "get": {
         "tags": [
@@ -1634,6 +2184,68 @@
         }
       }
     },
+    "/api/v1/system/auth-status": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Auth Status",
+        "operationId": "get_auth_status_api_v1_system_auth_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/auth-verify": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Verify Auth",
+        "operationId": "verify_auth_api_v1_system_auth_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthVerifyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/egress-ip": {
       "get": {
         "tags": [
@@ -1696,10 +2308,147 @@
           }
         }
       }
+    },
+    "/api/v1/system/market-schedule": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Market Schedule Endpoint",
+        "operationId": "get_market_schedule_endpoint_api_v1_system_market_schedule_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Market Schedule Endpoint Api V1 System Market Schedule Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Update Market Schedule Endpoint",
+        "operationId": "update_market_schedule_endpoint_api_v1_system_market_schedule_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketScheduleUpdatePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Update Market Schedule Endpoint Api V1 System Market Schedule Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/auto-ingest-now": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Trigger Auto Ingest Now",
+        "operationId": "trigger_auto_ingest_now_api_v1_system_auto_ingest_now_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Trigger Auto Ingest Now Api V1 System Auto Ingest Now Post"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AuthStatusResponse": {
+        "properties": {
+          "auth_required": {
+            "type": "boolean",
+            "title": "Auth Required"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "development",
+              "production"
+            ],
+            "title": "Environment",
+            "default": "development"
+          }
+        },
+        "type": "object",
+        "required": [
+          "auth_required"
+        ],
+        "title": "AuthStatusResponse"
+      },
+      "AuthVerifyRequest": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "AuthVerifyRequest"
+      },
+      "AuthVerifyResponse": {
+        "properties": {
+          "authenticated": {
+            "type": "boolean",
+            "title": "Authenticated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "authenticated"
+        ],
+        "title": "AuthVerifyResponse"
+      },
       "AvailableDatesResponse": {
         "properties": {
           "symbol": {
@@ -1756,7 +2505,8 @@
             "type": "string",
             "enum": [
               "parquet",
-              "mock_fallback"
+              "mock_fallback",
+              "none"
             ],
             "title": "Data Source"
           }
@@ -1882,6 +2632,36 @@
               }
             ],
             "title": "Trail Sl Pct"
+          },
+          "wait_trade_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 500.0,
+                "minimum": -90.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Trade Pct"
+          },
+          "reentry": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "COST",
+              "ASAP"
+            ],
+            "title": "Reentry",
+            "default": "NONE"
+          },
+          "max_reentries": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Max Reentries",
+            "default": 1
           }
         },
         "type": "object",
@@ -1981,6 +2761,65 @@
             "type": "array",
             "minItems": 1,
             "title": "Legs"
+          },
+          "expiry_rule": {
+            "type": "string",
+            "enum": [
+              "CURRENT",
+              "NEXT",
+              "MONTHLY"
+            ],
+            "title": "Expiry Rule",
+            "default": "CURRENT"
+          },
+          "days_to_expiry": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days To Expiry"
+          },
+          "slippage_pct": {
+            "type": "number",
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Slippage Pct",
+            "default": 0.0
+          },
+          "move_sl_to_cost": {
+            "type": "boolean",
+            "title": "Move Sl To Cost",
+            "default": false
+          },
+          "lock_profit_trigger_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lock Profit Trigger Inr"
+          },
+          "lock_profit_floor_inr": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Lock Profit Floor Inr",
+            "default": 0.0
+          },
+          "allow_modelled": {
+            "type": "boolean",
+            "title": "Allow Modelled",
+            "default": false
           }
         },
         "type": "object",
@@ -2073,6 +2912,25 @@
             "type": "array",
             "title": "Equity Curve"
           },
+          "days_tested": {
+            "type": "integer",
+            "title": "Days Tested",
+            "default": 0
+          },
+          "skipped_days": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Skipped Days"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
           "trades": {
             "items": {
               "$ref": "#/components/schemas/BacktestTradeRecord"
@@ -2151,6 +3009,23 @@
           "legs_summary": {
             "type": "string",
             "title": "Legs Summary"
+          },
+          "exit_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Date"
+          },
+          "estimated": {
+            "type": "boolean",
+            "title": "Estimated",
+            "default": false
           }
         },
         "type": "object",
@@ -2309,6 +3184,35 @@
         ],
         "title": "BatchOrderRequest"
       },
+      "BrokerActionResponse": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "order_status": {
+            "type": "string",
+            "title": "Order Status"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "order_status"
+        ],
+        "title": "BrokerActionResponse"
+      },
       "BrokerOrderRecordSchema": {
         "properties": {
           "order_id": {
@@ -2341,6 +3245,17 @@
           "security_id": {
             "type": "string",
             "title": "Security Id"
+          },
+          "contract_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Id"
           },
           "trading_symbol": {
             "anyOf": [
@@ -2479,6 +3394,39 @@
             "type": "integer",
             "title": "Multiplier",
             "default": 1
+          },
+          "contract_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Id"
+          },
+          "lot_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Size"
+          },
+          "ltp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ltp"
           }
         },
         "type": "object",
@@ -2656,6 +3604,18 @@
             "type": "string",
             "format": "date-time",
             "title": "Closed At"
+          },
+          "entry_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Time"
           }
         },
         "type": "object",
@@ -2675,6 +3635,469 @@
         ],
         "title": "ClosedLegRecordSchema"
       },
+      "CondorLegSchema": {
+        "properties": {
+          "option_type": {
+            "type": "string",
+            "enum": [
+              "CE",
+              "PE"
+            ],
+            "title": "Option Type"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side"
+          },
+          "strike": {
+            "type": "number",
+            "title": "Strike"
+          },
+          "entry_price": {
+            "type": "number",
+            "title": "Entry Price"
+          },
+          "exit_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Price"
+          }
+        },
+        "type": "object",
+        "required": [
+          "option_type",
+          "side",
+          "strike",
+          "entry_price"
+        ],
+        "title": "CondorLegSchema"
+      },
+      "CondorRule": {
+        "properties": {
+          "days_before_expiry": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 1.0,
+            "title": "Days Before Expiry",
+            "default": 3
+          },
+          "strike_distance": {
+            "type": "number",
+            "maximum": 3.0,
+            "minimum": 0.5,
+            "title": "Strike Distance",
+            "default": 1.5
+          },
+          "wing_points": {
+            "type": "integer",
+            "multipleOf": 50.0,
+            "maximum": 1000.0,
+            "minimum": 50.0,
+            "title": "Wing Points",
+            "default": 200
+          },
+          "min_iv_edge": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": -20.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Iv Edge",
+            "default": 0.0
+          },
+          "max_vix": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Vix"
+          },
+          "stop_loss_x": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 20.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Loss X",
+            "default": 2.0
+          },
+          "target_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Pct"
+          },
+          "lots": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Lots",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "title": "CondorRule",
+        "description": "A weekly NIFTY iron condor: sell a call and a put far from the index, buy both further out."
+      },
+      "CondorStatsSchema": {
+        "properties": {
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "wins": {
+            "type": "integer",
+            "title": "Wins"
+          },
+          "win_rate_pct": {
+            "type": "number",
+            "title": "Win Rate Pct"
+          },
+          "net_pnl": {
+            "type": "number",
+            "title": "Net Pnl"
+          },
+          "avg_win": {
+            "type": "number",
+            "title": "Avg Win"
+          },
+          "avg_loss": {
+            "type": "number",
+            "title": "Avg Loss"
+          },
+          "worst_trade": {
+            "type": "number",
+            "title": "Worst Trade"
+          },
+          "max_drawdown": {
+            "type": "number",
+            "title": "Max Drawdown"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trades",
+          "wins",
+          "win_rate_pct",
+          "net_pnl",
+          "avg_win",
+          "avg_loss",
+          "worst_trade",
+          "max_drawdown",
+          "profit_factor"
+        ],
+        "title": "CondorStatsSchema"
+      },
+      "CondorTestRequest": {
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/CondorRule"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Date"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Date"
+          }
+        },
+        "type": "object",
+        "title": "CondorTestRequest"
+      },
+      "CondorTestResponse": {
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "last_year_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Last Year From"
+          },
+          "lot_size": {
+            "type": "integer",
+            "title": "Lot Size"
+          },
+          "overall": {
+            "$ref": "#/components/schemas/CondorStatsSchema"
+          },
+          "earlier": {
+            "$ref": "#/components/schemas/CondorStatsSchema"
+          },
+          "last_year": {
+            "$ref": "#/components/schemas/CondorStatsSchema"
+          },
+          "without_filter": {
+            "$ref": "#/components/schemas/CondorStatsSchema"
+          },
+          "worse_fills": {
+            "$ref": "#/components/schemas/CondorStatsSchema"
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/CondorYearSchema"
+            },
+            "type": "array",
+            "title": "Years"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/CondorVariantSchema"
+            },
+            "type": "array",
+            "title": "Variants"
+          },
+          "skipped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Skipped"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/CondorTradeSchema"
+            },
+            "type": "array",
+            "title": "Trades"
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_date",
+          "to_date",
+          "last_year_from",
+          "lot_size",
+          "overall",
+          "earlier",
+          "last_year",
+          "without_filter",
+          "worse_fills",
+          "years",
+          "variants",
+          "skipped",
+          "trades"
+        ],
+        "title": "CondorTestResponse"
+      },
+      "CondorTradeSchema": {
+        "properties": {
+          "expiry": {
+            "type": "string",
+            "format": "date",
+            "title": "Expiry"
+          },
+          "entry_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Entry Date"
+          },
+          "exit_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Exit Date"
+          },
+          "spot_entry": {
+            "type": "number",
+            "title": "Spot Entry"
+          },
+          "spot_exit": {
+            "type": "number",
+            "title": "Spot Exit"
+          },
+          "credit": {
+            "type": "number",
+            "title": "Credit"
+          },
+          "max_risk": {
+            "type": "number",
+            "title": "Max Risk"
+          },
+          "gross_pnl": {
+            "type": "number",
+            "title": "Gross Pnl"
+          },
+          "charges": {
+            "type": "number",
+            "title": "Charges"
+          },
+          "net_pnl": {
+            "type": "number",
+            "title": "Net Pnl"
+          },
+          "exit_reason": {
+            "type": "string",
+            "title": "Exit Reason"
+          },
+          "edge": {
+            "type": "number",
+            "title": "Edge"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/CondorLegSchema"
+            },
+            "type": "array",
+            "title": "Legs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expiry",
+          "entry_date",
+          "exit_date",
+          "spot_entry",
+          "spot_exit",
+          "credit",
+          "max_risk",
+          "gross_pnl",
+          "charges",
+          "net_pnl",
+          "exit_reason",
+          "edge",
+          "legs"
+        ],
+        "title": "CondorTradeSchema"
+      },
+      "CondorVariantSchema": {
+        "properties": {
+          "days_before_expiry": {
+            "type": "integer",
+            "title": "Days Before Expiry"
+          },
+          "strike_distance": {
+            "type": "number",
+            "title": "Strike Distance"
+          },
+          "wing_points": {
+            "type": "integer",
+            "title": "Wing Points"
+          },
+          "filtered": {
+            "type": "boolean",
+            "title": "Filtered"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "earlier_pnl": {
+            "type": "number",
+            "title": "Earlier Pnl"
+          },
+          "last_year_pnl": {
+            "type": "number",
+            "title": "Last Year Pnl"
+          },
+          "max_drawdown": {
+            "type": "number",
+            "title": "Max Drawdown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "days_before_expiry",
+          "strike_distance",
+          "wing_points",
+          "filtered",
+          "trades",
+          "earlier_pnl",
+          "last_year_pnl",
+          "max_drawdown"
+        ],
+        "title": "CondorVariantSchema"
+      },
+      "CondorYearSchema": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "net_pnl": {
+            "type": "number",
+            "title": "Net Pnl"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year",
+          "trades",
+          "net_pnl"
+        ],
+        "title": "CondorYearSchema"
+      },
       "DhanStatusResponse": {
         "properties": {
           "connected": {
@@ -2685,6 +4108,7 @@
             "type": "string",
             "enum": [
               "LIVE_DHAN",
+              "DATA_API_BLOCKED",
               "MOCK_FALLBACK",
               "TOKEN_EXPIRED",
               "DISCONNECTED"
@@ -2757,6 +4181,16 @@
               }
             ],
             "title": "Message"
+          },
+          "trading_ready": {
+            "type": "boolean",
+            "title": "Trading Ready",
+            "default": false
+          },
+          "data_ready": {
+            "type": "boolean",
+            "title": "Data Ready",
+            "default": false
           }
         },
         "type": "object",
@@ -2857,6 +4291,65 @@
         ],
         "title": "EgressIpResponse"
       },
+      "EodHistoryStatusSchema": {
+        "properties": {
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "done_days": {
+            "type": "integer",
+            "title": "Done Days"
+          },
+          "total_days": {
+            "type": "integer",
+            "title": "Total Days"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "first_day",
+          "last_day",
+          "days",
+          "running",
+          "done_days",
+          "total_days",
+          "message"
+        ],
+        "title": "EodHistoryStatusSchema"
+      },
       "ExecutionModeSwitchRequest": {
         "properties": {
           "mode": {
@@ -2929,6 +4422,22 @@
             },
             "type": "array",
             "title": "Fills"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "default": true
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
           }
         },
         "type": "object",
@@ -3055,7 +4564,8 @@
             "type": "string",
             "enum": [
               "WEEK",
-              "MONTH"
+              "MONTH",
+              "ALL"
             ],
             "title": "Expiry Flag",
             "default": "WEEK"
@@ -3097,6 +4607,11 @@
             "type": "integer",
             "title": "Requests Made"
           },
+          "skipped_windows": {
+            "type": "integer",
+            "title": "Skipped Windows",
+            "default": 0
+          },
           "available_dates": {
             "items": {
               "type": "string",
@@ -3116,6 +4631,135 @@
           "available_dates"
         ],
         "title": "HistoryIngestResponse"
+      },
+      "IngestJobStatusResponse": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "default": "idle"
+          },
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol",
+            "default": "NIFTY"
+          },
+          "expiry_flag": {
+            "type": "string",
+            "enum": [
+              "WEEK",
+              "MONTH",
+              "ALL"
+            ],
+            "title": "Expiry Flag",
+            "default": "WEEK"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Date"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Date"
+          },
+          "windows_done": {
+            "type": "integer",
+            "title": "Windows Done",
+            "default": 0
+          },
+          "windows_total": {
+            "type": "integer",
+            "title": "Windows Total",
+            "default": 0
+          },
+          "current_window": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Window"
+          },
+          "bars_written": {
+            "type": "integer",
+            "title": "Bars Written",
+            "default": 0
+          },
+          "files_written": {
+            "type": "integer",
+            "title": "Files Written",
+            "default": 0
+          },
+          "skipped_windows": {
+            "type": "integer",
+            "title": "Skipped Windows",
+            "default": 0
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "available_dates": {
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "type": "array",
+            "title": "Available Dates"
+          }
+        },
+        "type": "object",
+        "title": "IngestJobStatusResponse"
       },
       "InstrumentSpecSchema": {
         "properties": {
@@ -3263,6 +4907,7 @@
             "type": "string",
             "enum": [
               "parquet",
+              "model",
               "none"
             ],
             "title": "Data Source"
@@ -3313,6 +4958,25 @@
           "fallback_exits": {
             "type": "integer",
             "title": "Fallback Exits"
+          },
+          "flat": {
+            "type": "boolean",
+            "title": "Flat",
+            "default": true
+          },
+          "environments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Environments"
+          },
+          "remaining_positions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Remaining Positions"
           },
           "errors": {
             "items": {
@@ -3428,6 +5092,11 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "is_live": {
+            "type": "boolean",
+            "title": "Is Live",
+            "default": false
           }
         },
         "type": "object",
@@ -3481,6 +5150,150 @@
           "hedge_benefit"
         ],
         "title": "MarginBreakdownSchema"
+      },
+      "MarketScheduleUpdatePayload": {
+        "properties": {
+          "market_open_ist": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{2}:\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Open Ist"
+          },
+          "market_close_ist": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{2}:\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Close Ist"
+          },
+          "trading_weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trading Weekdays"
+          },
+          "holidays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holidays"
+          },
+          "freeze_off_market_hours": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freeze Off Market Hours"
+          },
+          "auto_ingest_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Ingest Enabled"
+          },
+          "auto_ingest_time_ist": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{2}:\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Ingest Time Ist"
+          }
+        },
+        "type": "object",
+        "title": "MarketScheduleUpdatePayload"
+      },
+      "ModifyBrokerOrderRequest": {
+        "properties": {
+          "price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Price"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "price"
+        ],
+        "title": "ModifyBrokerOrderRequest"
+      },
+      "MonthlyEdgeSchema": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "format": "date",
+            "title": "Month"
+          },
+          "edge": {
+            "type": "number",
+            "title": "Edge"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "edge"
+        ],
+        "title": "MonthlyEdgeSchema"
       },
       "NetGreeksSchema": {
         "properties": {
@@ -3710,6 +5523,11 @@
           "pe_oi_change": {
             "type": "integer",
             "title": "Pe Oi Change"
+          },
+          "is_modelled": {
+            "type": "boolean",
+            "title": "Is Modelled",
+            "default": false
           }
         },
         "type": "object",
@@ -3806,12 +5624,23 @@
             "type": "string",
             "enum": [
               "LIVE_DHAN",
+              "DATA_API_BLOCKED",
               "MOCK_FALLBACK",
               "TOKEN_EXPIRED",
               "DISCONNECTED"
             ],
             "title": "Feed Status",
             "default": "DISCONNECTED"
+          },
+          "data_quality": {
+            "type": "string",
+            "enum": [
+              "REAL",
+              "PARTIAL",
+              "MODELLED"
+            ],
+            "title": "Data Quality",
+            "default": "REAL"
           },
           "day_open": {
             "type": "number",
@@ -4002,6 +5831,17 @@
             ],
             "title": "Fill Price"
           },
+          "filled_qty": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filled Qty"
+          },
           "status": {
             "type": "string",
             "title": "Status"
@@ -4122,15 +5962,24 @@
             "type": "string",
             "title": "Fill Price"
           },
+          "filled_qty": {
+            "type": "integer",
+            "title": "Filled Qty",
+            "default": 0
+          },
           "status": {
             "type": "string",
             "enum": [
+              "SUBMITTING",
+              "UNKNOWN",
               "PENDING",
               "TRANSIT",
+              "PART_TRADED",
               "TRADED",
               "FILLED",
               "REJECTED",
-              "CANCELLED"
+              "CANCELLED",
+              "EXPIRED"
             ],
             "title": "Status"
           },
@@ -4149,6 +5998,17 @@
             "type": "boolean",
             "title": "Is Super Order",
             "default": false
+          },
+          "product_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Type"
           },
           "oms_error": {
             "anyOf": [
@@ -4336,6 +6196,276 @@
           "lots"
         ],
         "title": "OrderLegInstruction"
+      },
+      "PaperLogSchema": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ENTERED",
+              "SKIPPED",
+              "EXITED",
+              "PROBLEM"
+            ],
+            "title": "Kind"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "kind",
+          "message"
+        ],
+        "title": "PaperLogSchema"
+      },
+      "PaperRuleCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/CondorRule"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "PaperRuleCreate"
+      },
+      "PaperRuleSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/CondorRule"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "trading_days": {
+            "type": "integer",
+            "title": "Trading Days"
+          },
+          "net_pnl": {
+            "type": "number",
+            "title": "Net Pnl"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/PaperTradeSchema"
+            },
+            "type": "array",
+            "title": "Trades"
+          },
+          "log": {
+            "items": {
+              "$ref": "#/components/schemas/PaperLogSchema"
+            },
+            "type": "array",
+            "title": "Log"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "rule",
+          "active",
+          "created_at",
+          "trading_days",
+          "net_pnl",
+          "trades",
+          "log"
+        ],
+        "title": "PaperRuleSchema"
+      },
+      "PaperRuleUpdate": {
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active"
+        ],
+        "title": "PaperRuleUpdate"
+      },
+      "PaperTradeSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "expiry": {
+            "type": "string",
+            "format": "date",
+            "title": "Expiry"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "CLOSED"
+            ],
+            "title": "Status"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "credit": {
+            "type": "number",
+            "title": "Credit"
+          },
+          "edge": {
+            "type": "number",
+            "title": "Edge"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/CondorLegSchema"
+            },
+            "type": "array",
+            "title": "Legs"
+          },
+          "spot_entry": {
+            "type": "number",
+            "title": "Spot Entry"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "open_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Pnl"
+          },
+          "marked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marked At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
+          "charges": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charges"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "tested_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tested Pnl"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "expiry",
+          "status",
+          "quantity",
+          "credit",
+          "edge",
+          "legs",
+          "spot_entry",
+          "opened_at",
+          "open_pnl",
+          "marked_at",
+          "closed_at",
+          "exit_reason",
+          "charges",
+          "net_pnl",
+          "tested_pnl"
+        ],
+        "title": "PaperTradeSchema"
       },
       "PayoffEvaluateRequest": {
         "properties": {
@@ -4765,6 +6895,27 @@
             "type": "number",
             "title": "Net Mtm Inr",
             "default": 0.0
+          },
+          "live_protection_armed": {
+            "type": "boolean",
+            "title": "Live Protection Armed",
+            "default": false
+          },
+          "breaker_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breaker Error"
+          },
+          "exit_incomplete": {
+            "type": "boolean",
+            "title": "Exit Incomplete",
+            "default": false
           }
         },
         "type": "object",
@@ -4847,6 +6998,7 @@
             "type": "string",
             "enum": [
               "parquet",
+              "model",
               "dhan_intraday",
               "none"
             ],
@@ -4868,6 +7020,98 @@
           "points"
         ],
         "title": "RollingStraddleResponse"
+      },
+      "SellCheckSchema": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "expiry": {
+            "type": "string",
+            "format": "date",
+            "title": "Expiry"
+          },
+          "trading_days_left": {
+            "type": "number",
+            "title": "Trading Days Left"
+          },
+          "spot": {
+            "type": "number",
+            "title": "Spot"
+          },
+          "vix": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix"
+          },
+          "implied_vol": {
+            "type": "number",
+            "title": "Implied Vol"
+          },
+          "realised_vol": {
+            "type": "number",
+            "title": "Realised Vol"
+          },
+          "edge": {
+            "type": "number",
+            "title": "Edge"
+          },
+          "expected_move": {
+            "type": "number",
+            "title": "Expected Move"
+          },
+          "edge_percentile": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Percentile"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "live",
+              "nse_close"
+            ],
+            "title": "Source"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/MonthlyEdgeSchema"
+            },
+            "type": "array",
+            "title": "History"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "expiry",
+          "trading_days_left",
+          "spot",
+          "vix",
+          "implied_vol",
+          "realised_vol",
+          "edge",
+          "expected_move",
+          "edge_percentile",
+          "source",
+          "history"
+        ],
+        "title": "SellCheckSchema",
+        "description": "Are options paying enough to sell right now?"
       },
       "SettledLegEventSchema": {
         "properties": {
@@ -5093,6 +7337,11 @@
             },
             "type": "array",
             "title": "Open Legs"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
           }
         },
         "type": "object",
@@ -5128,7 +7377,8 @@
             "type": "string",
             "enum": [
               "parquet",
-              "mock_fallback"
+              "mock_fallback",
+              "none"
             ],
             "title": "Data Source",
             "default": "parquet"
@@ -5448,6 +7698,77 @@
               }
             ],
             "title": "Trailing Jump"
+          },
+          "entry_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Time"
+          },
+          "placed_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "SIMULATOR",
+                  "PAPER",
+                  "PAPER_LIVE",
+                  "SANDBOX",
+                  "DHAN_SANDBOX",
+                  "LIVE",
+                  "DHAN_LIVE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placed Mode"
+          },
+          "pending_action": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "OPEN",
+                  "EXIT"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Action"
+          },
+          "pending_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Key"
+          },
+          "pending_lots": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Lots"
           }
         },
         "type": "object",
@@ -5736,6 +8057,7 @@
         "properties": {
           "action": {
             "enum": [
+              "auth",
               "subscribe",
               "unsubscribe",
               "ping"
@@ -5771,8 +8093,21 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 250,
             "title": "Active Contracts",
             "type": "array"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Token"
           }
         },
         "required": [
@@ -5796,6 +8131,7 @@
             "default": "MOCK_FALLBACK",
             "enum": [
               "LIVE_DHAN",
+              "DATA_API_BLOCKED",
               "MOCK_FALLBACK",
               "TOKEN_EXPIRED",
               "DISCONNECTED"
@@ -5920,6 +8256,16 @@
             },
             "title": "Leg Quotes",
             "type": "object"
+          },
+          "data_quality": {
+            "default": "REAL",
+            "enum": [
+              "REAL",
+              "PARTIAL",
+              "MODELLED"
+            ],
+            "title": "Data Quality",
+            "type": "string"
           },
           "message": {
             "anyOf": [

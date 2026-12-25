@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import struct
 import time
@@ -51,11 +52,14 @@ from app.schemas.domain import (
     WsTickFrameSchema,
 )
 from app.services.dhan_auth import DhanTokenManager
+from app.services.dhan_errors import DATA_PLAN_MESSAGE
 from app.services.dhan_scrip_master import BINARY_SEG_CODE_TO_NAME, DhanScripMaster
 
 if TYPE_CHECKING:
     from app.providers.mock_static import MockStaticProvider
     from app.providers.parquet_hist import ParquetHistoricalProvider
+
+logger = logging.getLogger(__name__)
 
 DHAN_FEED_WS_BASE = "wss://api-feed.dhan.co"
 DHAN_OPTION_CHAIN_URL = "https://api.dhan.co/v2/optionchain"
@@ -75,6 +79,17 @@ _HEADER_SIZE = struct.calcsize(_HEADER_FMT)  # 8 bytes
 _TICKER_BODY_FMT = "<fI"  # ltp, ltt
 _OI_BODY_FMT = "<I"  # oi
 _QUOTE_BODY_FMT = "<fHIfIIIffff"  # 42 bytes => 50 bytes total with 8-byte header
+# Full packet: ltp..buy qty, then oi / day-high oi / day-low oi, then open/close/high/low, then depth
+_FULL_BODY_FMT = "<fHIfIIIIIIffff"  # 54 bytes => depth starts at byte 62
+_DEPTH_LEVEL_FMT = "<IIHHff"  # bid qty, ask qty, bid orders, ask orders, bid price, ask price
+
+# Feed disconnect reasons (Annexure: Data API errors)
+_WS_TOKEN_INVALID = frozenset({807, 808, 809, 810})
+_WS_NO_DATA_PLAN = 806
+_WS_TOO_MANY = 805
+_WS_TOO_MANY_BACKOFF_S = 60.0
+# A REST snapshot older than this must not be used to price a live order.
+_LIVE_SNAPSHOT_MAX_AGE_S = 15.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,31 +156,21 @@ def decode_dhan_binary_packet(packet: bytes) -> DecodedDhanPacket | None:
             oi=int(oi_val),
         )
 
-    quote_sz = struct.calcsize(_QUOTE_BODY_FMT)
-    if feed_code in (4, 8) and len(body) >= quote_sz:
-        (
-            ltp,
-            ltq,
-            ltt,
-            avg_px,
-            vol,
-            tot_sell,
-            tot_buy,
-            open_px,
-            close_px,
-            high_px,
-            low_px,
-        ) = struct.unpack(_QUOTE_BODY_FMT, body[:quote_sz])
+    body_fmt = _FULL_BODY_FMT if feed_code == 8 else _QUOTE_BODY_FMT
+    body_sz = struct.calcsize(body_fmt)
+    if feed_code in (4, 8) and len(body) >= body_sz:
+        fields = struct.unpack(body_fmt, body[:body_sz])
+        ltp, ltq, ltt, avg_px, vol, tot_sell, tot_buy = fields[:7]
+        open_px, close_px, high_px, low_px = fields[-4:]
 
         oi_val: int | None = None
         best_bid: float | None = None
         best_ask: float | None = None
-        rem = body[quote_sz:]
-        if feed_code == 8 and len(rem) >= 4:
-            (oi_val,) = struct.unpack("<I", rem[:4])
-            depth_rem = rem[4:]
-            if len(depth_rem) >= 20:
-                _, _, _, _, bid_f, ask_f = struct.unpack("<IIHHff", depth_rem[:20])
+        if feed_code == 8:
+            oi_val = int(fields[7])
+            depth = body[body_sz:]
+            if len(depth) >= struct.calcsize(_DEPTH_LEVEL_FMT):
+                *_, bid_f, ask_f = struct.unpack(_DEPTH_LEVEL_FMT, depth[:20])
                 if bid_f > 0:
                     best_bid = round(float(bid_f), 2)
                 if ask_f > 0:
@@ -229,6 +234,7 @@ class DhanLiveMarketProvider:
         self._ws_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._connected_ws = False
+        self._ws_retry_after_s = 0.0
 
         # Short TTL caches for Dhan REST calls so option chain & expiries stay fast & under rate limits
         self._expiry_cache: dict[str, tuple[float, list[ExpiryInfo]]] = {}
@@ -245,7 +251,7 @@ class DhanLiveMarketProvider:
         return self.token_manager.get_status().mode
 
     def _dhan_headers(self) -> dict[str, str] | None:
-        if not self.token_manager.has_live_credentials():
+        if not self.token_manager.market_data_ready():
             return None
         return {
             "access-token": str(self.token_manager.access_token),
@@ -270,15 +276,21 @@ class DhanLiveMarketProvider:
         await self.stop()
         self._expiry_cache.clear()
         self._rest_chain_cache.clear()
+        self._rest_chain_cooldown_until.clear()
         if active and client_id and access_token:
             await self.scrip_master.ensure_loaded()
             self._stop_event.clear()
             self._ws_task = asyncio.create_task(self._ws_loop(client_id, access_token))
 
-    async def stop(self) -> None:
-        self._stop_event.set()
+    def _forget_feed_state(self) -> None:
+        """After any disconnect: resubscribe from scratch and never show old ticks as live."""
         self._connected_ws = False
         self._subscribed_keys.clear()
+        self.ticks.clear()
+
+    async def stop(self) -> None:
+        self._stop_event.set()
+        self._forget_feed_state()
         if self._ws is not None:
             with suppress(websockets.WebSocketException, OSError):
                 await self._ws.close()
@@ -324,7 +336,11 @@ class DhanLiveMarketProvider:
                     )
                 )
                 for item in chunk:
-                    self._subscribed_keys.discard((item["ExchangeSegment"], item["SecurityId"]))
+                    key = (item["ExchangeSegment"], item["SecurityId"])
+                    self._subscribed_keys.discard(key)
+                    stale_cid = self.scrip_master.to_contract(*key)
+                    if stale_cid is not None:
+                        self.ticks.pop(stale_cid, None)
 
             for batch_start in range(0, len(to_add), 100):
                 chunk = to_add[batch_start : batch_start + 100]
@@ -340,6 +356,19 @@ class DhanLiveMarketProvider:
                 for item in chunk:
                     self._subscribed_keys.add((item["ExchangeSegment"], item["SecurityId"]))
 
+    def _handle_feed_disconnect(self, reason: int | None) -> None:
+        if reason in _WS_TOKEN_INVALID:
+            self.token_manager.mark_token_expired(
+                f"Dhan closed the live feed: access token invalid or expired (code {reason})."
+            )
+        elif reason == _WS_NO_DATA_PLAN:
+            self.token_manager.mark_data_blocked(str(reason), DATA_PLAN_MESSAGE)
+        elif reason == _WS_TOO_MANY:
+            logger.warning("Dhan live feed: too many connections (805); waiting before reconnect")
+            self._ws_retry_after_s = _WS_TOO_MANY_BACKOFF_S
+        else:
+            logger.warning("Dhan live feed closed by server (code %s)", reason)
+
     def process_binary_message(self, payload: bytes) -> None:
         from app.services.market_schedule import get_market_schedule
 
@@ -347,10 +376,7 @@ class DhanLiveMarketProvider:
         if pkt is None:
             return
         if pkt.feed_code == 50:
-            if pkt.disconnect_reason in (805, 806, 807, 808, 809):
-                self.token_manager.mark_token_expired(
-                    f"Dhan WS disconnected (code {pkt.disconnect_reason})."
-                )
+            self._handle_feed_disconnect(pkt.disconnect_reason)
             return
 
         cid = self.scrip_master.to_contract(pkt.exchange_segment, pkt.security_id)
@@ -389,6 +415,10 @@ class DhanLiveMarketProvider:
         backoff = 1.0
         ws_url = f"{DHAN_FEED_WS_BASE}?version=2&token={access_token}&clientId={client_id}&authType=2"
         while not self._stop_event.is_set() and self.token_manager.has_live_credentials():
+            if not self.token_manager.market_data_ready():
+                await asyncio.sleep(5.0)
+                continue
+            connected_at = time.monotonic()
             try:
                 ws_proxy = (
                     get_egress_proxy_url() if get_settings().static_egress_proxy_for_ws else None
@@ -398,7 +428,6 @@ class DhanLiveMarketProvider:
                 ) as ws:
                     self._ws = ws
                     self._connected_ws = True
-                    backoff = 1.0
                     await self._send_subscription_diff(ws, self._desired_contracts)
                     async for message in ws:
                         if isinstance(message, bytes):
@@ -407,14 +436,19 @@ class DhanLiveMarketProvider:
                             break
             except asyncio.CancelledError:
                 raise
-            except (websockets.WebSocketException, OSError, TimeoutError):
-                self._connected_ws = False
-                self._ws = None
-                self._subscribed_keys.clear()
-                if self._stop_event.is_set():
-                    break
-                await asyncio.sleep(backoff)
-                backoff = min(30.0, backoff * 2.0)
+            except (websockets.WebSocketException, OSError, TimeoutError) as exc:
+                logger.warning("Dhan live feed disconnected (%s)", exc.__class__.__name__)
+
+            # Reached on errors AND on a clean close by the server.
+            self._forget_feed_state()
+            self._ws = None
+            if self._stop_event.is_set():
+                break
+            if time.monotonic() - connected_at > 60.0:
+                backoff = 1.0
+            await asyncio.sleep(max(backoff, self._ws_retry_after_s))
+            self._ws_retry_after_s = 0.0
+            backoff = min(30.0, backoff * 2.0)
 
     def _update_desired_subscriptions(
         self, symbol: str, expiry: date, strikes: list[float], active_contracts: list[str]
@@ -504,14 +538,15 @@ class DhanLiveMarketProvider:
             except httpx.HTTPError:
                 return cached[1] if cached else None
 
-            if resp.status_code in (401, 403):
-                self.token_manager.mark_token_expired("Dhan /v2/optionchain rejected token (401/403).")
-                return None
-            if resp.status_code == 429:
+            if resp.status_code >= 400:
+                verdict = await self.token_manager.handle_rejection(
+                    resp, data_api=True, http_client=self._http_client
+                )
+                if verdict in ("TOKEN_EXPIRED", "DATA_BLOCKED"):
+                    return None
                 self._rest_chain_cooldown_until[cache_key] = time.monotonic() + 5.0
                 return cached[1] if cached else None
-            if resp.status_code >= 400:
-                return cached[1] if cached else None
+            self.token_manager.mark_data_ok()
 
             try:
                 payload = resp.json()
@@ -664,7 +699,11 @@ class DhanLiveMarketProvider:
                     headers,
                     {"UnderlyingScrip": scrip_id, "UnderlyingSeg": "IDX_I"},
                 )
-                if resp.status_code < 400:
+                if resp.status_code >= 400:
+                    await self.token_manager.handle_rejection(
+                        resp, data_api=True, http_client=self._http_client
+                    )
+                else:
                     raw_list = resp.json().get("data") or []
                     cal = {e.expiry_date: e for e in calendar_get_expiries(sym, now_ist, count=16)}
                     spec = get_instrument_spec(sym, now_ist)
@@ -706,11 +745,13 @@ class DhanLiveMarketProvider:
         sym = symbol.upper()
         now_ist, _ = resolve_effective_as_of(as_of)
         expiries = await self.get_expiries(sym, as_of=now_ist)
+        if expiry is not None and expiry < now_ist.date():
+            expiry = None  # already expired: move on to the nearest live expiry
         chosen_expiry = expiry or expiries[0].expiry_date
         spec = get_instrument_spec(sym, chosen_expiry)
 
-        # 1. Offline mode (no live Dhan token): use real ingested Parquet -> else explicit test mock -> else honest empty DISCONNECTED
-        if not self.token_manager.has_live_credentials():
+        # 1. Offline mode (no live Dhan data): use real ingested Parquet -> else explicit test mock -> else honest empty DISCONNECTED
+        if not self.token_manager.market_data_ready():
             if self.parquet_provider is not None:
                 avail = await asyncio.to_thread(self.parquet_provider.get_available_dates, sym)
                 if avail:
@@ -812,6 +853,7 @@ class DhanLiveMarketProvider:
         pe_oi_chgs = np.zeros(len(strikes), dtype=np.int64)
 
         default_iv = max(vix_val / 100.0, 0.08)
+        modelled: set[float] = set()  # strikes with no live tick and no REST price
         for i, k in enumerate(strikes):
             ce_cid = build_option_contract_id(spec.exchange, sym, chosen_expiry, k, "CE")
             pe_cid = build_option_contract_id(spec.exchange, sym, chosen_expiry, k, "PE")
@@ -825,6 +867,7 @@ class DhanLiveMarketProvider:
             elif rr is not None:
                 ce_ltps[i], ce_bids[i], ce_asks[i], ce_ois[i], ce_oi_chgs[i] = rr.ce_ltp, rr.ce_bid, rr.ce_ask, rr.ce_oi, rr.ce_oi_change
             else:
+                modelled.add(float(k))
                 g = greeks_black76_scalar(fut_val, k, t_years, default_iv, "CE", r=0.0)
                 px = round_to_tick(g.price, spec.tick_size)
                 ce_ltps[i] = ce_bids[i] = ce_asks[i] = px
@@ -835,6 +878,7 @@ class DhanLiveMarketProvider:
             elif rr is not None:
                 pe_ltps[i], pe_bids[i], pe_asks[i], pe_ois[i], pe_oi_chgs[i] = rr.pe_ltp, rr.pe_bid, rr.pe_ask, rr.pe_oi, rr.pe_oi_change
             else:
+                modelled.add(float(k))
                 g = greeks_black76_scalar(fut_val, k, t_years, default_iv, "PE", r=0.0)
                 px = round_to_tick(g.price, spec.tick_size)
                 pe_ltps[i] = pe_bids[i] = pe_asks[i] = px
@@ -881,6 +925,7 @@ class DhanLiveMarketProvider:
                     pe_vega=round(float(pe_g["vega"][i]), 2),
                     pe_oi=int(pe_ois[i]),
                     pe_oi_change=int(pe_oi_chgs[i]),
+                    is_modelled=float(k) in modelled,
                 )
             )
 
@@ -901,9 +946,24 @@ class DhanLiveMarketProvider:
                 futures_contract_id=fut_cid,
                 rows=rows,
                 day_open=day_open,
+                data_quality="PARTIAL" if modelled else "REAL",
             ),
             expiries,
         )
+
+    async def live_option_chain(self, symbol: str, expiry: date) -> MockChainData | None:
+        """Dhan's own current prices, or None. Never stored, modelled or test prices."""
+        if not self.token_manager.market_data_ready():
+            return None
+        now = datetime.now(IST)
+        chain = await self._fetch_rest_option_chain(symbol.upper(), expiry, now)
+        if chain is None or (now - chain.as_of).total_seconds() > _LIVE_SNAPSHOT_MAX_AGE_S:
+            return None
+        return chain
+
+    def live_vix(self) -> float | None:
+        tick = self.ticks.get("IDX_I:INDIAVIX:SPOT")
+        return tick.ltp if tick is not None and tick.ltp > 0 else None
 
     async def get_contract_quotes(
         self, contract_ids: list[str], as_of: datetime | None = None
@@ -911,7 +971,7 @@ class DhanLiveMarketProvider:
         from app.services.market_schedule import resolve_effective_as_of
 
         now_ist, _ = resolve_effective_as_of(as_of)
-        if not self.token_manager.has_live_credentials():
+        if not self.token_manager.market_data_ready():
             if self.parquet_provider is not None:
                 try:
                     return await self.parquet_provider.get_contract_quotes(contract_ids, as_of=now_ist)
@@ -921,6 +981,7 @@ class DhanLiveMarketProvider:
                 return await self.mock_fallback.get_contract_quotes(contract_ids, as_of=as_of)
             return {}
 
+        now_real = datetime.now(IST)
         quotes: dict[str, LegQuoteSchema] = {}
         if self.mock_fallback is not None:
             quotes = await self.mock_fallback.get_contract_quotes(contract_ids, as_of=now_ist)
@@ -935,6 +996,7 @@ class DhanLiveMarketProvider:
             for (sym, exp_date), cids in grouped.items():
                 chain, _ = await self.get_option_chain(sym, expiry=exp_date, as_of=now_ist)
                 by_strike = {r.strike: r for r in chain.rows}
+                fresh = (now_real - chain.as_of).total_seconds() <= _LIVE_SNAPSHOT_MAX_AGE_S
                 for cid in cids:
                     p = parse_contract_id(cid)
                     if p.kind == "FUT":
@@ -971,7 +1033,8 @@ class DhanLiveMarketProvider:
                             theta=r.ce_theta if is_ce else r.pe_theta,
                             vega=r.ce_vega if is_ce else r.pe_vega,
                             forward_price=chain.forward_price,
-                            updated_at=now_ist,
+                            updated_at=chain.as_of,
+                            is_live=fresh and not r.is_modelled,
                         )
 
         # Overlay live Dhan WS ticks wherever present
@@ -987,7 +1050,13 @@ class DhanLiveMarketProvider:
                 continue
             if parsed.kind == "FUT":
                 quotes[cid] = base_q.model_copy(
-                    update={"ltp": tick.ltp, "bid": tick.bid, "ask": tick.ask, "updated_at": now_ist}
+                    update={
+                        "ltp": tick.ltp,
+                        "bid": tick.bid,
+                        "ask": tick.ask,
+                        "updated_at": tick.updated_at or now_ist,
+                        "is_live": self._connected_ws,
+                    }
                 )
             else:
                 t_years = max(time_to_expiry_years(now_ist, parsed.expiry), 1.0 / (365.0 * 24.0))
@@ -1008,7 +1077,8 @@ class DhanLiveMarketProvider:
                         "gamma": round(g.gamma, 6),
                         "theta": round(g.theta, 2),
                         "vega": round(g.vega, 2),
-                        "updated_at": now_ist,
+                        "updated_at": tick.updated_at or now_ist,
+                        "is_live": self._connected_ws,
                     }
                 )
         return quotes
@@ -1024,7 +1094,7 @@ class DhanLiveMarketProvider:
 
         now_ist, _ = resolve_effective_as_of(as_of)
         chain, _ = await self.get_option_chain(symbol, expiry=chain_expiry, as_of=now_ist)
-        if self.token_manager.has_live_credentials() and chain.rows:
+        if self.token_manager.market_data_ready() and chain.rows:
             self._update_desired_subscriptions(
                 symbol, chain.expiry, [r.strike for r in chain.rows], active_contracts
             )
@@ -1049,4 +1119,5 @@ class DhanLiveMarketProvider:
                 for r in chain.rows
             ],
             leg_quotes=leg_quotes,
+            data_quality=chain.data_quality,  # type: ignore[arg-type]
         )

@@ -44,7 +44,7 @@ export interface RiskStoreState {
     targetMode: ExecutionMode,
     confirmed?: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
-  updateRiskLimits: (patch: RiskConfigUpdateRequest) => Promise<void>;
+  updateRiskLimits: (patch: RiskConfigUpdateRequest) => Promise<{ ok: boolean; error?: string }>;
   armOrTriggerKillSwitch: (
     reason?: string
   ) => Promise<{ armed: boolean; triggered?: KillSwitchTriggerResponse; error?: string }>;
@@ -69,11 +69,14 @@ export const useRiskStore = create<RiskStoreState>((set, get) => ({
   loadRiskState: async () => {
     try {
       const state = await getRiskStatus();
+      const first = get().riskState === null;
       set({
         riskState: state,
         executionMode: state.active_execution_mode,
-        productType: state.product_type,
-        limitBufferTicks: state.limit_buffer_ticks,
+        // Take the saved product and buffer once. Later polls must not undo the user's choice.
+        ...(first
+          ? { productType: state.product_type, limitBufferTicks: state.limit_buffer_ticks }
+          : {}),
       });
     } catch {
       // Backend offline fallback preserves default PAPER_LIVE
@@ -91,7 +94,7 @@ export const useRiskStore = create<RiskStoreState>((set, get) => ({
 
   loadFunds: async (env) => {
     try {
-      const resolvedEnv = env ?? (get().executionMode === "DHAN_LIVE" ? "LIVE" : "SANDBOX");
+      const resolvedEnv = env ?? (get().executionMode === "DHAN_SANDBOX" ? "SANDBOX" : "LIVE");
       const funds = await getDhanFunds(resolvedEnv);
       set({ funds });
       return funds;
@@ -140,13 +143,14 @@ export const useRiskStore = create<RiskStoreState>((set, get) => ({
       const next = await updateRiskConfig(patch);
       set({
         riskState: next,
-        productType: next.product_type,
-        limitBufferTicks: next.limit_buffer_ticks,
+        ...(patch.product_type ? { productType: next.product_type } : {}),
+        ...(patch.limit_buffer_ticks != null ? { limitBufferTicks: next.limit_buffer_ticks } : {}),
       });
+      return { ok: true };
     } catch (err) {
-      set({
-        lastRiskError: err instanceof Error ? err.message : "Failed to update risk config",
-      });
+      const error = err instanceof Error ? err.message : "Failed to update risk config";
+      set({ lastRiskError: error });
+      return { ok: false, error };
     }
   },
 
@@ -182,7 +186,14 @@ export const useRiskStore = create<RiskStoreState>((set, get) => ({
         exited: res.exited_positions,
       });
       await get().loadRiskState();
-      set({ isTriggeringKill: false });
+      const left = res.remaining_positions ?? [];
+      set({
+        isTriggeringKill: false,
+        lastRiskError:
+          res.flat === false && (res.environments ?? []).length > 0
+            ? `NOT FLAT YET: ${left.length > 0 ? left.join(", ") : "positions may still be open"}. The server keeps retrying. Check the Dhan app now.`
+            : null,
+      });
       return { armed: false, triggered: res };
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Kill switch call failed";

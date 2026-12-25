@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 import pytest
@@ -12,12 +12,22 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.deps import get_market_provider
-from app.core.calendar import IST, get_expiries
+from app.core.calendar import IST, get_expiries, is_trading_day
 from app.core.contracts import build_future_contract_id, build_option_contract_id
 from app.db.base import Base
 from app.db.session import get_db_session
 from app.main import app
 from app.providers.mock_static import MockStaticProvider
+
+
+def _next_session() -> datetime:
+    day = datetime.now(IST).date()
+    while not is_trading_day(day):
+        day += timedelta(days=1)
+    return datetime.combine(day, time(10, 0), tzinfo=IST)
+
+
+NEXT_SESSION = _next_session()
 
 
 @pytest.fixture()
@@ -152,7 +162,7 @@ def test_idempotent_order_replay_and_freeze_slicing(isolated_client: TestClient)
     cid = build_option_contract_id("NSE_FNO", "NIFTY", exp, 24350, "CE")
     idem_key = str(uuid.uuid4())
 
-    # 120 lots * 65 = 7800 qty > 3510 freeze_qty -> 1 parent + 3 child slices (54, 54, 12 lots)
+    # 60 lots * 65 = 3900 qty > 1755 freeze_qty -> 1 parent + 3 child slices (27, 27, 6 lots)
     order_req = {
         "trading_mode": "SIMULATOR",
         "action": "OPEN_LEGS",
@@ -162,7 +172,7 @@ def test_idempotent_order_replay_and_freeze_slicing(isolated_client: TestClient)
                 "leg_id": "big-leg",
                 "contract_id": cid,
                 "side": "SELL",
-                "lots": 120,
+                "lots": 60,
                 "limit_price": "152.37",  # should snap to 152.35
             }
         ],
@@ -181,9 +191,9 @@ def test_idempotent_order_replay_and_freeze_slicing(isolated_client: TestClient)
     child_fills = res1["fills"][1:]
     assert parent_fill["is_parent"] is True
     assert parent_fill["total_slices"] == 3
-    assert parent_fill["quantity"] == 7800
+    assert parent_fill["quantity"] == 3900
     assert parent_fill["fill_price"] == "152.35"  # tick snapped
-    assert [c["lots"] for c in child_fills] == [54, 54, 12]
+    assert [c["lots"] for c in child_fills] == [27, 27, 6]
     assert all(c["parent_order_id"] == parent_fill["order_id"] for c in child_fills)
 
     # Replay exact same X-Idempotency-Key -> deduplicated=True, 0 new DB rows
@@ -202,7 +212,7 @@ def test_idempotent_order_replay_and_freeze_slicing(isolated_client: TestClient)
 
 
 def test_partial_exit_realized_pnl_and_multi_expiry_quotes(isolated_client: TestClient) -> None:
-    expiries = get_expiries("NIFTY", datetime(2026, 11, 25, 10, 0, tzinfo=IST), count=3)
+    expiries = get_expiries("NIFTY", NEXT_SESSION, count=3)
     near_exp = expiries[0].expiry_date
     far_exp = expiries[-1].expiry_date
 
@@ -212,7 +222,7 @@ def test_partial_exit_realized_pnl_and_multi_expiry_quotes(isolated_client: Test
 
     r_quotes = isolated_client.post(
         "/api/v1/market/quotes",
-        json={"contract_ids": [cid_near, cid_far, cid_fut]},
+        json={"contract_ids": [cid_near, cid_far, cid_fut], "as_of": NEXT_SESSION.isoformat()},
     )
     assert r_quotes.status_code == 200
     quotes = r_quotes.json()["quotes"]
@@ -248,7 +258,7 @@ def test_partial_exit_realized_pnl_and_multi_expiry_quotes(isolated_client: Test
     # Verify analytics & simulator step endpoints
     step_req = {
         "symbol": "NIFTY",
-        "current_as_of": datetime(2026, 11, 25, 10, 0, tzinfo=IST).isoformat(),
+        "current_as_of": NEXT_SESSION.isoformat(),
         "step": "+15m",
         "chain_expiry": near_exp.isoformat(),
         "active_contracts": [cid_near, cid_far],
@@ -262,7 +272,7 @@ def test_partial_exit_realized_pnl_and_multi_expiry_quotes(isolated_client: Test
     eval_req = {
         "symbol": "NIFTY",
         "spot": 24350.0,
-        "as_of": datetime(2026, 11, 25, 10, 0, tzinfo=IST).isoformat(),
+        "as_of": NEXT_SESSION.isoformat(),
         "legs": [
             {
                 "leg_id": "l1",
