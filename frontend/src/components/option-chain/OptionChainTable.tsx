@@ -176,9 +176,12 @@ export function OptionChainTable() {
     if (simMode === "simulator" && asOf) {
       useMarketStore.setState({ selectedChainExpiry: nextExpiry });
       await jumpToDateTime(asOf);
+      if (useSimulatorStore.getState().error) {
+        useMarketStore.setState({ selectedChainExpiry }); // the old prices are still on screen
+      }
       return;
     }
-    await loadChain(symbol, nextExpiry, asOf);
+    await loadChain(symbol, nextExpiry, asOf).catch(() => undefined); // the store shows the error
   };
 
   const handleAddLeg = useCallback(

@@ -445,8 +445,8 @@ export function StrategyBuilderPanel() {
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#111827]">
       {/* 1. Compact Single-Line Toolbar */}
-      <div className="terminal-scroll flex shrink-0 flex-nowrap items-center justify-between gap-1.5 overflow-x-auto whitespace-nowrap border-b border-slate-800 px-2 py-1.5">
-        <div className="flex flex-nowrap items-center gap-1">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 whitespace-nowrap border-b border-slate-800 px-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={togglePresetsOpen}
@@ -633,7 +633,7 @@ export function StrategyBuilderPanel() {
         </div>
 
         {/* Execution Buttons */}
-        <div className="flex shrink-0 flex-nowrap items-center gap-1">
+        <div className="ml-auto flex shrink-0 flex-nowrap items-center gap-1">
           {riskState?.daily_kill_switch_active ? (
             <span className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold text-rose-300">
               <AlertTriangle className="h-3 w-3" />

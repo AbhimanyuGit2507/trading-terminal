@@ -312,14 +312,14 @@ export function TerminalWorkspace() {
   }, [simMode]);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[#0b0f17] text-slate-100">
+    <div className="terminal-scroll flex h-dvh flex-col overflow-y-auto overflow-x-hidden bg-[#0b0f17] text-slate-100 lg:overflow-hidden">
       <div className="shrink-0">
         <TopBar />
         <SimulatorBar />
         <MarketContextStrip />
       </div>
 
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <main className="flex shrink-0 flex-col lg:min-h-0 lg:flex-1 lg:overflow-hidden">
         {error && (
           <div className="shrink-0 border-b border-rose-500/40 bg-rose-950/40 px-3 py-1 text-[11px] text-rose-200">
             Backend connection error: {error}
@@ -327,25 +327,25 @@ export function TerminalWorkspace() {
         )}
 
         {navMode === "backtest" && (
-          <div className="terminal-scroll min-h-0 flex-1 overflow-auto p-2">
+          <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
             <BacktestPanel />
           </div>
         )}
 
         {navMode === "option_chain" && (
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="h-[88dvh] overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1">
             <OptionChainFullPanel />
           </div>
         )}
 
         {navMode === "charts" && (
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="h-[88dvh] overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1">
             <ChartsPanel />
           </div>
         )}
 
         {navMode === "portfolio" && (
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="h-[88dvh] overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1">
             <PortfolioPanel />
           </div>
         )}
@@ -354,7 +354,7 @@ export function TerminalWorkspace() {
           <div
             ref={splitContainerRef}
             style={{ "--pane-left-w": `${leftWidthPct}%` } as CSSProperties}
-            className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row"
+            className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row lg:overflow-hidden"
           >
             {!optionChainHidden && (
               <>
@@ -376,7 +376,7 @@ export function TerminalWorkspace() {
             <div
               ref={rightColumnRef}
               style={{ "--pane-builder-h": `${builderHeightPct}%` } as CSSProperties}
-              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+              className="flex min-w-0 flex-col lg:min-h-0 lg:flex-1 lg:overflow-hidden"
             >
               {optionChainHidden && (
                 <div className="flex shrink-0 items-center border-b border-slate-800 bg-[#0e1523] px-2 py-1">
@@ -402,10 +402,10 @@ export function TerminalWorkspace() {
                 title="Drag to resize Strategy Builder vs Payoff height (double-click to reset)"
                 onPointerDown={handleVerticalSplitStart}
                 onDoubleClick={() => setBuilderHeightPct(34)}
-                className="h-1 w-full shrink-0 cursor-row-resize touch-none bg-slate-800 transition-colors hover:bg-teal-500/80 active:bg-teal-400"
+                className="hidden h-1 w-full shrink-0 cursor-row-resize touch-none bg-slate-800 transition-colors hover:bg-teal-500/80 active:bg-teal-400 lg:block"
               />
 
-              <div className="min-h-0 flex-1 overflow-hidden">
+              <div className="h-[36rem] overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1">
                 <PayoffPanel />
               </div>
             </div>

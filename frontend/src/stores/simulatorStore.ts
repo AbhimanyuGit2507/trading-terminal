@@ -139,6 +139,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
     if (nextMode === "simulator") {
       const dates = await get().loadAvailableDates(market.symbol);
       if (get().mode !== "simulator") return;
+      useMarketStore.setState({ selectedChainExpiry: "" }); // today's expiry is not the replay's
       const lastDate = dates[dates.length - 1];
       const previous = get().simDatetimeIso;
       // Come back to the moment the user left, if there is data for it.
@@ -197,7 +198,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       : shiftIsoDate(toDate, -30);
     const reason = minDate && maxDate
       ? `Requested historical replay beyond cached ${market.symbol} window (${minDate} to ${maxDate}). Download older candles from DhanHQ?`
-      : `No local historical Parquet data cached for ${market.symbol}. Download from DhanHQ?`;
+      : `No past data is stored for ${market.symbol} yet. Download it from Dhan?`;
     useUiStore.getState().openIngestPrompt({
       symbol: market.symbol,
       fromDate,
@@ -214,6 +215,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       .filter((l) => l.status === "OPEN")
       .map((l) => l.contract_id);
 
+    // On a new day follow the nearest expiry, unless a later one was picked on purpose.
+    const onNearest = market.selectedChainExpiry === market.expiries[0]?.expiry_date;
+    const newDay = getIstDateStr(targetIso) !== getIstDateStr(market.asOfIso);
+    const chainExpiry = onNearest && newDay ? "" : market.selectedChainExpiry;
+
     clearSimulatorPrefetchCache();
     _queuedStep = null;
     const seq = ++_requestSeq;
@@ -222,7 +228,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
       const res = await jumpSimulator({
         symbol: market.symbol,
         target_dt: targetIso,
-        chain_expiry: market.selectedChainExpiry || null,
+        chain_expiry: chainExpiry || null,
         active_contracts: activeContracts,
         open_legs: effectiveLegs,
       });

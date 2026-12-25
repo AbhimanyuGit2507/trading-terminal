@@ -204,7 +204,6 @@ export function IngestHistoryModal() {
             { label: "1 Month", fn: () => isoMonthsAgo(1) },
             { label: "1 Year", fn: () => isoYearsAgo(1) },
             { label: "5 Years", fn: () => isoYearsAgo(5) },
-            { label: "10 Years", fn: () => isoYearsAgo(10) },
           ].map((p) => (
             <button
               key={p.label}

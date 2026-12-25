@@ -1597,7 +1597,7 @@ export function PayoffPanel() {
             spot={effectiveSpot}
             targetSpot={effectiveTargetSpot}
             targetDatetimeIso={clampedTargetDtIso}
-            baseDatetimeIso={baseDtIso}
+            baseDatetimeIso={asOfIso}
             nearestExpiry={nearestExpiry}
             ivShiftPct={whatIf.ivShiftPct}
             onChangeTargetSpot={(nextSpot) => setWhatIf({ targetSpot: nextSpot })}

@@ -148,13 +148,14 @@ dialog[open] {
   }
 }
 
+/* Below 1024px the page scrolls and each pane keeps a usable height. */
 .split-left-pane {
   width: 100%;
-  height: 40%;
+  height: 70dvh;
 }
 
 .split-builder-pane {
-  height: 44%;
+  height: auto;
 }
 
 @media (min-width: 1024px) {
