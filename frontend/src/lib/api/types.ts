@@ -13,6 +13,8 @@ export type BrokerOrderType = NonNullable<ApiSchemas["BatchOrderRequest"]["order
 export type SimulatorStepSize = ApiSchemas["SimulatorStepRequest"]["step"];
 export type FeedStatus = NonNullable<ApiSchemas["OptionChainSnapshotSchema"]["feed_status"]>;
 
+export type DataQuality = ApiSchemas["OptionChainSnapshotSchema"]["data_quality"];
+
 export type DhanStatusResponse = ApiSchemas["DhanStatusResponse"];
 export type DhanTokenSaveRequest = ApiSchemas["DhanTokenSaveRequest"];
 export type DhanTotpGenerateRequest = ApiSchemas["DhanTotpGenerateRequest"];
@@ -22,6 +24,7 @@ export type RiskConfigUpdateRequest = ApiSchemas["RiskConfigUpdateRequest"];
 export type ExecutionModeSwitchRequest = ApiSchemas["ExecutionModeSwitchRequest"];
 export type KillSwitchTriggerResponse = ApiSchemas["KillSwitchTriggerResponse"];
 export type FundLimitResponse = ApiSchemas["FundLimitResponse"];
+export type BrokerActionResponse = ApiSchemas["BrokerActionResponse"];
 export type BrokerOrderRecord = ApiSchemas["BrokerOrderRecordSchema"];
 export type BrokerPositionRecord = ApiSchemas["BrokerPositionRecordSchema"];
 export type BrokerReconcileResponse = ApiSchemas["BrokerReconcileResponse"];
@@ -82,9 +85,8 @@ export type SettledLegEvent = ApiSchemas["SettledLegEventSchema"];
 export type SimulatorJumpRequest = ApiSchemas["SimulatorJumpRequest"];
 export type SimulatorStepRequest = ApiSchemas["SimulatorStepRequest"];
 export type SimulatorStepResponse = ApiSchemas["SimulatorStepResponse"];
-export type WsSubscribeMessage =
-  | ApiSchemas["WsSubscribeMessage"]
-  | { action: "auth"; token: string };
+export type WsSubscribeMessage = Partial<ApiSchemas["WsSubscribeMessage"]> &
+  Pick<ApiSchemas["WsSubscribeMessage"], "action">;
 export type WsTickFrame = ApiSchemas["WsTickFrameSchema"];
 
 export interface MarketScheduleResponse {

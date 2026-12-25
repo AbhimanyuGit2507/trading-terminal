@@ -46,6 +46,7 @@ describe("Phase 5: Dark-Mode Lock, StockMock 5-Mode Navigation & Clean Offline S
     const m = useMarketStore.getState();
     m.setSnapshot({
       feed_status: "DISCONNECTED",
+      data_quality: "REAL",
       symbol: "NIFTY",
       exchange: "NSE_FNO",
       expiry: "2026-11-26",
@@ -82,6 +83,7 @@ describe("Phase 5: Dark-Mode Lock, StockMock 5-Mode Navigation & Clean Offline S
 
     m.setSnapshot({
       feed_status: "LIVE_DHAN",
+      data_quality: "REAL",
       symbol: "BANKNIFTY",
       exchange: "NSE_FNO",
       expiry: "2026-11-25",

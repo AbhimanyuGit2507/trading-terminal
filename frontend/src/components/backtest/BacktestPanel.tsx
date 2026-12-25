@@ -15,7 +15,7 @@ import type {
   BacktestRunResponse,
   IndexSymbol,
 } from "@/lib/api/types";
-import { formatInr, formatSignedInr } from "@/lib/format";
+import { formatInr, formatSignedInr, getIstDateStr, shiftIstDateStr } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -27,16 +27,37 @@ const WEEKDAY_LABELS = [
   { idx: 4, label: "Fri" },
 ];
 
+function legRule(
+  option_type: "CE" | "PE",
+  side: "BUY" | "SELL",
+  strike_offset: number,
+  stop_loss_pct: number | null = null
+): BacktestLegRule {
+  return {
+    option_type,
+    side,
+    lots: 1,
+    strike_selection: "ATM_OFFSET",
+    strike_offset,
+    target_value: 0,
+    stop_loss_pct,
+    target_pct: null,
+    trail_sl_pct: null,
+  };
+}
+
+const FIELD =
+  "w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] text-slate-100";
+const FIELD_LABEL = "mb-1 block text-[10px] font-semibold uppercase text-slate-400";
+
 export function BacktestPanel() {
   const defaultSymbol = useMarketStore((s) => s.symbol);
   const openIngestPrompt = useUiStore((s) => s.openIngestPrompt);
   const activeDrawer = useUiStore((s) => s.activeDrawer);
 
   const [symbol, setSymbol] = useState<IndexSymbol>(defaultSymbol);
-  const [fromDate, setFromDate] = useState("2026-11-18");
-  const [toDate, setToDate] = useState("2026-11-27");
-  const [cachedMinDate, setCachedMinDate] = useState<string | null>(null);
-  const [cachedMaxDate, setCachedMaxDate] = useState<string | null>(null);
+  const [fromDate, setFromDate] = useState(() => shiftIstDateStr(getIstDateStr(), -30));
+  const [toDate, setToDate] = useState(() => getIstDateStr());
   const [cachedDates, setCachedDates] = useState<string[]>([]);
   const [entryTime, setEntryTime] = useState("09:20");
   const [exitTime, setExitTime] = useState("15:20");
@@ -47,31 +68,19 @@ export function BacktestPanel() {
   const [expiryOnly, setExpiryOnly] = useState(false);
   const [overallSl, setOverallSl] = useState<string>("");
   const [overallTgt, setOverallTgt] = useState<string>("");
-  const [includeCharges, setIncludeCharges] = useState(false);
+  const [includeCharges, setIncludeCharges] = useState(true);
+
+  const [expiryRule, setExpiryRule] = useState<"CURRENT" | "NEXT" | "MONTHLY">("CURRENT");
+  const [daysToExpiry, setDaysToExpiry] = useState("");
+  const [slippagePct, setSlippagePct] = useState("0.5");
+  const [moveSlToCost, setMoveSlToCost] = useState(false);
+  const [lockTrigger, setLockTrigger] = useState("");
+  const [lockFloor, setLockFloor] = useState("");
+  const [allowModelled, setAllowModelled] = useState(false);
 
   const [legRules, setLegRules] = useState<BacktestLegRule[]>([
-    {
-      option_type: "CE",
-      side: "SELL",
-      lots: 1,
-      strike_selection: "ATM_OFFSET",
-      strike_offset: 0,
-      target_value: 0,
-      stop_loss_pct: 25,
-      target_pct: null,
-      trail_sl_pct: null,
-    },
-    {
-      option_type: "PE",
-      side: "SELL",
-      lots: 1,
-      strike_selection: "ATM_OFFSET",
-      strike_offset: 0,
-      target_value: 0,
-      stop_loss_pct: 25,
-      target_pct: null,
-      trail_sl_pct: null,
-    },
+    legRule("CE", "SELL", 0, 25),
+    legRule("PE", "SELL", 0, 25),
   ]);
 
   const [availableRange, setAvailableRange] = useState<string>("");
@@ -80,7 +89,6 @@ export function BacktestPanel() {
   const [result, setResult] = useState<BacktestRunResponse | null>(null);
 
   const chartElRef = useRef<HTMLDivElement | null>(null);
-  const chartRef = useRef<echarts.ECharts | null>(null);
   const seededDatesForSymbolRef = useRef<string>("");
 
   useEffect(() => {
@@ -88,8 +96,6 @@ export function BacktestPanel() {
     void getAvailableSimulatorDates(symbol)
       .then((res) => {
         setCachedDates(res.dates);
-        setCachedMinDate(res.min_date ?? null);
-        setCachedMaxDate(res.max_date ?? null);
         if (res.min_date && res.max_date) {
           if (seededDatesForSymbolRef.current !== symbol) {
             seededDatesForSymbolRef.current = symbol;
@@ -100,44 +106,22 @@ export function BacktestPanel() {
             `${res.dates.length} day(s): ${res.min_date} to ${res.max_date}`
           );
         } else {
-          setAvailableRange("No local historical data cached yet");
+          setAvailableRange("none yet");
         }
       })
-      .catch(() => setAvailableRange("Unable to check local Parquet dates"));
+      .catch(() => setAvailableRange("could not be checked"));
   }, [symbol, activeDrawer]);
 
+  // The chart's box only exists once there is a result, so the chart is made with it.
   useEffect(() => {
-    if (!chartElRef.current) return;
-    const chart =
-      chartRef.current ??
-      echarts.init(chartElRef.current, undefined, { renderer: "canvas" });
-    chartRef.current = chart;
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
-    const ro =
-      typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => chart.resize())
-        : null;
-    ro?.observe(chartElRef.current);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      ro?.disconnect();
-      if (chartRef.current) {
-        chartRef.current.dispose();
-        chartRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!chartRef.current) return;
+    const el = chartElRef.current;
     const pts = result?.equity_curve ?? [];
-    if (pts.length === 0) {
-      chartRef.current.clear();
-      return;
-    }
+    if (!el || pts.length === 0) return;
+    const chart = echarts.init(el, undefined, { renderer: "canvas" });
+    const observer = new ResizeObserver(() => chart.resize());
+    observer.observe(el);
 
-    chartRef.current.setOption(
+    chart.setOption(
       {
         backgroundColor: "#0b0f17",
         animation: false,
@@ -220,36 +204,36 @@ export function BacktestPanel() {
       },
       true
     );
+    return () => {
+      observer.disconnect();
+      chart.dispose();
+    };
   }, [result]);
 
   const handleRunBacktest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (legRules.length === 0) return;
 
-    const outOfCache =
-      cachedDates.length === 0 ||
-      (cachedMinDate !== null && fromDate < cachedMinDate) ||
-      (cachedMaxDate !== null && toDate > cachedMaxDate);
-
-    if (outOfCache) {
-      const missEnd =
-        cachedMinDate && fromDate < cachedMinDate
-          ? new Date(Date.parse(`${cachedMinDate}T00:00:00Z`) - 86_400_000)
-              .toISOString()
-              .slice(0, 10)
-          : toDate;
+    if (fromDate > toDate) {
+      setError("The From date is after the To date.");
+      return;
+    }
+    // Run on the stored days in the range; only ask to download when there are none at all.
+    if (!cachedDates.some((d) => d >= fromDate && d <= toDate)) {
       openIngestPrompt({
         symbol,
         fromDate,
-        toDate: missEnd >= fromDate ? missEnd : toDate,
-        reason:
-          cachedDates.length === 0
-            ? `No local historical Parquet data for ${symbol}. Download from DhanHQ to run this backtest.`
-            : `Requested backtest (${fromDate} to ${toDate}) goes beyond cached ${symbol} data (${cachedMinDate} to ${cachedMaxDate}). Download missing range from DhanHQ?`,
+        toDate,
+        reason: `No market data is stored for ${symbol} between ${fromDate} and ${toDate}. Download it from Dhan to run this backtest.`,
       });
       return;
     }
 
+    const dte = daysToExpiry
+      .split(",")
+      .map((v) => v.trim())
+      .filter((v) => /^\d+$/.test(v))
+      .map(Number);
     setIsRunning(true);
     setError(null);
     try {
@@ -265,6 +249,13 @@ export function BacktestPanel() {
         overall_sl_inr: overallSl ? Number(overallSl) : null,
         overall_target_inr: overallTgt ? Number(overallTgt) : null,
         include_charges: includeCharges,
+        expiry_rule: expiryRule,
+        days_to_expiry: dte.length > 0 ? dte : null,
+        slippage_pct: Math.max(0, Number(slippagePct) || 0),
+        move_sl_to_cost: moveSlToCost,
+        lock_profit_trigger_inr: Number(lockTrigger) > 0 ? Number(lockTrigger) : null,
+        lock_profit_floor_inr: Math.max(0, Number(lockFloor) || 0),
+        allow_modelled: allowModelled,
         legs: legRules,
       });
       setResult(res);
@@ -284,104 +275,50 @@ export function BacktestPanel() {
   };
 
   const applyRulePreset = (preset: "straddle" | "strangle" | "iron_fly") => {
-    if (preset === "straddle") {
-      setLegRules([
-        {
-          option_type: "CE",
-          side: "SELL",
-          lots: 1,
-          strike_selection: "ATM_OFFSET",
-          strike_offset: 0,
-          target_value: 0,
-          stop_loss_pct: 25,
-          target_pct: null,
-          trail_sl_pct: null,
-        },
-        {
-          option_type: "PE",
-          side: "SELL",
-          lots: 1,
-          strike_selection: "ATM_OFFSET",
-          strike_offset: 0,
-          target_value: 0,
-          stop_loss_pct: 25,
-          target_pct: null,
-          trail_sl_pct: null,
-        },
-      ]);
-    } else if (preset === "strangle") {
-      setLegRules([
-        {
-          option_type: "CE",
-          side: "SELL",
-          lots: 1,
-          strike_selection: "ATM_OFFSET",
-          strike_offset: 4,
-          target_value: 0,
-          stop_loss_pct: 30,
-          target_pct: null,
-          trail_sl_pct: null,
-        },
-        {
-          option_type: "PE",
-          side: "SELL",
-          lots: 1,
-          strike_selection: "ATM_OFFSET",
-          strike_offset: -4,
-          target_value: 0,
-          stop_loss_pct: 30,
-          target_pct: null,
-          trail_sl_pct: null,
-        },
-      ]);
-    } else {
-      setLegRules([
-        {
-          option_type: "CE",
-          side: "SELL",
-          lots: 1,
-          strike_selection: "ATM_OFFSET",
-          strike_offset: 0,
-          target_value: 0,
-          stop_loss_pct: null,
-          target_pct: null,
-          trail_sl_pct: null,
-        },
-        {
-          option_type: "PE",
-          side: "SELL",
-          lots: 1,
-          strike_selection: "ATM_OFFSET",
-          strike_offset: 0,
-          target_value: 0,
-          stop_loss_pct: null,
-          target_pct: null,
-          trail_sl_pct: null,
-        },
-        {
-          option_type: "CE",
-          side: "BUY",
-          lots: 1,
-          strike_selection: "ATM_OFFSET",
-          strike_offset: 4,
-          target_value: 0,
-          stop_loss_pct: null,
-          target_pct: null,
-          trail_sl_pct: null,
-        },
-        {
-          option_type: "PE",
-          side: "BUY",
-          lots: 1,
-          strike_selection: "ATM_OFFSET",
-          strike_offset: -4,
-          target_value: 0,
-          stop_loss_pct: null,
-          target_pct: null,
-          trail_sl_pct: null,
-        },
-      ]);
-    }
+    const legs: Record<typeof preset, BacktestLegRule[]> = {
+      straddle: [legRule("CE", "SELL", 0, 25), legRule("PE", "SELL", 0, 25)],
+      strangle: [legRule("CE", "SELL", 4, 30), legRule("PE", "SELL", -4, 30)],
+      iron_fly: [
+        legRule("CE", "SELL", 0),
+        legRule("PE", "SELL", 0),
+        legRule("CE", "BUY", 4),
+        legRule("PE", "BUY", -4),
+      ],
+    };
+    setLegRules(legs[preset]);
+  };
+
+  const downloadCsv = () => {
+    if (!result) return;
+    const header =
+      "Entry date,Entry time,Exit date,Exit time,Expiry,Spot entry,Spot exit,Gross P&L,Charges,Net P&L,Reason,Estimated prices,Legs";
+    const rows = result.trades.map((t) =>
+      [
+        t.trade_date,
+        t.entry_time,
+        t.exit_date ?? t.trade_date,
+        t.exit_time,
+        t.expiry,
+        t.spot_entry,
+        t.spot_exit,
+        t.gross_pnl,
+        t.charges,
+        t.net_pnl,
+        t.exit_reason,
+        t.estimated ? "yes" : "no",
+        t.legs_summary,
+      ]
+        .map((v) => `"${String(v).replaceAll('"', '""')}"`)
+        .join(",")
+    );
+    const url = URL.createObjectURL(
+      new Blob([[header, ...rows].join("\n")], { type: "text/csv" })
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `backtest_${result.symbol}_${result.from_date}_${result.to_date}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -395,10 +332,10 @@ export function BacktestPanel() {
           <div>
             <h1 className="flex items-center gap-2 text-sm font-bold text-white">
               <TrendingUp className="h-4 w-4 text-blue-400" />
-              Systematic Options Backtester (DuckDB 1-Min Replay)
+              Options Backtester
             </h1>
             <p className="mt-0.5 text-[11px] text-slate-400">
-              Parquet Inventory: <span className="text-slate-200">{availableRange}</span>
+              Stored market data: <span className="text-slate-200">{availableRange}</span>
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -551,6 +488,94 @@ export function BacktestPanel() {
           </div>
         </div>
 
+        {/* Expiry, cost and exit options */}
+        <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-800 pt-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
+          <label>
+            <span className={FIELD_LABEL}>Expiry</span>
+            <select
+              value={expiryRule}
+              onChange={(e) => setExpiryRule(e.target.value as typeof expiryRule)}
+              className={FIELD}
+            >
+              <option value="CURRENT">Nearest</option>
+              <option value="NEXT">Next after nearest</option>
+              <option value="MONTHLY">Monthly</option>
+            </select>
+          </label>
+          <label>
+            <span className={FIELD_LABEL}>Days to expiry</span>
+            <input
+              type="text"
+              placeholder="Any, or 0,1,2"
+              title="Trade only on days this many trading days before expiry. 0 is expiry day."
+              value={daysToExpiry}
+              onChange={(e) => setDaysToExpiry(e.target.value)}
+              className={FIELD}
+            />
+          </label>
+          <label>
+            <span className={FIELD_LABEL}>Slippage %</span>
+            <input
+              type="number"
+              min={0}
+              step={0.1}
+              title="How much worse than the recorded price each trade fills"
+              value={slippagePct}
+              onChange={(e) => setSlippagePct(e.target.value)}
+              className={FIELD}
+            />
+          </label>
+          <label>
+            <span className={FIELD_LABEL}>Lock profit after ₹</span>
+            <input
+              type="number"
+              min={0}
+              placeholder="Off"
+              title="Once the day's profit reaches this, exit if it falls back to the amount in the next box"
+              value={lockTrigger}
+              onChange={(e) => setLockTrigger(e.target.value)}
+              className={FIELD}
+            />
+          </label>
+          <label>
+            <span className={FIELD_LABEL}>Locked profit ₹</span>
+            <input
+              type="number"
+              min={0}
+              placeholder="0"
+              value={lockFloor}
+              onChange={(e) => setLockFloor(e.target.value)}
+              className={FIELD}
+            />
+          </label>
+          <div className="flex flex-col justify-end gap-1.5 text-[11px] text-slate-300">
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5"
+              title="When one leg hits its stop, move the other legs' stops to their entry price"
+            >
+              <input
+                type="checkbox"
+                checked={moveSlToCost}
+                onChange={(e) => setMoveSlToCost(e.target.checked)}
+                className="accent-blue-500"
+              />
+              Move SL to cost
+            </label>
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5"
+              title="Fill gaps in recorded prices with calculated ones. Results are then only a rough guide."
+            >
+              <input
+                type="checkbox"
+                checked={allowModelled}
+                onChange={(e) => setAllowModelled(e.target.checked)}
+                className="accent-blue-500"
+              />
+              Allow estimated prices
+            </label>
+          </div>
+        </div>
+
         {/* Weekdays Filter */}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
           <div className="flex items-center gap-1.5">
@@ -577,17 +602,7 @@ export function BacktestPanel() {
             onClick={() =>
               setLegRules((prev) => [
                 ...prev,
-                {
-                  option_type: "CE",
-                  side: "SELL",
-                  lots: 1,
-                  strike_selection: "ATM_OFFSET",
-                  strike_offset: 0,
-                  target_value: 0,
-                  stop_loss_pct: 25,
-                  target_pct: null,
-                  trail_sl_pct: null,
-                },
+                legRule("CE", "SELL", 0, 25),
               ])
             }
             className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-blue-500/50"
@@ -838,6 +853,32 @@ export function BacktestPanel() {
       {/* Results Section */}
       {result && (
         <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#111827] px-3 py-2 text-[11px] text-slate-300">
+            <span>
+              {result.days_tested} day(s) tested on an estimated capital of{" "}
+              {formatInr(result.estimated_capital, 0)}
+              {Object.entries(result.skipped_days ?? {}).map(
+                ([reason, count]) => ` · ${count} skipped: ${reason}`
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={downloadCsv}
+              disabled={result.trades.length === 0}
+              className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 font-medium text-slate-200 hover:border-blue-500/50 disabled:opacity-40"
+            >
+              Download CSV
+            </button>
+          </div>
+          {(result.warnings ?? []).map((w) => (
+            <p
+              key={w}
+              className="rounded-lg border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-200"
+            >
+              {w}
+            </p>
+          ))}
+
           {/* KPI Ribbon */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
             {[
@@ -899,7 +940,10 @@ export function BacktestPanel() {
           </div>
 
           {/* Equity Curve Chart */}
-          <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#111827]">
+          <div
+            hidden={result.equity_curve.length === 0}
+            className="overflow-hidden rounded-xl border border-slate-800 bg-[#111827]"
+          >
             <div className="h-[300px] w-full">
               <div ref={chartElRef} className="h-full w-full" />
             </div>
@@ -909,15 +953,14 @@ export function BacktestPanel() {
           <div className="max-h-[340px] overflow-auto rounded-xl border border-slate-800 bg-[#111827]">
             {result.trades.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-400">
-                No matching trading days found in Parquet for {symbol} between{" "}
-                {fromDate} and {toDate}. Download expired options history from
-                DhanHQ first.
+                No trades between {result.from_date} and {result.to_date}. The reasons for skipped
+                days are listed above.
               </div>
             ) : (
               <table className="w-full border-collapse text-xs">
                 <thead className="sticky top-0 bg-[#0e1523] text-[10px] uppercase tracking-wider text-slate-400">
                   <tr className="border-b border-slate-800">
-                    <th className="px-3 py-2 text-left">Trade Date</th>
+                    <th className="px-3 py-2 text-left">Entry → Exit</th>
                     <th className="px-2 py-2 text-left">Expiry</th>
                     <th className="px-2 py-2 text-right">Spot Entry → Exit</th>
                     <th className="px-2 py-2 text-right">Gross ₹</th>
@@ -928,10 +971,24 @@ export function BacktestPanel() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 font-mono">
-                  {result.trades.map((t) => (
-                    <tr key={t.trade_date} className="hover:bg-slate-800/40">
+                  {result.trades.map((t, idx) => (
+                    <tr key={`${t.trade_date}-${idx}`} className="hover:bg-slate-800/40">
                       <td className="px-3 py-1.5 text-slate-100">
-                        {t.trade_date}
+                        {t.trade_date} {t.entry_time}
+                        <span className="text-slate-500">
+                          {" "}
+                          →{" "}
+                          {t.exit_date && t.exit_date !== t.trade_date ? `${t.exit_date} ` : ""}
+                          {t.exit_time}
+                        </span>
+                        {t.estimated && (
+                          <span
+                            title="Some prices in this trade were calculated, not recorded"
+                            className="ml-1 rounded bg-amber-500/15 px-1 font-sans text-[9px] text-amber-300"
+                          >
+                            estimated
+                          </span>
+                        )}
                       </td>
                       <td className="px-2 py-1.5 text-slate-400">{t.expiry}</td>
                       <td className="px-2 py-1.5 text-right text-slate-300">

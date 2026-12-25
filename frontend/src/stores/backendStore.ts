@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  ApiError,
   getAuthStatus,
   pingBackendHealth,
   verifyTerminalPasscode,
@@ -87,8 +88,9 @@ export const useBackendStore = create<BackendLifecycleState>((set, get) => ({
             });
             return;
           }
-        } catch {
-          clearTerminalKey();
+        } catch (err) {
+          // Only a real "wrong passcode" answer may forget it, not a network hiccup.
+          if (err instanceof ApiError && err.status === 401) clearTerminalKey();
         }
       }
 

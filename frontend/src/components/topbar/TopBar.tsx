@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { ExecutionMode, IndexSymbol } from "@/lib/api/types";
 import { formatDhanPill } from "@/lib/dhanStatus";
+import { getIstDateStr } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -77,23 +78,27 @@ export function TopBar() {
   const isKillArmed = useRiskStore((s) => s.isKillArmed);
   const isTriggeringKill = useRiskStore((s) => s.isTriggeringKill);
   const requestModeSwitch = useRiskStore((s) => s.requestModeSwitch);
-  const setExecutionModeLocal = useRiskStore((s) => s.setExecutionModeLocal);
   const armOrTriggerKillSwitch = useRiskStore((s) => s.armOrTriggerKillSwitch);
 
   const handleSymbolChange = async (nextSym: IndexSymbol) => {
     if (nextSym === symbol) return;
     if (navMode === "simulator" || simMode === "simulator") {
-      useMarketStore.setState({ symbol: nextSym });
+      // The old index's expiry means nothing for the new one.
+      useMarketStore.setState({ symbol: nextSym, selectedChainExpiry: "" });
       const dates = await loadAvailableDates(nextSym);
-      if (dates.length > 0) {
-        await jumpToDateTime(`${dates[dates.length - 1]}T09:20:00+05:30`);
-      } else {
-        await loadChain(nextSym);
-      }
+      const sameMoment = dates.includes(getIstDateStr(simDatetimeIso)) ? simDatetimeIso : null;
+      const target =
+        sameMoment ??
+        (dates.length > 0 ? `${dates[dates.length - 1]}T09:20:00+05:30` : simDatetimeIso);
+      if (target) await jumpToDateTime(target);
       return;
     }
-    const snap = await loadChain(nextSym, undefined, undefined);
-    resetWhatIf(snap.spot, snap.as_of);
+    try {
+      const snap = await loadChain(nextSym, undefined, undefined);
+      resetWhatIf(snap.spot, snap.as_of);
+    } catch {
+      // loadChain already shows the error above the workspace
+    }
   };
 
   const handleNavClick = async (nextNav: NavMode) => {
@@ -120,7 +125,7 @@ export function TopBar() {
   };
 
   const handleExecModeClick = async (next: ExecutionMode) => {
-    if (next !== "PAPER_LIVE" && !dhanStatus?.connected && feedStatus !== "LIVE_DHAN") {
+    if (next !== "PAPER_LIVE" && !dhanStatus?.connected && !dhanStatus?.trading_ready) {
       setLastExecutionNotice(
         `Connect your DhanHQ Client ID & daily token first to switch to ${
           next === "DHAN_LIVE" ? "Live" : "Sandbox"
@@ -139,7 +144,8 @@ export function TopBar() {
         res.error ??
           (next === "PAPER_LIVE"
             ? "Unable to switch backend execution mode to Paper."
-            : "Connect DhanHQ token before switching to Sandbox.")
+            : "Connect DhanHQ token before switching to Sandbox."),
+        "err"
       );
       if (next !== "PAPER_LIVE") {
         setActiveDrawer("dhan");
@@ -150,11 +156,20 @@ export function TopBar() {
   const handleKillSwitchClick = async () => {
     const res = await armOrTriggerKillSwitch("Manual KILL SWITCH clicked from TopBar");
     if (res.triggered) {
-      setLastExecutionNotice(
-        `KILL SWITCH EXECUTED: Cancelled ${res.triggered.cancelled_orders} order(s), exited ${res.triggered.exited_positions} position batch(es), ${res.triggered.fallback_exits} fallback market exit(s).`
-      );
+      const t = res.triggered;
+      // When something is still open, the risk store already shows the red warning.
+      if (t.flat) {
+        setLastExecutionNotice(
+          `Kill switch done: all positions closed, ${t.cancelled_orders} order(s) cancelled. New orders are blocked.`,
+          "ok"
+        );
+      }
+      void useStrategyStore.getState().syncPendingOrders();
     } else if (res.error) {
-      setLastExecutionNotice(`Kill switch error: ${res.error}`);
+      setLastExecutionNotice(
+        `Kill switch failed: ${res.error}. Close your positions in the Dhan app now.`,
+        "err"
+      );
     }
   };
 
@@ -391,6 +406,17 @@ export function TopBar() {
           </button>
         </div>
       </div>
+
+      {(riskState?.exit_incomplete || riskState?.breaker_error) && (
+        <div
+          role="alert"
+          className="border-t border-rose-500 bg-rose-700 px-4 py-1.5 text-xs font-semibold text-white"
+        >
+          {riskState.exit_incomplete
+            ? "The emergency exit has not finished. Some positions may still be open. The server keeps retrying; check the Dhan app now."
+            : `Loss protection can't check your Dhan account right now: ${riskState.breaker_error}`}
+        </div>
+      )}
     </header>
   );
 }

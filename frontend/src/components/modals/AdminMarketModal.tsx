@@ -8,6 +8,7 @@ import {
   updateMarketSchedule,
 } from "@/lib/api/client";
 import type { MarketScheduleResponse } from "@/lib/api/types";
+import { RiskLimitsForm } from "@/components/ui/RiskLimitsForm";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -313,6 +314,11 @@ export function AdminMarketModal() {
               </span>
             ))}
           </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+          <h2 className="mb-2 font-semibold text-slate-200">Trading limits for Dhan orders</h2>
+          <RiskLimitsForm />
         </div>
 
         {/* Daily Auto-Download */}

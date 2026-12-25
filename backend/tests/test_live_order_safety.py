@@ -394,3 +394,25 @@ def test_request_urls_with_pin_are_not_logged() -> None:
 
     configure_logging()
     assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+
+async def test_batch_status_follows_every_leg_without_sending_again(desk: Desk) -> None:
+    desk.dhan.fill = lambda body: {"orderStatus": "PENDING", "filledQty": 0}
+    key = uuid.uuid4()
+    first = await desk.send(
+        [
+            OrderLegInstruction(contract_id=CE, side="BUY", lots=1, limit_price=Decimal("101.5")),
+            OrderLegInstruction(contract_id=PE, side="BUY", lots=2, limit_price=Decimal("101.5")),
+        ],
+        key=key,
+    )
+    assert not first.complete
+    sent = len(desk.dhan.posted)
+    for order in desk.dhan.orders.values():
+        order.update(orderStatus="TRADED", filledQty=order["quantity"], averageTradedPrice=101.5)
+
+    now = await desk.broker.batch_status(desk.session, key)
+    assert now is not None and now.complete
+    assert {f.contract_id: f.filled_qty for f in now.fills} == {CE: LOT, PE: 2 * LOT}
+    assert len(desk.dhan.posted) == sent
+    assert await desk.broker.batch_status(desk.session, uuid.uuid4()) is None

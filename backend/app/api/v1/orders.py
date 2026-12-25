@@ -10,11 +10,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_execution_provider
+from app.api.deps import get_dhan_broker, get_execution_provider
 from app.db.models import LiveOrderModel, VirtualOrderModel
 from app.db.session import get_db_session
 from app.providers.base import ExecutionProvider
-from app.providers.dhan_broker import DhanBrokerError
+from app.providers.dhan_broker import DhanBrokerError, DhanExecutionProvider
 from app.providers.virtual_broker import KillSwitchEngagedError, TradingModeMismatchError
 from app.schemas.domain import (
     BatchOrderRequest,
@@ -52,10 +52,29 @@ async def execute_orders(
         raise HTTPException(status_code=503, detail=f"Order database unavailable: {exc}") from exc
 
 
+@router.get("/batch/{idempotency_key}", response_model=ExecutionResultSchema)
+async def get_order_batch(
+    idempotency_key: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    dhan_broker: DhanExecutionProvider = Depends(get_dhan_broker),
+) -> ExecutionResultSchema:
+    """Where every leg sent under one key stands now. 404 means the server never received it."""
+    virtual = (
+        await session.execute(
+            select(VirtualOrderModel).where(VirtualOrderModel.idempotency_key == idempotency_key)
+        )
+    ).scalar_one_or_none()
+    if virtual is not None and "cached_result" in virtual.metadata_json:
+        return ExecutionResultSchema.model_validate(virtual.metadata_json["cached_result"])
+    result = await dhan_broker.batch_status(session, idempotency_key)
+    if result is None:
+        raise HTTPException(status_code=404, detail="No order was received under this key.")
+    return result
+
+
 @router.get("", response_model=list[OrderAuditLogSchema])
 async def list_orders(
     strategy_id: UUID | None = None,
-    idempotency_key: UUID | None = None,
     source: Literal["all", "virtual", "live"] = "all",
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=10000),
@@ -67,8 +86,6 @@ async def list_orders(
         v_stmt = select(VirtualOrderModel).order_by(VirtualOrderModel.created_at.desc())
         if strategy_id is not None:
             v_stmt = v_stmt.where(VirtualOrderModel.strategy_id == strategy_id)
-        if idempotency_key is not None:
-            v_stmt = v_stmt.where(VirtualOrderModel.idempotency_key == idempotency_key)
         v_rows = (await session.execute(v_stmt.limit(limit + offset))).scalars().all()
         logs.extend(OrderAuditLogSchema.model_validate(r, from_attributes=True) for r in v_rows)
 
@@ -76,8 +93,6 @@ async def list_orders(
         l_stmt = select(LiveOrderModel).order_by(LiveOrderModel.created_at.desc())
         if strategy_id is not None:
             l_stmt = l_stmt.where(LiveOrderModel.strategy_id == strategy_id)
-        if idempotency_key is not None:
-            l_stmt = l_stmt.where(LiveOrderModel.idempotency_key == idempotency_key)
         l_rows = (await session.execute(l_stmt.limit(limit + offset))).scalars().all()
         logs.extend(OrderAuditLogSchema.model_validate(r, from_attributes=True) for r in l_rows)
 

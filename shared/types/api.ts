@@ -132,7 +132,7 @@ export interface paths {
         };
         /**
          * Get Rolling Straddle
-         * @description Compute minute-by-minute ATM Combined Straddle Premium + Spot + VWAP from real Parquet.
+         * @description Compute minute-by-minute ATM Combined Straddle Premium + Spot + VWAP from real Parquet or live intraday.
          */
         get: operations["get_rolling_straddle_api_v1_charts_rolling_straddle_get"];
         put?: never;
@@ -194,6 +194,26 @@ export interface paths {
         put?: never;
         /** Execute Orders */
         post: operations["execute_orders_api_v1_orders_execute_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/batch/{idempotency_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Order Batch
+         * @description Where every leg sent under one key stands now. 404 means the server never received it.
+         */
+        get: operations["get_order_batch_api_v1_orders_batch__idempotency_key__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -325,6 +345,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/simulator/ingest/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Ingest Job
+         * @description Start a background multi-month/multi-year historical ingestion job (non-blocking).
+         */
+        post: operations["start_ingest_job_api_v1_simulator_ingest_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/simulator/ingest/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ingest Job Status
+         * @description Return live progress of the active or most recent background historical ingestion job.
+         */
+        get: operations["get_ingest_job_status_api_v1_simulator_ingest_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/simulator/ingest/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Ingest Job
+         * @description Cancel an in-progress historical ingestion job, preserving already-written Parquet partitions.
+         */
+        post: operations["cancel_ingest_job_api_v1_simulator_ingest_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/broker/dhan/status": {
         parameters: {
             query?: never;
@@ -402,7 +482,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Disconnect Dhan */
+        /**
+         * Disconnect Dhan
+         * @description Stop using Dhan. New real orders are blocked; the loss limit keeps watching open trades.
+         */
         post: operations["disconnect_dhan_api_v1_broker_dhan_disconnect_post"];
         delete?: never;
         options?: never;
@@ -472,6 +555,44 @@ export interface paths {
         put?: never;
         /** Reconcile Dhan Orders */
         post: operations["reconcile_dhan_orders_api_v1_broker_dhan_reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/broker/dhan/orders/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Modify Dhan Order */
+        put: operations["modify_dhan_order_api_v1_broker_dhan_orders__order_id__put"];
+        post?: never;
+        /** Cancel Dhan Order */
+        delete: operations["cancel_dhan_order_api_v1_broker_dhan_orders__order_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/broker/dhan/broker-loss-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Broker Loss Limit
+         * @description Copy today's max loss to Dhan's own P&L exit, which works even if this server is asleep.
+         */
+        post: operations["set_broker_loss_limit_api_v1_broker_dhan_broker_loss_limit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -563,6 +684,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/auth-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Auth Status */
+        get: operations["get_auth_status_api_v1_system_auth_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/auth-verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Auth */
+        post: operations["verify_auth_api_v1_system_auth_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/egress-ip": {
         parameters: {
             query?: never;
@@ -600,10 +755,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/market-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Market Schedule Endpoint */
+        get: operations["get_market_schedule_endpoint_api_v1_system_market_schedule_get"];
+        /** Update Market Schedule Endpoint */
+        put: operations["update_market_schedule_endpoint_api_v1_system_market_schedule_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/auto-ingest-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trigger Auto Ingest Now */
+        post: operations["trigger_auto_ingest_now_api_v1_system_auto_ingest_now_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AuthStatusResponse */
+        AuthStatusResponse: {
+            /** Auth Required */
+            auth_required: boolean;
+            /**
+             * Environment
+             * @default development
+             * @enum {string}
+             */
+            environment: "development" | "production";
+        };
+        /** AuthVerifyRequest */
+        AuthVerifyRequest: {
+            /** Key */
+            key: string;
+        };
+        /** AuthVerifyResponse */
+        AuthVerifyResponse: {
+            /** Authenticated */
+            authenticated: boolean;
+        };
         /** AvailableDatesResponse */
         AvailableDatesResponse: {
             /**
@@ -623,7 +834,7 @@ export interface components {
              * Data Source
              * @enum {string}
              */
-            data_source: "parquet" | "mock_fallback";
+            data_source: "parquet" | "mock_fallback" | "none";
         };
         /** BacktestEquityPoint */
         BacktestEquityPoint: {
@@ -730,6 +941,36 @@ export interface components {
             include_charges: boolean;
             /** Legs */
             legs: components["schemas"]["BacktestLegRule"][];
+            /**
+             * Expiry Rule
+             * @default CURRENT
+             * @enum {string}
+             */
+            expiry_rule: "CURRENT" | "NEXT" | "MONTHLY";
+            /** Days To Expiry */
+            days_to_expiry?: number[] | null;
+            /**
+             * Slippage Pct
+             * @default 0
+             */
+            slippage_pct: number;
+            /**
+             * Move Sl To Cost
+             * @default false
+             */
+            move_sl_to_cost: boolean;
+            /** Lock Profit Trigger Inr */
+            lock_profit_trigger_inr?: number | null;
+            /**
+             * Lock Profit Floor Inr
+             * @default 0
+             */
+            lock_profit_floor_inr: number;
+            /**
+             * Allow Modelled
+             * @default false
+             */
+            allow_modelled: boolean;
         };
         /** BacktestRunResponse */
         BacktestRunResponse: {
@@ -776,6 +1017,17 @@ export interface components {
             estimated_capital: number;
             /** Equity Curve */
             equity_curve: components["schemas"]["BacktestEquityPoint"][];
+            /**
+             * Days Tested
+             * @default 0
+             */
+            days_tested: number;
+            /** Skipped Days */
+            skipped_days?: {
+                [key: string]: number;
+            };
+            /** Warnings */
+            warnings?: string[];
             /** Trades */
             trades: components["schemas"]["BacktestTradeRecord"][];
         };
@@ -809,6 +1061,13 @@ export interface components {
             exit_reason: string;
             /** Legs Summary */
             legs_summary: string;
+            /** Exit Date */
+            exit_date?: string | null;
+            /**
+             * Estimated
+             * @default false
+             */
+            estimated: boolean;
         };
         /** BatchOrderRequest */
         BatchOrderRequest: {
@@ -846,6 +1105,15 @@ export interface components {
             /** Legs */
             legs: components["schemas"]["OrderLegInstruction"][];
         };
+        /** BrokerActionResponse */
+        BrokerActionResponse: {
+            /** Order Id */
+            order_id: string;
+            /** Order Status */
+            order_status: string;
+            /** Message */
+            message?: string | null;
+        };
         /** BrokerOrderRecordSchema */
         BrokerOrderRecordSchema: {
             /** Order Id */
@@ -860,6 +1128,8 @@ export interface components {
             exchange_segment: string;
             /** Security Id */
             security_id: string;
+            /** Contract Id */
+            contract_id?: string | null;
             /** Trading Symbol */
             trading_symbol?: string | null;
             /** Product Type */
@@ -933,6 +1203,12 @@ export interface components {
              * @default 1
              */
             multiplier: number;
+            /** Contract Id */
+            contract_id?: string | null;
+            /** Lot Size */
+            lot_size?: number | null;
+            /** Ltp */
+            ltp?: number | null;
         };
         /** BrokerReconcileResponse */
         BrokerReconcileResponse: {
@@ -1019,6 +1295,8 @@ export interface components {
              * Format: date-time
              */
             closed_at: string;
+            /** Entry Time */
+            entry_time?: string | null;
         };
         /** DhanStatusResponse */
         DhanStatusResponse: {
@@ -1028,7 +1306,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "LIVE_DHAN" | "MOCK_FALLBACK" | "TOKEN_EXPIRED" | "DISCONNECTED";
+            mode: "LIVE_DHAN" | "DATA_API_BLOCKED" | "MOCK_FALLBACK" | "TOKEN_EXPIRED" | "DISCONNECTED";
             /** Client Id Masked */
             client_id_masked?: string | null;
             /** Account Name */
@@ -1041,6 +1319,16 @@ export interface components {
             seconds_remaining?: number | null;
             /** Message */
             message?: string | null;
+            /**
+             * Trading Ready
+             * @default false
+             */
+            trading_ready: boolean;
+            /**
+             * Data Ready
+             * @default false
+             */
+            data_ready: boolean;
         };
         /** DhanTokenSaveRequest */
         DhanTokenSaveRequest: {
@@ -1117,6 +1405,13 @@ export interface components {
             realized_pnl_delta: string;
             /** Fills */
             fills: components["schemas"]["OrderFillSchema"][];
+            /**
+             * Complete
+             * @default true
+             */
+            complete: boolean;
+            /** Message */
+            message?: string | null;
         };
         /** ExpiryInfoSchema */
         ExpiryInfoSchema: {
@@ -1189,7 +1484,7 @@ export interface components {
              * @default WEEK
              * @enum {string}
              */
-            expiry_flag: "WEEK" | "MONTH";
+            expiry_flag: "WEEK" | "MONTH" | "ALL";
         };
         /** HistoryIngestResponse */
         HistoryIngestResponse: {
@@ -1206,8 +1501,71 @@ export interface components {
             iv_backfilled: number;
             /** Requests Made */
             requests_made: number;
+            /**
+             * Skipped Windows
+             * @default 0
+             */
+            skipped_windows: number;
             /** Available Dates */
             available_dates: string[];
+        };
+        /** IngestJobStatusResponse */
+        IngestJobStatusResponse: {
+            /** Job Id */
+            job_id?: string | null;
+            /**
+             * Status
+             * @default idle
+             * @enum {string}
+             */
+            status: "idle" | "running" | "completed" | "failed" | "cancelled";
+            /**
+             * Symbol
+             * @default NIFTY
+             * @enum {string}
+             */
+            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /**
+             * Expiry Flag
+             * @default WEEK
+             * @enum {string}
+             */
+            expiry_flag: "WEEK" | "MONTH" | "ALL";
+            /** From Date */
+            from_date?: string | null;
+            /** To Date */
+            to_date?: string | null;
+            /**
+             * Windows Done
+             * @default 0
+             */
+            windows_done: number;
+            /**
+             * Windows Total
+             * @default 0
+             */
+            windows_total: number;
+            /** Current Window */
+            current_window?: string | null;
+            /**
+             * Bars Written
+             * @default 0
+             */
+            bars_written: number;
+            /**
+             * Files Written
+             * @default 0
+             */
+            files_written: number;
+            /**
+             * Skipped Windows
+             * @default 0
+             */
+            skipped_windows: number;
+            /** Error */
+            error?: string | null;
+            /** Available Dates */
+            available_dates?: string[];
         };
         /** InstrumentSpecSchema */
         InstrumentSpecSchema: {
@@ -1287,7 +1645,7 @@ export interface components {
              * Data Source
              * @enum {string}
              */
-            data_source: "parquet" | "none";
+            data_source: "parquet" | "model" | "none";
             /** Points */
             points: components["schemas"]["IntradayMtmPoint"][];
         };
@@ -1309,6 +1667,15 @@ export interface components {
             exited_positions: number;
             /** Fallback Exits */
             fallback_exits: number;
+            /**
+             * Flat
+             * @default true
+             */
+            flat: boolean;
+            /** Environments */
+            environments?: string[];
+            /** Remaining Positions */
+            remaining_positions?: string[];
             /** Errors */
             errors?: string[];
             /**
@@ -1366,6 +1733,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Is Live
+             * @default false
+             */
+            is_live: boolean;
         };
         /** MarginBreakdownSchema */
         MarginBreakdownSchema: {
@@ -1382,6 +1754,30 @@ export interface components {
              * @default estimated_stress
              */
             margin_source: string;
+        };
+        /** MarketScheduleUpdatePayload */
+        MarketScheduleUpdatePayload: {
+            /** Market Open Ist */
+            market_open_ist?: string | null;
+            /** Market Close Ist */
+            market_close_ist?: string | null;
+            /** Trading Weekdays */
+            trading_weekdays?: number[] | null;
+            /** Holidays */
+            holidays?: string[] | null;
+            /** Freeze Off Market Hours */
+            freeze_off_market_hours?: boolean | null;
+            /** Auto Ingest Enabled */
+            auto_ingest_enabled?: boolean | null;
+            /** Auto Ingest Time Ist */
+            auto_ingest_time_ist?: string | null;
+        };
+        /** ModifyBrokerOrderRequest */
+        ModifyBrokerOrderRequest: {
+            /** Price */
+            price: number | string;
+            /** Quantity */
+            quantity?: number | null;
         };
         /** NetGreeksSchema */
         NetGreeksSchema: {
@@ -1481,6 +1877,11 @@ export interface components {
             pe_oi: number;
             /** Pe Oi Change */
             pe_oi_change: number;
+            /**
+             * Is Modelled
+             * @default false
+             */
+            is_modelled: boolean;
         };
         /** OptionChainSnapshotSchema */
         OptionChainSnapshotSchema: {
@@ -1525,7 +1926,13 @@ export interface components {
              * @default DISCONNECTED
              * @enum {string}
              */
-            feed_status: "LIVE_DHAN" | "MOCK_FALLBACK" | "TOKEN_EXPIRED" | "DISCONNECTED";
+            feed_status: "LIVE_DHAN" | "DATA_API_BLOCKED" | "MOCK_FALLBACK" | "TOKEN_EXPIRED" | "DISCONNECTED";
+            /**
+             * Data Quality
+             * @default REAL
+             * @enum {string}
+             */
+            data_quality: "REAL" | "PARTIAL" | "MODELLED";
             /**
              * Day Open
              * @default 0
@@ -1632,6 +2039,8 @@ export interface components {
             limit_price?: string | null;
             /** Fill Price */
             fill_price?: string | null;
+            /** Filled Qty */
+            filled_qty?: number | null;
             /** Status */
             status: string;
             /** Broker Order Id */
@@ -1688,10 +2097,15 @@ export interface components {
             /** Fill Price */
             fill_price: string;
             /**
+             * Filled Qty
+             * @default 0
+             */
+            filled_qty: number;
+            /**
              * Status
              * @enum {string}
              */
-            status: "PENDING" | "TRANSIT" | "TRADED" | "FILLED" | "REJECTED" | "CANCELLED";
+            status: "SUBMITTING" | "UNKNOWN" | "PENDING" | "TRANSIT" | "PART_TRADED" | "TRADED" | "FILLED" | "REJECTED" | "CANCELLED" | "EXPIRED";
             /** Broker Order Id */
             broker_order_id?: string | null;
             /**
@@ -1906,6 +2320,18 @@ export interface components {
              * @default 0
              */
             net_mtm_inr: number;
+            /**
+             * Live Protection Armed
+             * @default false
+             */
+            live_protection_armed: boolean;
+            /** Breaker Error */
+            breaker_error?: string | null;
+            /**
+             * Exit Incomplete
+             * @default false
+             */
+            exit_incomplete: boolean;
         };
         /** RollingStraddlePoint */
         RollingStraddlePoint: {
@@ -1945,7 +2371,7 @@ export interface components {
              * Data Source
              * @enum {string}
              */
-            data_source: "parquet" | "dhan_intraday" | "none";
+            data_source: "parquet" | "model" | "dhan_intraday" | "none";
             /** Points */
             points: components["schemas"]["RollingStraddlePoint"][];
         };
@@ -2039,6 +2465,11 @@ export interface components {
             active_contracts?: string[];
             /** Open Legs */
             open_legs?: components["schemas"]["StrategyLegSchema"][];
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
         };
         /** SimulatorStepResponse */
         SimulatorStepResponse: {
@@ -2062,7 +2493,7 @@ export interface components {
              * @default parquet
              * @enum {string}
              */
-            data_source: "parquet" | "mock_fallback";
+            data_source: "parquet" | "mock_fallback" | "none";
             /**
              * End Of Data
              * @default false
@@ -2186,6 +2617,16 @@ export interface components {
             stop_loss_price?: number | null;
             /** Trailing Jump */
             trailing_jump?: number | null;
+            /** Entry Time */
+            entry_time?: string | null;
+            /** Placed Mode */
+            placed_mode?: ("SIMULATOR" | "PAPER" | "PAPER_LIVE" | "SANDBOX" | "DHAN_SANDBOX" | "LIVE" | "DHAN_LIVE") | null;
+            /** Pending Action */
+            pending_action?: ("OPEN" | "EXIT") | null;
+            /** Pending Key */
+            pending_key?: string | null;
+            /** Pending Lots */
+            pending_lots?: number | null;
         };
         /** StrategyResponse */
         StrategyResponse: {
@@ -2281,7 +2722,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "subscribe" | "unsubscribe" | "ping";
+            action: "auth" | "subscribe" | "unsubscribe" | "ping";
             /**
              * Symbol
              * @default NIFTY
@@ -2295,6 +2736,11 @@ export interface components {
             chain_expiry: string | null;
             /** Active Contracts */
             active_contracts?: string[];
+            /**
+             * Token
+             * @default null
+             */
+            token: string | null;
         };
         /** WsTickFrameSchema */
         WsTickFrameSchema: {
@@ -2308,7 +2754,7 @@ export interface components {
              * @default MOCK_FALLBACK
              * @enum {string}
              */
-            feed_status: "LIVE_DHAN" | "MOCK_FALLBACK" | "TOKEN_EXPIRED" | "DISCONNECTED";
+            feed_status: "LIVE_DHAN" | "DATA_API_BLOCKED" | "MOCK_FALLBACK" | "TOKEN_EXPIRED" | "DISCONNECTED";
             /**
              * Symbol
              * @default null
@@ -2355,6 +2801,12 @@ export interface components {
             leg_quotes?: {
                 [key: string]: components["schemas"]["LegQuoteSchema"];
             };
+            /**
+             * Data Quality
+             * @default REAL
+             * @enum {string}
+             */
+            data_quality: "REAL" | "PARTIAL" | "MODELLED";
             /**
              * Message
              * @default null
@@ -2721,6 +3173,37 @@ export interface operations {
             };
         };
     };
+    get_order_batch_api_v1_orders_batch__idempotency_key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                idempotency_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionResultSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_orders_api_v1_orders_get: {
         parameters: {
             query?: {
@@ -3033,6 +3516,79 @@ export interface operations {
             };
         };
     };
+    start_ingest_job_api_v1_simulator_ingest_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HistoryIngestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestJobStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ingest_job_status_api_v1_simulator_ingest_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestJobStatusResponse"];
+                };
+            };
+        };
+    };
+    cancel_ingest_job_api_v1_simulator_ingest_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestJobStatusResponse"];
+                };
+            };
+        };
+    };
     get_dhan_status_api_v1_broker_dhan_status_get: {
         parameters: {
             query?: never;
@@ -3283,6 +3839,98 @@ export interface operations {
             };
         };
     };
+    modify_dhan_order_api_v1_broker_dhan_orders__order_id__put: {
+        parameters: {
+            query?: {
+                env?: ("SANDBOX" | "LIVE") | null;
+            };
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModifyBrokerOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_dhan_order_api_v1_broker_dhan_orders__order_id__delete: {
+        parameters: {
+            query?: {
+                env?: ("SANDBOX" | "LIVE") | null;
+            };
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_broker_loss_limit_api_v1_broker_dhan_broker_loss_limit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+    };
     get_risk_status_api_v1_risk_status_get: {
         parameters: {
             query?: never;
@@ -3435,6 +4083,59 @@ export interface operations {
             };
         };
     };
+    get_auth_status_api_v1_system_auth_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthStatusResponse"];
+                };
+            };
+        };
+    };
+    verify_auth_api_v1_system_auth_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthVerifyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_egress_ip_api_v1_system_egress_ip_get: {
         parameters: {
             query?: never;
@@ -3484,6 +4185,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_market_schedule_endpoint_api_v1_system_market_schedule_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    update_market_schedule_endpoint_api_v1_system_market_schedule_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarketScheduleUpdatePayload"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trigger_auto_ingest_now_api_v1_system_auto_ingest_now_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

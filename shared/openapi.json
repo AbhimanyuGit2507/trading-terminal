@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "StockMock Indian F&O Terminal API",
+    "title": "TradeFastly Indian F&O Terminal API",
     "version": "0.2.0"
   },
   "paths": {
@@ -380,7 +380,7 @@
           "charts"
         ],
         "summary": "Get Rolling Straddle",
-        "description": "Compute minute-by-minute ATM Combined Straddle Premium + Spot + VWAP from real Parquet.",
+        "description": "Compute minute-by-minute ATM Combined Straddle Premium + Spot + VWAP from real Parquet or live intraday.",
         "operationId": "get_rolling_straddle_api_v1_charts_rolling_straddle_get",
         "parameters": [
           {
@@ -620,6 +620,50 @@
         }
       }
     },
+    "/api/v1/orders/batch/{idempotency_key}": {
+      "get": {
+        "tags": [
+          "orders"
+        ],
+        "summary": "Get Order Batch",
+        "description": "Where every leg sent under one key stands now. 404 means the server never received it.",
+        "operationId": "get_order_batch_api_v1_orders_batch__idempotency_key__get",
+        "parameters": [
+          {
+            "name": "idempotency_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Idempotency Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionResultSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orders": {
       "get": {
         "tags": [
@@ -678,6 +722,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 10000,
               "minimum": 0,
               "default": 0,
               "title": "Offset"
@@ -1077,6 +1122,92 @@
         }
       }
     },
+    "/api/v1/simulator/ingest/start": {
+      "post": {
+        "tags": [
+          "simulator"
+        ],
+        "summary": "Start Ingest Job",
+        "description": "Start a background multi-month/multi-year historical ingestion job (non-blocking).",
+        "operationId": "start_ingest_job_api_v1_simulator_ingest_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HistoryIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJobStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/ingest/status": {
+      "get": {
+        "tags": [
+          "simulator"
+        ],
+        "summary": "Get Ingest Job Status",
+        "description": "Return live progress of the active or most recent background historical ingestion job.",
+        "operationId": "get_ingest_job_status_api_v1_simulator_ingest_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJobStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/simulator/ingest/cancel": {
+      "post": {
+        "tags": [
+          "simulator"
+        ],
+        "summary": "Cancel Ingest Job",
+        "description": "Cancel an in-progress historical ingestion job, preserving already-written Parquet partitions.",
+        "operationId": "cancel_ingest_job_api_v1_simulator_ingest_cancel_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJobStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/broker/dhan/status": {
       "get": {
         "tags": [
@@ -1207,6 +1338,7 @@
           "broker"
         ],
         "summary": "Disconnect Dhan",
+        "description": "Stop using Dhan. New real orders are blocked; the loss limit keeps watching open trades.",
         "operationId": "disconnect_dhan_api_v1_broker_dhan_disconnect_post",
         "responses": {
           "200": {
@@ -1442,6 +1574,166 @@
         }
       }
     },
+    "/api/v1/broker/dhan/orders/{order_id}": {
+      "delete": {
+        "tags": [
+          "broker"
+        ],
+        "summary": "Cancel Dhan Order",
+        "operationId": "cancel_dhan_order_api_v1_broker_dhan_orders__order_id__delete",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,40}$",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "env",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "SANDBOX",
+                    "LIVE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Env"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "broker"
+        ],
+        "summary": "Modify Dhan Order",
+        "operationId": "modify_dhan_order_api_v1_broker_dhan_orders__order_id__put",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,40}$",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "env",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "SANDBOX",
+                    "LIVE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Env"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModifyBrokerOrderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/dhan/broker-loss-limit": {
+      "post": {
+        "tags": [
+          "broker"
+        ],
+        "summary": "Set Broker Loss Limit",
+        "description": "Copy today's max loss to Dhan's own P&L exit, which works even if this server is asleep.",
+        "operationId": "set_broker_loss_limit_api_v1_broker_dhan_broker_loss_limit_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Set Broker Loss Limit Api V1 Broker Dhan Broker Loss Limit Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/risk/status": {
       "get": {
         "tags": [
@@ -1634,6 +1926,68 @@
         }
       }
     },
+    "/api/v1/system/auth-status": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Auth Status",
+        "operationId": "get_auth_status_api_v1_system_auth_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/auth-verify": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Verify Auth",
+        "operationId": "verify_auth_api_v1_system_auth_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthVerifyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/egress-ip": {
       "get": {
         "tags": [
@@ -1696,10 +2050,147 @@
           }
         }
       }
+    },
+    "/api/v1/system/market-schedule": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Market Schedule Endpoint",
+        "operationId": "get_market_schedule_endpoint_api_v1_system_market_schedule_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Market Schedule Endpoint Api V1 System Market Schedule Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Update Market Schedule Endpoint",
+        "operationId": "update_market_schedule_endpoint_api_v1_system_market_schedule_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketScheduleUpdatePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Update Market Schedule Endpoint Api V1 System Market Schedule Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/auto-ingest-now": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Trigger Auto Ingest Now",
+        "operationId": "trigger_auto_ingest_now_api_v1_system_auto_ingest_now_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Trigger Auto Ingest Now Api V1 System Auto Ingest Now Post"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AuthStatusResponse": {
+        "properties": {
+          "auth_required": {
+            "type": "boolean",
+            "title": "Auth Required"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "development",
+              "production"
+            ],
+            "title": "Environment",
+            "default": "development"
+          }
+        },
+        "type": "object",
+        "required": [
+          "auth_required"
+        ],
+        "title": "AuthStatusResponse"
+      },
+      "AuthVerifyRequest": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "AuthVerifyRequest"
+      },
+      "AuthVerifyResponse": {
+        "properties": {
+          "authenticated": {
+            "type": "boolean",
+            "title": "Authenticated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "authenticated"
+        ],
+        "title": "AuthVerifyResponse"
+      },
       "AvailableDatesResponse": {
         "properties": {
           "symbol": {
@@ -1756,7 +2247,8 @@
             "type": "string",
             "enum": [
               "parquet",
-              "mock_fallback"
+              "mock_fallback",
+              "none"
             ],
             "title": "Data Source"
           }
@@ -1981,6 +2473,65 @@
             "type": "array",
             "minItems": 1,
             "title": "Legs"
+          },
+          "expiry_rule": {
+            "type": "string",
+            "enum": [
+              "CURRENT",
+              "NEXT",
+              "MONTHLY"
+            ],
+            "title": "Expiry Rule",
+            "default": "CURRENT"
+          },
+          "days_to_expiry": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days To Expiry"
+          },
+          "slippage_pct": {
+            "type": "number",
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Slippage Pct",
+            "default": 0.0
+          },
+          "move_sl_to_cost": {
+            "type": "boolean",
+            "title": "Move Sl To Cost",
+            "default": false
+          },
+          "lock_profit_trigger_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lock Profit Trigger Inr"
+          },
+          "lock_profit_floor_inr": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Lock Profit Floor Inr",
+            "default": 0.0
+          },
+          "allow_modelled": {
+            "type": "boolean",
+            "title": "Allow Modelled",
+            "default": false
           }
         },
         "type": "object",
@@ -2073,6 +2624,25 @@
             "type": "array",
             "title": "Equity Curve"
           },
+          "days_tested": {
+            "type": "integer",
+            "title": "Days Tested",
+            "default": 0
+          },
+          "skipped_days": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Skipped Days"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
           "trades": {
             "items": {
               "$ref": "#/components/schemas/BacktestTradeRecord"
@@ -2151,6 +2721,23 @@
           "legs_summary": {
             "type": "string",
             "title": "Legs Summary"
+          },
+          "exit_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Date"
+          },
+          "estimated": {
+            "type": "boolean",
+            "title": "Estimated",
+            "default": false
           }
         },
         "type": "object",
@@ -2309,6 +2896,35 @@
         ],
         "title": "BatchOrderRequest"
       },
+      "BrokerActionResponse": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "order_status": {
+            "type": "string",
+            "title": "Order Status"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "order_status"
+        ],
+        "title": "BrokerActionResponse"
+      },
       "BrokerOrderRecordSchema": {
         "properties": {
           "order_id": {
@@ -2341,6 +2957,17 @@
           "security_id": {
             "type": "string",
             "title": "Security Id"
+          },
+          "contract_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Id"
           },
           "trading_symbol": {
             "anyOf": [
@@ -2479,6 +3106,39 @@
             "type": "integer",
             "title": "Multiplier",
             "default": 1
+          },
+          "contract_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Id"
+          },
+          "lot_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Size"
+          },
+          "ltp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ltp"
           }
         },
         "type": "object",
@@ -2656,6 +3316,18 @@
             "type": "string",
             "format": "date-time",
             "title": "Closed At"
+          },
+          "entry_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Time"
           }
         },
         "type": "object",
@@ -2685,6 +3357,7 @@
             "type": "string",
             "enum": [
               "LIVE_DHAN",
+              "DATA_API_BLOCKED",
               "MOCK_FALLBACK",
               "TOKEN_EXPIRED",
               "DISCONNECTED"
@@ -2757,6 +3430,16 @@
               }
             ],
             "title": "Message"
+          },
+          "trading_ready": {
+            "type": "boolean",
+            "title": "Trading Ready",
+            "default": false
+          },
+          "data_ready": {
+            "type": "boolean",
+            "title": "Data Ready",
+            "default": false
           }
         },
         "type": "object",
@@ -2929,6 +3612,22 @@
             },
             "type": "array",
             "title": "Fills"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "default": true
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
           }
         },
         "type": "object",
@@ -3055,7 +3754,8 @@
             "type": "string",
             "enum": [
               "WEEK",
-              "MONTH"
+              "MONTH",
+              "ALL"
             ],
             "title": "Expiry Flag",
             "default": "WEEK"
@@ -3097,6 +3797,11 @@
             "type": "integer",
             "title": "Requests Made"
           },
+          "skipped_windows": {
+            "type": "integer",
+            "title": "Skipped Windows",
+            "default": 0
+          },
           "available_dates": {
             "items": {
               "type": "string",
@@ -3116,6 +3821,135 @@
           "available_dates"
         ],
         "title": "HistoryIngestResponse"
+      },
+      "IngestJobStatusResponse": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "default": "idle"
+          },
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol",
+            "default": "NIFTY"
+          },
+          "expiry_flag": {
+            "type": "string",
+            "enum": [
+              "WEEK",
+              "MONTH",
+              "ALL"
+            ],
+            "title": "Expiry Flag",
+            "default": "WEEK"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Date"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Date"
+          },
+          "windows_done": {
+            "type": "integer",
+            "title": "Windows Done",
+            "default": 0
+          },
+          "windows_total": {
+            "type": "integer",
+            "title": "Windows Total",
+            "default": 0
+          },
+          "current_window": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Window"
+          },
+          "bars_written": {
+            "type": "integer",
+            "title": "Bars Written",
+            "default": 0
+          },
+          "files_written": {
+            "type": "integer",
+            "title": "Files Written",
+            "default": 0
+          },
+          "skipped_windows": {
+            "type": "integer",
+            "title": "Skipped Windows",
+            "default": 0
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "available_dates": {
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "type": "array",
+            "title": "Available Dates"
+          }
+        },
+        "type": "object",
+        "title": "IngestJobStatusResponse"
       },
       "InstrumentSpecSchema": {
         "properties": {
@@ -3263,6 +4097,7 @@
             "type": "string",
             "enum": [
               "parquet",
+              "model",
               "none"
             ],
             "title": "Data Source"
@@ -3313,6 +4148,25 @@
           "fallback_exits": {
             "type": "integer",
             "title": "Fallback Exits"
+          },
+          "flat": {
+            "type": "boolean",
+            "title": "Flat",
+            "default": true
+          },
+          "environments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Environments"
+          },
+          "remaining_positions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Remaining Positions"
           },
           "errors": {
             "items": {
@@ -3428,6 +4282,11 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "is_live": {
+            "type": "boolean",
+            "title": "Is Live",
+            "default": false
           }
         },
         "type": "object",
@@ -3481,6 +4340,131 @@
           "hedge_benefit"
         ],
         "title": "MarginBreakdownSchema"
+      },
+      "MarketScheduleUpdatePayload": {
+        "properties": {
+          "market_open_ist": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{2}:\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Open Ist"
+          },
+          "market_close_ist": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{2}:\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Close Ist"
+          },
+          "trading_weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trading Weekdays"
+          },
+          "holidays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holidays"
+          },
+          "freeze_off_market_hours": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freeze Off Market Hours"
+          },
+          "auto_ingest_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Ingest Enabled"
+          },
+          "auto_ingest_time_ist": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{2}:\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Ingest Time Ist"
+          }
+        },
+        "type": "object",
+        "title": "MarketScheduleUpdatePayload"
+      },
+      "ModifyBrokerOrderRequest": {
+        "properties": {
+          "price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Price"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "price"
+        ],
+        "title": "ModifyBrokerOrderRequest"
       },
       "NetGreeksSchema": {
         "properties": {
@@ -3710,6 +4694,11 @@
           "pe_oi_change": {
             "type": "integer",
             "title": "Pe Oi Change"
+          },
+          "is_modelled": {
+            "type": "boolean",
+            "title": "Is Modelled",
+            "default": false
           }
         },
         "type": "object",
@@ -3806,12 +4795,23 @@
             "type": "string",
             "enum": [
               "LIVE_DHAN",
+              "DATA_API_BLOCKED",
               "MOCK_FALLBACK",
               "TOKEN_EXPIRED",
               "DISCONNECTED"
             ],
             "title": "Feed Status",
             "default": "DISCONNECTED"
+          },
+          "data_quality": {
+            "type": "string",
+            "enum": [
+              "REAL",
+              "PARTIAL",
+              "MODELLED"
+            ],
+            "title": "Data Quality",
+            "default": "REAL"
           },
           "day_open": {
             "type": "number",
@@ -4002,6 +5002,17 @@
             ],
             "title": "Fill Price"
           },
+          "filled_qty": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filled Qty"
+          },
           "status": {
             "type": "string",
             "title": "Status"
@@ -4122,15 +5133,24 @@
             "type": "string",
             "title": "Fill Price"
           },
+          "filled_qty": {
+            "type": "integer",
+            "title": "Filled Qty",
+            "default": 0
+          },
           "status": {
             "type": "string",
             "enum": [
+              "SUBMITTING",
+              "UNKNOWN",
               "PENDING",
               "TRANSIT",
+              "PART_TRADED",
               "TRADED",
               "FILLED",
               "REJECTED",
-              "CANCELLED"
+              "CANCELLED",
+              "EXPIRED"
             ],
             "title": "Status"
           },
@@ -4765,6 +5785,27 @@
             "type": "number",
             "title": "Net Mtm Inr",
             "default": 0.0
+          },
+          "live_protection_armed": {
+            "type": "boolean",
+            "title": "Live Protection Armed",
+            "default": false
+          },
+          "breaker_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breaker Error"
+          },
+          "exit_incomplete": {
+            "type": "boolean",
+            "title": "Exit Incomplete",
+            "default": false
           }
         },
         "type": "object",
@@ -4847,6 +5888,7 @@
             "type": "string",
             "enum": [
               "parquet",
+              "model",
               "dhan_intraday",
               "none"
             ],
@@ -5093,6 +6135,11 @@
             },
             "type": "array",
             "title": "Open Legs"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
           }
         },
         "type": "object",
@@ -5128,7 +6175,8 @@
             "type": "string",
             "enum": [
               "parquet",
-              "mock_fallback"
+              "mock_fallback",
+              "none"
             ],
             "title": "Data Source",
             "default": "parquet"
@@ -5448,6 +6496,77 @@
               }
             ],
             "title": "Trailing Jump"
+          },
+          "entry_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Time"
+          },
+          "placed_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "SIMULATOR",
+                  "PAPER",
+                  "PAPER_LIVE",
+                  "SANDBOX",
+                  "DHAN_SANDBOX",
+                  "LIVE",
+                  "DHAN_LIVE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placed Mode"
+          },
+          "pending_action": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "OPEN",
+                  "EXIT"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Action"
+          },
+          "pending_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Key"
+          },
+          "pending_lots": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Lots"
           }
         },
         "type": "object",
@@ -5736,6 +6855,7 @@
         "properties": {
           "action": {
             "enum": [
+              "auth",
               "subscribe",
               "unsubscribe",
               "ping"
@@ -5771,8 +6891,21 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 250,
             "title": "Active Contracts",
             "type": "array"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Token"
           }
         },
         "required": [
@@ -5796,6 +6929,7 @@
             "default": "MOCK_FALLBACK",
             "enum": [
               "LIVE_DHAN",
+              "DATA_API_BLOCKED",
               "MOCK_FALLBACK",
               "TOKEN_EXPIRED",
               "DISCONNECTED"
@@ -5920,6 +7054,16 @@
             },
             "title": "Leg Quotes",
             "type": "object"
+          },
+          "data_quality": {
+            "default": "REAL",
+            "enum": [
+              "REAL",
+              "PARTIAL",
+              "MODELLED"
+            ],
+            "title": "Data Quality",
+            "type": "string"
           },
           "message": {
             "anyOf": [

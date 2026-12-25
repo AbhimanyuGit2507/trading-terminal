@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ShieldAlert, ShieldCheck, X, Zap } from "lucide-react";
-import { executeOrders } from "@/lib/api/client";
-import type { OptionSide } from "@/lib/api/types";
+import type { OptionSide, StrategyLeg } from "@/lib/api/types";
 import { formatInr } from "@/lib/format";
 import { estimateLegCharges } from "@/lib/quant/charges";
+import { isPlan, legLabel } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
@@ -30,16 +30,13 @@ export function LiveConfirmModal() {
   const legs = useStrategyStore((s) => s.legs);
   const lotMultiplier = useStrategyStore((s) => s.lotMultiplier);
   const margin = useStrategyStore((s) => s.margin);
-  const strategyId = useStrategyStore((s) => s.strategyId);
-  const setLastExecutionNotice = useStrategyStore((s) => s.setLastExecutionNotice);
-  const updateOpenLegEntriesFromFills = useStrategyStore((s) => s.updateOpenLegEntriesFromFills);
+  const placePlans = useStrategyStore((s) => s.placePlans);
 
-  const asOfIso = useMarketStore((s) => s.asOfIso);
   const activeLegQuotes = useMarketStore((s) => s.activeLegQuotes);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const retryIdempotencyRef = useRef<string | null>(null);
+  const submittingRef = useRef(false);
 
   const isLive = executionMode === "DHAN_LIVE";
   const env: "SANDBOX" | "LIVE" = isLive ? "LIVE" : "SANDBOX";
@@ -50,7 +47,6 @@ export function LiveConfirmModal() {
 
     if (isOpen) {
       setErrorMsg(null);
-      retryIdempotencyRef.current = crypto.randomUUID();
       void loadFunds(env);
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
@@ -72,7 +68,7 @@ export function LiveConfirmModal() {
       downOutside = isOutside(e);
     };
     const onUp = (e: PointerEvent) => {
-      if (downOutside && isOutside(e)) dialog.close();
+      if (downOutside && isOutside(e) && !submittingRef.current) dialog.close();
     };
     dialog.addEventListener("pointerdown", onDown);
     dialog.addEventListener("pointerup", onUp);
@@ -84,7 +80,7 @@ export function LiveConfirmModal() {
 
   const openLegs = useMemo(() => {
     const active = getEffectiveLegs(
-      legs.filter((l) => l.status === "OPEN" && l.enabled),
+      legs.filter((l) => l.status === "OPEN" && l.enabled && isPlan(l)),
       lotMultiplier
     );
     // Margin-safe execution order: BUY (hedge) legs first, then SELL (short) legs
@@ -92,6 +88,19 @@ export function LiveConfirmModal() {
     const sells = active.filter((l) => l.side === "SELL");
     return [...buys, ...sells];
   }, [legs, lotMultiplier]);
+
+  /** The price this ticket shows and sends: the live bid or ask plus the chosen buffer. */
+  const ticketPrice = (leg: StrategyLeg): number => {
+    const q = activeLegQuotes[leg.contract_id];
+    const base = q ? (leg.side === "BUY" ? q.ask || q.ltp : q.bid || q.ltp) : leg.entry_price;
+    const buffer = orderType === "LIMIT" ? limitBufferTicks * 0.05 : 0;
+    const raw = leg.side === "BUY" ? base + buffer : base - buffer;
+    return Math.max(5, Math.round(raw * 20) * 5) / 100; // whole ticks of 0.05
+  };
+  const lonelyExits = openLegs.filter(
+    (l) => (l.stop_loss_price != null) !== (l.target_price != null)
+  );
+  const notLive = openLegs.some((l) => !activeLegQuotes[l.contract_id]?.is_live);
 
   const estCharges = useMemo(
     () =>
@@ -125,74 +134,20 @@ export function LiveConfirmModal() {
   };
 
   const handleConfirmExecute = async () => {
-    if (openLegs.length === 0) return;
+    if (openLegs.length === 0 || submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     setErrorMsg(null);
-    const key = retryIdempotencyRef.current ?? crypto.randomUUID();
-    retryIdempotencyRef.current = key;
     try {
-      const res = await executeOrders(
-        {
-          strategy_id: strategyId,
-          trading_mode: isLive ? "DHAN_LIVE" : "DHAN_SANDBOX",
-          action: "OPEN_LEGS",
-          product_type: productType,
-          order_type: orderType,
-          limit_buffer_ticks: limitBufferTicks,
-          slice_if_frozen: true,
-          as_of: asOfIso || null,
-          legs: openLegs.map((leg) => {
-            const q = activeLegQuotes[leg.contract_id];
-            const basePx = q
-              ? leg.side === "BUY"
-                ? q.ask || q.ltp
-                : q.bid || q.ltp
-              : leg.entry_price;
-            const buf = orderType === "LIMIT" ? limitBufferTicks * 0.05 : 0;
-            const px = leg.side === "BUY" ? basePx + buf : Math.max(0.05, basePx - buf);
-            return {
-              leg_id: leg.leg_id,
-              contract_id: leg.contract_id,
-              side: leg.side as OptionSide,
-              lots: leg.lots,
-              lot_size: leg.lot_size,
-              limit_price: orderType === "MARKET" ? null : px.toFixed(2),
-              product_type: productType,
-              order_type: orderType,
-              target_price: leg.target_price != null ? String(leg.target_price) : null,
-              stop_loss_price: leg.stop_loss_price != null ? String(leg.stop_loss_price) : null,
-              trailing_jump: leg.trailing_jump != null ? String(leg.trailing_jump) : null,
-            };
-          }),
-        },
-        key
-      );
-      const rejected = res.fills.filter((f) => f.status === "REJECTED" || f.status === "CANCELLED");
-      const accepted = res.fills.filter((f) => f.status !== "REJECTED" && f.status !== "CANCELLED");
-      if (accepted.length > 0) {
-        updateOpenLegEntriesFromFills(accepted, lotMultiplier, rejected.length > 0);
-      }
-      if (rejected.length > 0 && accepted.length === 0) {
-        retryIdempotencyRef.current = crypto.randomUUID();
-        setErrorMsg(rejected.map((r) => `${r.contract_id}: ${r.oms_error || r.status}`).join("; "));
-        return;
-      }
-      retryIdempotencyRef.current = null;
-      if (rejected.length > 0) {
-        retryIdempotencyRef.current = crypto.randomUUID();
-        setErrorMsg(
-          `Partial execution: ${accepted.length} leg(s) filled, ${rejected.length} rejected (${rejected.map((r) => `${r.contract_id}: ${r.oms_error || r.status}`).join("; ")})`
-        );
-        return;
-      }
-      const fillCount = accepted.length || res.fills.length;
-      setLastExecutionNotice(
-        `${isLive ? "DHAN LIVE" : "DHAN SANDBOX"} basket submitted (${fillCount} order fill${fillCount === 1 ? "" : "s"}, id ${res.idempotency_key.slice(0, 8)}…)`
-      );
-      handleClose();
+      const res = await placePlans({
+        limitPrices: Object.fromEntries(openLegs.map((l) => [l.leg_id, ticketPrice(l)])),
+      });
+      if (res.ok || res.pending) handleClose();
+      else setErrorMsg(res.message);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Execution rejected");
+      setErrorMsg(err instanceof Error ? err.message : "The order could not be sent");
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -200,8 +155,11 @@ export function LiveConfirmModal() {
   return (
     <dialog
       ref={dialogRef}
-      closedby="any"
+      closedby={isSubmitting ? "none" : "any"}
       aria-labelledby="live-ticket-title"
+      onCancel={(e) => {
+        if (submittingRef.current) e.preventDefault();
+      }}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = "";
         if (isOpen) setOpen(false);
@@ -232,6 +190,7 @@ export function LiveConfirmModal() {
         <button
           type="button"
           onClick={handleClose}
+          disabled={isSubmitting}
           aria-label="Close order ticket"
           className="rounded p-1 opacity-80 hover:opacity-100"
         >
@@ -298,15 +257,12 @@ export function LiveConfirmModal() {
                 <th className="px-2.5 py-2">Contract</th>
                 <th className="px-2.5 py-2 text-right">Qty</th>
                 <th className="px-2.5 py-2 text-right">Est. Px</th>
-                <th className="px-2.5 py-2">Super Order (SL / Tgt)</th>
+                <th className="px-2.5 py-2">Stop / Target</th>
               </tr>
             </thead>
             <tbody>
               {openLegs.map((leg) => {
-                const q = activeLegQuotes[leg.contract_id];
-                const basePx = q ? (leg.side === "BUY" ? q.ask || q.ltp : q.bid || q.ltp) : leg.entry_price;
-                const buf = orderType === "LIMIT" ? limitBufferTicks * 0.05 : 0;
-                const px = leg.side === "BUY" ? basePx + buf : Math.max(0.05, basePx - buf);
+                const px = ticketPrice(leg);
                 const isBuy = leg.side === "BUY";
                 const hasSuper = leg.target_price != null || leg.stop_loss_price != null;
                 return (
@@ -339,7 +295,7 @@ export function LiveConfirmModal() {
                           {leg.trailing_jump != null ? `TRL ${leg.trailing_jump}` : ""}
                         </span>
                       ) : (
-                        <span className="text-slate-400">Standard Order</span>
+                        <span className="text-slate-400">No stop or target</span>
                       )}
                     </td>
                   </tr>
@@ -381,6 +337,26 @@ export function LiveConfirmModal() {
           </div>
         </div>
 
+        {lonelyExits.length > 0 && (
+          <div className="flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-amber-200">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              Dhan needs both a stop and a target, or neither. Fix{" "}
+              {lonelyExits.map(legLabel).join(", ")} in the leg table first.
+            </span>
+          </div>
+        )}
+
+        {isLive && notLive && (
+          <div className="flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-amber-200">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              Some prices here are not live from Dhan, so the limit prices shown may be wrong.
+              Check them in the Dhan app before you place this order.
+            </span>
+          </div>
+        )}
+
         {insufficientFunds && (
           <div className="flex items-center gap-2 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-200">
             <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -408,13 +384,16 @@ export function LiveConfirmModal() {
             type="button"
             autoFocus
             onClick={handleClose}
+            disabled={isSubmitting}
             className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             Cancel
           </button>
           <button
             type="button"
-            disabled={isSubmitting || openLegs.length === 0 || killBlocked}
+            disabled={
+              isSubmitting || openLegs.length === 0 || killBlocked || lonelyExits.length > 0
+            }
             onClick={() => void handleConfirmExecute()}
             className={`inline-flex items-center gap-1.5 rounded-md px-4 py-1.5 font-semibold text-white disabled:opacity-40 ${
               isLive

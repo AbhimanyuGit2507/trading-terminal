@@ -18,19 +18,17 @@ import {
 import {
   createStrategy,
   deleteStrategy,
-  executeOrders,
   getBatchQuotes,
   listStrategies,
-  updateStrategy,
 } from "@/lib/api/client";
 import type {
-  ClosedLegRecord,
   IndexSymbol,
   LegQuote,
-  OptionSide,
   StrategyResponse,
 } from "@/lib/api/types";
 import { formatIstDateTime, formatSignedInr } from "@/lib/format";
+import { asPlan, getEffectiveLegs, holdsDhanWork } from "@/lib/orders/book";
+import { squareOffSaved } from "@/lib/orders/portfolioExit";
 import {
   evaluateStrategyPortfolio,
   summarizePortfolio,
@@ -235,8 +233,7 @@ export function PortfolioPanel() {
       if (strat.symbol !== currentSymbol) {
         await loadChain(strat.symbol);
       }
-      loadSavedStrategy(strat);
-      setNavMode("builder");
+      if (loadSavedStrategy(strat)) setNavMode("builder");
     } finally {
       setBusyId(null);
     }
@@ -253,10 +250,13 @@ export function PortfolioPanel() {
           strat.mode === "simulator" || strat.mode === "paper" || strat.mode === "live"
             ? strat.mode
             : "builder",
-        legs: strat.legs,
-        closed_legs: strat.closed_legs,
-        realized_pnl: Number(strat.realized_pnl ?? 0),
-        metadata: strat.metadata,
+        // A copy is a new plan: it holds no positions and no booked profit of its own.
+        legs: getEffectiveLegs(strat.legs, Number(strat.metadata?.lot_multiplier ?? 1) || 1).map(
+          asPlan
+        ),
+        closed_legs: [],
+        realized_pnl: 0,
+        metadata: { ...(strat.metadata ?? {}), lot_multiplier: 1 },
         notes: strat.notes,
       });
       setStrategies((prev) => [created, ...prev]);
@@ -268,155 +268,34 @@ export function PortfolioPanel() {
   };
 
   const handleSquareOffStrategy = async (strat: StrategyResponse) => {
-    const openLegs = strat.legs.filter((l) => l.status === "OPEN" && l.enabled);
-    if (openLegs.length === 0) {
-      setConfirmSquareOffId(null);
+    if (strat.mode === "simulator") {
+      setError("This is a replay strategy. Open the Simulator to exit it at the replay time.");
       return;
     }
-
-    const metaMultRaw = Number(
-      (strat.metadata as Record<string, unknown> | undefined)?.lot_multiplier ?? 1
-    );
-    const metaMult =
-      Number.isFinite(metaMultRaw) && metaMultRaw >= 1 ? Math.floor(metaMultRaw) : 1;
-
+    const market = useMarketStore.getState();
+    const risk = useRiskStore.getState();
     setBusyId(strat.id);
     setError(null);
     try {
-      const risk = useRiskStore.getState();
-      const market = useMarketStore.getState();
-      const tradingMode =
-        simMode === "simulator"
-          ? "SIMULATOR"
-          : risk.executionMode === "DHAN_LIVE" || risk.executionMode === "DHAN_SANDBOX"
-            ? risk.executionMode
-            : market.feedStatus === "LIVE_DHAN"
-              ? "PAPER_LIVE"
-              : "SIMULATOR";
-
-      const execRes = await executeOrders({
-        strategy_id: strat.id,
-        trading_mode: tradingMode,
-        action: "SQUARE_OFF_ALL",
-        product_type: risk.productType,
-        order_type: risk.orderType,
-        slice_if_frozen: true,
-        as_of: simMode === "simulator" ? simDatetimeIso : market.asOfIso || null,
-        legs: openLegs.map((leg) => {
-          const closingSide: OptionSide = leg.side === "BUY" ? "SELL" : "BUY";
-          const quote = mergedQuotes[leg.contract_id];
-          const px =
-            quote?.ltp != null && quote.ltp > 0 ? quote.ltp : leg.entry_price;
-          return {
-            leg_id: leg.leg_id,
-            contract_id: leg.contract_id,
-            side: closingSide,
-            lots: leg.lots * metaMult,
-            lot_size: leg.lot_size,
-            product_type: leg.product_type ?? risk.productType,
-            order_type: risk.orderType,
-            limit_price: risk.orderType === "MARKET" ? null : String(px),
-            entry_price: String(leg.entry_price),
-          };
-        }),
-      });
-
-      const activeFills = execRes.fills.filter(
-        (f) => f.status !== "REJECTED" && f.status !== "CANCELLED"
-      );
-      const rejectedFills = execRes.fills.filter(
-        (f) => f.status === "REJECTED" || f.status === "CANCELLED"
-      );
-      if (execRes.fills.length > 0 && activeFills.length === 0) {
-        const rejErr =
-          rejectedFills[0]?.oms_error || "Square-off order rejected by broker.";
-        setError(`Square-off rejected: ${rejErr}`);
-        return;
-      }
-
-      const rejectedCids = new Set(rejectedFills.map((f) => f.contract_id));
-      const activeCids = new Set(activeFills.map((f) => f.contract_id));
-
-      const nowIso = new Date().toISOString();
-      let addedRealized = 0;
-      const newlyClosed: ClosedLegRecord[] = [];
-      const exitedIds = new Set<string>();
-
-      for (const leg of openLegs) {
-        // Keep rejected legs open if this contract failed and had zero accepted fills
-        if (rejectedCids.has(leg.contract_id) && !activeCids.has(leg.contract_id)) {
-          continue;
-        }
-        const legFills = activeFills.filter(
-          (f) => f.contract_id === leg.contract_id
-        );
-        const totalQty = legFills.reduce((sum, f) => sum + f.quantity, 0);
-        const quote = mergedQuotes[leg.contract_id];
-        const fallbackPx =
-          quote?.ltp != null && quote.ltp > 0 ? quote.ltp : leg.entry_price;
-        const exitPrice =
-          totalQty > 0
-            ? Math.round(
-                (legFills.reduce(
-                  (sum, f) => sum + Number(f.fill_price) * f.quantity,
-                  0
-                ) /
-                  totalQty) *
-                  100
-              ) / 100
-            : fallbackPx;
-        const effectiveLots = leg.lots * metaMult;
-        const legRealized =
-          Math.round(
-            (leg.side === "BUY"
-              ? exitPrice - leg.entry_price
-              : leg.entry_price - exitPrice) *
-              effectiveLots *
-              leg.lot_size *
-              100
-          ) / 100;
-        addedRealized += legRealized;
-        exitedIds.add(leg.leg_id);
-        newlyClosed.push({
-          leg_id: leg.leg_id,
-          contract_id: leg.contract_id,
-          symbol: leg.symbol,
-          expiry: leg.expiry,
-          strike: leg.strike ?? null,
-          option_type: leg.option_type,
-          side: leg.side,
-          lots_closed: effectiveLots,
-          lot_size: leg.lot_size,
-          entry_price: leg.entry_price,
-          exit_price: exitPrice,
-          realized_pnl: legRealized,
-          closed_at: legFills[0]?.executed_at ?? nowIso,
-        });
-      }
-
-      const remainingLegs = strat.legs.filter((leg) => !exitedIds.has(leg.leg_id));
-      const updated = await updateStrategy(strat.id, {
-        legs: remainingLegs,
-        closed_legs: [...strat.closed_legs, ...newlyClosed],
-        realized_pnl:
-          Math.round((Number(strat.realized_pnl ?? 0) + addedRealized) * 100) / 100,
-        ...(remainingLegs.length === 0 && metaMult > 1
-          ? {
-              metadata: {
-                ...(strat.metadata ?? {}),
-                lot_multiplier: 1,
-              },
-            }
-          : {}),
-      });
-      setStrategies((prev) => prev.map((s) => (s.id === strat.id ? updated : s)));
-      if (rejectedFills.length > 0) {
-        setError(
-          `Partial square-off: ${newlyClosed.length} leg(s) closed, ${rejectedFills.length} leg(s) rejected and kept open.`
-        );
+      let problems: string[];
+      if (useStrategyStore.getState().strategyId === strat.id) {
+        // It is open on screen: exit it there so both copies stay the same.
+        const res = await useStrategyStore.getState().squareOffAll();
+        problems = res.ok && !res.pending ? [] : [res.message];
+        setStrategies(await listStrategies());
       } else {
-        setConfirmSquareOffId(null);
+        const res = await squareOffSaved(strat, {
+          quotes: mergedQuotes,
+          paperMode: market.feedStatus === "LIVE_DHAN" ? "PAPER_LIVE" : "SIMULATOR",
+          asOf: market.asOfIso || null,
+          orderType: risk.orderType,
+          productType: risk.productType,
+        });
+        problems = res.problems;
+        setStrategies((prev) => prev.map((s) => (s.id === strat.id ? res.strategy : s)));
       }
+      if (problems.length > 0) setError(problems.join(" "));
+      else setConfirmSquareOffId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to square off strategy");
     } finally {
@@ -425,6 +304,12 @@ export function PortfolioPanel() {
   };
 
   const handleDelete = async (id: string) => {
+    const strat = strategies.find((s) => s.id === id);
+    if (strat && holdsDhanWork(strat.legs)) {
+      setError(`"${strat.name}" holds a position at Dhan. Exit it before deleting.`);
+      setConfirmDeleteId(null);
+      return;
+    }
     setBusyId(id);
     setError(null);
     try {

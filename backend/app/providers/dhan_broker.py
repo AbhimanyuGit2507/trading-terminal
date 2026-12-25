@@ -847,7 +847,33 @@ class DhanExecutionProvider:
         self, session: AsyncSession, req: BatchOrderRequest, key: UUID, root: LiveOrderModel
     ) -> ExecutionResultSchema:
         """Same request again: report what happened to the first one. Nothing is sent."""
-        env = resolve_dhan_env(root.trading_mode)
+        rows = await self._refresh_batch(session, key, resolve_dhan_env(root.trading_mode))
+        sent = {row.metadata_json.get("leg_index") for row in rows}
+        result = self._build_result(req, key, rows, [i for i in range(len(req.legs)) if i not in sent])
+        result.deduplicated = True
+        return result
+
+    async def batch_status(self, session: AsyncSession, key: UUID) -> ExecutionResultSchema | None:
+        """What Dhan says now about every order sent under this key, or None if there was none."""
+        async with self._exec_lock:  # never read a batch that is still being sent
+            root = (
+                await session.execute(
+                    select(LiveOrderModel).where(LiveOrderModel.idempotency_key == key)
+                )
+            ).scalar_one_or_none()
+            if root is None:
+                return None
+            rows = await self._refresh_batch(session, key, resolve_dhan_env(root.trading_mode))
+        req = BatchOrderRequest.model_construct(
+            trading_mode=root.trading_mode, action=root.action, legs=[]
+        )
+        result = self._build_result(req, key, rows, [])
+        result.deduplicated = True
+        return result
+
+    async def _refresh_batch(
+        self, session: AsyncSession, key: UUID, env: DhanEnv
+    ) -> list[LiveOrderModel]:
         rows = await self._batch_rows(session, key)
         for row in rows:
             if row.status in FINAL_STATUSES:
@@ -866,10 +892,7 @@ class DhanExecutionProvider:
             elif row.status == "SUBMITTING":
                 row.status = "UNKNOWN"
         await session.commit()
-        sent = {row.metadata_json.get("leg_index") for row in rows}
-        result = self._build_result(req, key, rows, [i for i in range(len(req.legs)) if i not in sent])
-        result.deduplicated = True
-        return result
+        return rows
 
     def _build_result(
         self,

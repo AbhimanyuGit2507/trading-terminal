@@ -7,6 +7,7 @@ import { useStrategyStore } from "@/stores/strategyStore";
 function makeSnapshot(asOf: string, spot: number, ceLtp: number): OptionChainSnapshot {
   return {
     feed_status: "MOCK_FALLBACK",
+    data_quality: "REAL",
     symbol: "NIFTY",
     exchange: "NSE_FNO",
     expiry: "2026-11-23",
@@ -67,6 +68,7 @@ function makeSnapshot(asOf: string, spot: number, ceLtp: number): OptionChainSna
         pe_vega: 10,
         pe_oi: 100000,
         pe_oi_change: 0,
+        is_modelled: false,
       },
     ],
   };
@@ -177,6 +179,7 @@ describe("Phase 2 Simulator Store: Clock Step, Auto-Settlement, and Mode Isolati
           vega: 0,
           forward_price: 24420,
           updated_at: "2026-11-25T09:15:00+05:30",
+          is_live: true,
         },
       },
       settled_legs: [

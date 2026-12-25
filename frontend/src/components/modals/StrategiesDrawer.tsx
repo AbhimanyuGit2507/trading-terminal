@@ -5,6 +5,7 @@ import { Trash2, X } from "lucide-react";
 import { deleteStrategy, listStrategies } from "@/lib/api/client";
 import type { StrategyResponse } from "@/lib/api/types";
 import { formatIstDateTime, formatSignedInr } from "@/lib/format";
+import { holdsDhanWork } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -53,14 +54,18 @@ export function StrategiesDrawer() {
       if (strat.symbol !== currentSymbol) {
         await loadChain(strat.symbol);
       }
-      loadSavedStrategy(strat);
-      handleClose();
+      if (loadSavedStrategy(strat)) handleClose();
     } catch {
       // keep drawer open if chain load fails
     }
   };
 
   const handleDelete = async (id: string) => {
+    const strat = items.find((item) => item.id === id);
+    if (strat && holdsDhanWork(strat.legs)) {
+      setError(`"${strat.name}" holds a position at Dhan. Exit it before deleting.`);
+      return;
+    }
     if (
       typeof window !== "undefined" &&
       !window.confirm("Delete this saved strategy permanently?")
@@ -88,7 +93,7 @@ export function StrategiesDrawer() {
     >
       <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
         <h1 id="saved-strategies-title" className="text-base font-semibold text-slate-900 dark:text-white">
-          Saved Strategies (PostgreSQL)
+          Saved Strategies
         </h1>
         <button
           type="button"

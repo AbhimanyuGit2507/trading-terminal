@@ -5,6 +5,7 @@ import type {
   BacktestRunRequest,
   BacktestRunResponse,
   BatchOrderRequest,
+  BrokerActionResponse,
   BrokerOrderRecord,
   BrokerPositionRecord,
   BrokerReconcileResponse,
@@ -43,6 +44,21 @@ import type {
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+/** True when the server clearly said no, so nothing can still be happening on its side. */
+export function wasRefused(err: unknown): boolean {
+  return err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 409;
+}
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const started = typeof performance !== "undefined" ? performance.now() : 0;
@@ -91,7 +107,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
       `${init?.method ?? "GET"} ${path} failed (${res.status}) in ${elapsedMs.toFixed(0)}ms: ${message}`,
       res.status >= 500 ? "error" : "warn"
     );
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
   if (elapsedMs >= 500) {
     logUiEvent(
@@ -164,6 +180,36 @@ export function executeOrders(
     },
     body: JSON.stringify({ ...req, idempotency_key: key }),
   });
+}
+
+/** Where every leg of one order batch stands now. 404 if the server never received it. */
+export function getOrderBatch(key: string): Promise<ExecutionResult> {
+  return apiFetch<ExecutionResult>(`/api/v1/orders/batch/${key}`);
+}
+
+export function cancelDhanOrder(
+  orderId: string,
+  env: "SANDBOX" | "LIVE"
+): Promise<BrokerActionResponse> {
+  return apiFetch<BrokerActionResponse>(
+    `/api/v1/broker/dhan/orders/${encodeURIComponent(orderId)}?env=${env}`,
+    { method: "DELETE" }
+  );
+}
+
+export function modifyDhanOrder(
+  orderId: string,
+  env: "SANDBOX" | "LIVE",
+  req: { price: number; quantity?: number }
+): Promise<BrokerActionResponse> {
+  return apiFetch<BrokerActionResponse>(
+    `/api/v1/broker/dhan/orders/${encodeURIComponent(orderId)}?env=${env}`,
+    { method: "PUT", body: JSON.stringify(req) }
+  );
+}
+
+export function setBrokerLossLimit(): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>("/api/v1/broker/dhan/broker-loss-limit", { method: "POST" });
 }
 
 export function listOrders(strategyId?: string, limit = 100): Promise<OrderAuditLog[]> {

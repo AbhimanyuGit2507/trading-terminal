@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { LockOpen, ShieldAlert, X } from "lucide-react";
-import { formatInr } from "@/lib/format";
+import { RiskLimitsForm } from "@/components/ui/RiskLimitsForm";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -110,24 +110,18 @@ export function SafetyGuardModals() {
 
         <div className="space-y-3 px-5 py-4 text-xs">
           <p className="text-slate-700 dark:text-slate-300">
-            Verify your DhanHQ account, Daily Max-Loss Limit, and SEBI Static Egress IP before unlocking real-money order routing:
+            Orders will use real money. Check these first:
           </p>
 
           <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono dark:border-slate-800 dark:bg-slate-900">
             <div className="flex justify-between">
-              <span className="text-slate-500">Active UCC:</span>
+              <span className="text-slate-500">Dhan account:</span>
               <span className="font-semibold text-slate-900 dark:text-white">
                 {dhanStatus?.ucc ?? dhanStatus?.client_id_masked ?? "Not connected"}
               </span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Backend Daily Max Loss:</span>
-              <span className="font-semibold text-rose-600 dark:text-rose-400">
-                {formatInr(riskState?.daily_max_loss_inr ?? 25000)}
-              </span>
-            </div>
             <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Backend Egress IP:</span>
+              <span className="text-slate-500">Order server IP:</span>
               <span
                 className={`truncate font-semibold ${
                   egressIp?.error
@@ -140,6 +134,12 @@ export function SafetyGuardModals() {
               </span>
             </div>
           </div>
+
+          <RiskLimitsForm />
+          <p className="text-[11px] text-slate-400">
+            When the day&apos;s loss reaches the limit, the server closes every Dhan position and
+            blocks new orders. It can only do this while it is running.
+          </p>
 
           {errorMsg && (
             <div className="rounded border border-rose-300 bg-rose-50 px-3 py-2 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-200">

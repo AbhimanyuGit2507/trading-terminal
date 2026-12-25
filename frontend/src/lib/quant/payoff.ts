@@ -5,6 +5,7 @@ import {
   priceBlack76GridInto,
   timeToExpiryYears,
 } from "./black76";
+import { getIstDateStr } from "@/lib/format";
 import { estimateLegCharges } from "./charges";
 import type {
   EChartsSplitSeries,
@@ -283,7 +284,9 @@ export function evaluatePayoff(input: EvaluatePayoffInput): PayoffEvaluation {
         leg.lots * leg.lot_size,
         leg.side,
         leg.option_type,
-        leg.exchange ?? "NSE_FNO"
+        leg.exchange ?? "NSE_FNO",
+        1,
+        getIstDateStr(baseDtIso)
       );
     }
     charges = round2(charges);
@@ -326,7 +329,7 @@ export function evaluatePayoff(input: EvaluatePayoffInput): PayoffEvaluation {
     if (t > maxT) maxT = t;
   }
   const nearestExpIso = `${nearestExpiry}T15:30:00+05:30`;
-  const nearestT = Math.max(timeToExpiryYears(baseDtIso, nearestExpiry), 1.0 / 365.0);
+  const nearestT = Math.max(timeToExpiryYears(baseDtIso, nearestExpiry), 1.0 / (365.0 * 24.0 * 60.0));
 
   const grid = buildSpotGrid(spot, activeLegs, atmIv, maxT);
   const expiryVals = evaluateLegsAtDatetime(
@@ -529,7 +532,9 @@ export function buildPayoffTableRows(
         leg.lots * leg.lot_size,
         leg.side,
         leg.option_type,
-        leg.exchange ?? "NSE_FNO"
+        leg.exchange ?? "NSE_FNO",
+        1,
+        getIstDateStr(baseDtIso)
       );
     }
     charges = round2(charges);

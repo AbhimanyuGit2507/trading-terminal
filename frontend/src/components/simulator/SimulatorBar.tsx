@@ -3,6 +3,7 @@
 import { Calendar, Check, ChevronDown, Clock, Database, Pause, Play, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SimulatorStepSize } from "@/lib/api/types";
+import { getIstDateStr } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
 import { type PlaybackSpeed, useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -39,6 +40,8 @@ export function SimulatorBar() {
   const setPlaybackSpeed = useSimulatorStore((s) => s.setPlaybackSpeed);
   const setAutoStepSize = useSimulatorStore((s) => s.setAutoStepSize);
   const asOfIso = useMarketStore((s) => s.asOfIso);
+  const dataQuality = useMarketStore((s) => s.dataQuality);
+  const simError = useSimulatorStore((s) => s.error);
 
   const [dateMenuOpen, setDateMenuOpen] = useState(false);
   const [dateFilter, setDateFilter] = useState("");
@@ -77,13 +80,31 @@ export function SimulatorBar() {
 
   if (navMode !== "simulator" && mode !== "simulator") return null;
 
-  const displayIso = simDatetimeIso || asOfIso;
+  const shownMs = Date.parse(simDatetimeIso || asOfIso);
+  // Clock time in India, whatever offset the timestamp was written in.
+  const displayIso = Number.isNaN(shownMs)
+    ? ""
+    : new Date(shownMs + 5.5 * 3_600_000).toISOString();
   const currentDatePart = displayIso
     ? displayIso.slice(0, 10)
-    : availableDates[availableDates.length - 1] ?? "2026-11-25";
+    : availableDates[availableDates.length - 1] ?? getIstDateStr();
   const currentHourPart = displayIso && displayIso.length >= 16 ? displayIso.slice(11, 13) : "09";
   const currentMinPart = displayIso && displayIso.length >= 16 ? displayIso.slice(14, 16) : "20";
   const expirySet = new Set(expiryDates);
+  const quality =
+    dataSource !== "parquet"
+      ? { label: "Made-up prices", title: "No market data is stored for this day. These prices are simulated." }
+      : dataQuality === "REAL"
+        ? { label: "Real prices", title: "1-minute prices recorded from the market" }
+        : dataQuality === "PARTIAL"
+          ? {
+              label: "Partly estimated",
+              title: "Some strikes have no recorded price here, so they are calculated from the index",
+            }
+          : {
+              label: "Estimated prices",
+              title: "The index is real, but option prices for this expiry are calculated",
+            };
 
   const jumpParts = (d: string, hh: string, mm: string) => {
     void jumpToDateTime(`${d}T${hh}:${mm}:00+05:30`);
@@ -333,17 +354,22 @@ export function SimulatorBar() {
 
           <span
             className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-              dataSource === "parquet"
+              dataSource === "parquet" && dataQuality === "REAL"
                 ? "bg-emerald-500/15 text-emerald-300"
                 : "bg-amber-500/15 text-amber-300"
             }`}
-            title={dataSource === "parquet" ? "Replaying 1-minute local Parquet cache" : "No cached range"}
+            title={quality.title}
           >
             <Database className="h-3 w-3" />
-            <span>{dataSource === "parquet" ? "1m Cache" : "Uncached"}</span>
+            <span>{quality.label}</span>
           </span>
         </div>
       </div>
+      {simError && (
+        <p role="alert" className="mt-1 text-[11px] font-medium text-rose-300">
+          {simError}
+        </p>
+      )}
     </section>
   );
 }

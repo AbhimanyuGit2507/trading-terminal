@@ -19,6 +19,7 @@ import {
 } from "@/lib/api/client";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
+import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
 
 type ModalTab = "paste" | "renew";
@@ -107,7 +108,10 @@ export function DhanConnectModal() {
 
   const applyNewStatus = async (status: Awaited<ReturnType<typeof getDhanStatus>>, okMsg: string) => {
     setDhanStatus(status);
-    setFeedback({ kind: "success", text: okMsg });
+    const bad = status.mode === "TOKEN_EXPIRED" || status.mode === "DATA_API_BLOCKED";
+    setFeedback({ kind: bad ? "error" : "success", text: okMsg });
+    // A replay on screen must not be replaced by today's chain.
+    if (useSimulatorStore.getState().mode === "simulator") return;
     await loadChain(symbol).catch(() => undefined);
   };
 
@@ -143,8 +147,8 @@ export function DhanConnectModal() {
       await applyNewStatus(
         res,
         res.mode === "LIVE_DHAN"
-          ? `Connected to DhanHQ Live (${res.account_name ?? res.client_id_masked ?? "Verified"})`
-          : res.message ?? "Saved DhanHQ credentials."
+          ? `Connected to Dhan (${res.account_name ?? res.client_id_masked ?? "verified"})`
+          : (res.message ?? "Token saved.")
       );
     } catch (err) {
       setFeedback({
@@ -204,11 +208,11 @@ export function DhanConnectModal() {
     setFeedback(null);
     try {
       const res = await disconnectDhan();
-      await applyNewStatus(res, "Switched back to Offline Mock Market Feed.");
+      await applyNewStatus(res, "Disconnected from Dhan. Prices are now simulated.");
     } catch (err) {
       setFeedback({
         kind: "error",
-        text: err instanceof Error ? err.message : "Failed to switch to Mock Mode.",
+        text: err instanceof Error ? err.message : "Could not disconnect.",
       });
     } finally {
       setIsSubmitting(false);
@@ -233,11 +237,11 @@ export function DhanConnectModal() {
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-blue-600 dark:text-blue-400" />
             <h1 id="dhan-connect-title" className="text-base font-semibold">
-              DhanHQ v2.5 Live Feed & Paper Trading
+              Dhan Connection
             </h1>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Zero-latency live ticks for Paper, Sandbox, &amp; Dhan Live execution.
+            Live prices and order placement through your Dhan account.
           </p>
         </div>
         <button
@@ -256,6 +260,8 @@ export function DhanConnectModal() {
           className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs ${
             effectiveMode === "LIVE_DHAN"
               ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200"
+              : effectiveMode === "DATA_API_BLOCKED"
+                ? "border-amber-500/50 bg-amber-950/40 text-amber-100"
               : effectiveMode === "TOKEN_EXPIRED"
                 ? "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/30 dark:text-rose-200"
                 : "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
@@ -267,14 +273,26 @@ export function DhanConnectModal() {
               <div className="font-semibold">
                 {effectiveMode === "LIVE_DHAN"
                   ? `Connected${dhanStatus?.account_name ? `: ${dhanStatus.account_name}` : ""}`
-                  : effectiveMode === "TOKEN_EXPIRED"
-                    ? "Daily Dhan Token Expired (Running on Mock Fallback)"
-                    : "Offline Mock Feed Active"}
+                  : effectiveMode === "DATA_API_BLOCKED"
+                    ? "Token accepted, but Dhan is not giving live prices"
+                    : effectiveMode === "TOKEN_EXPIRED"
+                      ? "Dhan no longer accepts this token. Paste a new one."
+                      : "Not connected. Prices are simulated."}
               </div>
+              {effectiveMode !== "LIVE_DHAN" && dhanStatus?.message && (
+                <div className="mt-0.5 text-[11px] opacity-90">{dhanStatus.message}</div>
+              )}
+              {dhanStatus?.client_id_masked && (
+                <div className="mt-0.5 text-[11px]">
+                  Orders: {dhanStatus.trading_ready ? "ready" : "not available"} · Live prices:{" "}
+                  {dhanStatus.data_ready ? "ready" : "not available"}
+                </div>
+              )}
               {dhanStatus?.client_id_masked && (
                 <div className="text-[11px] opacity-80">
                   Client {dhanStatus.client_id_masked}
-                  {typeof dhanStatus.seconds_remaining === "number" &&
+                  {effectiveMode !== "TOKEN_EXPIRED" &&
+                  typeof dhanStatus.seconds_remaining === "number" &&
                   dhanStatus.seconds_remaining > 0
                     ? ` · ${Math.floor(dhanStatus.seconds_remaining / 3600)}h ${Math.floor((dhanStatus.seconds_remaining % 3600) / 60)}m remaining`
                     : ""}
@@ -290,7 +308,7 @@ export function DhanConnectModal() {
             className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <Unplug className="h-3 w-3" />
-            <span>Switch to Mock</span>
+            <span>Disconnect</span>
           </button>
         </div>
 
@@ -299,12 +317,20 @@ export function DhanConnectModal() {
           <div className="min-w-0">
             <div>
               <span className="font-semibold text-slate-600 dark:text-slate-400">
-                Backend Egress Static IP:{" "}
+                Order server IP:{" "}
               </span>
               <span className="font-mono font-bold text-slate-900 dark:text-white">
                 {egressIp?.public_ip ?? (egressIp?.error ? "Not Active" : "Checking…")}
               </span>
             </div>
+            {egressIp?.public_ip && (
+              <div className="mt-0.5 text-[10px] text-slate-400">
+                Dhan accepts orders only from the IP saved in your Dhan API settings. It must match
+                this one exactly{egressIp.public_ip.includes(":")
+                  ? ". This is an IPv6 address, which Dhan accepts."
+                  : "."}
+              </div>
+            )}
             {egressIp?.error && (
               <div className="mt-0.5 text-[10px] text-amber-600 dark:text-amber-400">
                 {egressIp.error}
@@ -369,7 +395,7 @@ export function DhanConnectModal() {
                 id="dhan-client-id"
                 type="text"
                 autoFocus
-                placeholder="1107953419"
+                placeholder="Your 10-digit client ID"
                 value={clientId}
                 onChange={(e) => setClientId(e.target.value)}
                 className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -452,7 +478,7 @@ export function DhanConnectModal() {
                     id="totp-client-id"
                     type="text"
                     autoFocus
-                    placeholder="1107953419"
+                    placeholder="Your 10-digit client ID"
                     value={clientId}
                     onChange={(e) => setClientId(e.target.value)}
                     className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"

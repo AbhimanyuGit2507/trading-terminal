@@ -25,6 +25,7 @@ import { TopBar } from "@/components/topbar/TopBar";
 import { getDhanStatus, getInstruments } from "@/lib/api/client";
 import { installGlobalUiErrorHooks } from "@/lib/devLogger";
 import { MarketStreamClient } from "@/lib/api/wsClient";
+import { keepWorkspacesSaved, restoreWorkspaces } from "@/lib/workspaceStorage";
 import { useBackendStore } from "@/stores/backendStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
@@ -167,8 +168,11 @@ export function TerminalWorkspace() {
       })
       .catch(() => undefined);
 
-    void loadChain("NIFTY")
+    const restoredSymbol = restoreWorkspaces();
+    void loadChain(restoredSymbol ?? "NIFTY")
       .then((snap) => {
+        const cids = useStrategyStore.getState().legs.map((l) => l.contract_id);
+        void useMarketStore.getState().refreshActiveLegQuotes(cids);
         if (mounted && snap.spot > 0) {
           useStrategyStore.getState().resetWhatIf(snap.spot, snap.as_of);
         }
@@ -194,10 +198,44 @@ export function TerminalWorkspace() {
       void getDhanStatus()
         .then((st) => setDhanStatus(st))
         .catch(() => undefined);
-      void useRiskStore.getState().loadRiskState();
     }, 30_000);
     return () => clearInterval(timer);
   }, [backendPhase, simMode, setDhanStatus]);
+
+  // Keep both workspaces across a refresh, watch stops and limits, and follow unfinished orders.
+  // This runs whatever tab is open, so protection never depends on what is on screen.
+  useEffect(() => {
+    if (backendPhase !== "ready") return;
+    const guard = () => {
+      const sim = useSimulatorStore.getState();
+      const strategy = useStrategyStore.getState();
+      // Mid-jump the prices and the legs can belong to two different moments.
+      if (sim.isStepping || sim.mode !== strategy.workspaceMode) return;
+      strategy.evaluateGuards();
+    };
+    const stops = [
+      keepWorkspacesSaved(),
+      useMarketStore.subscribe((s) => s.activeLegQuotes, guard),
+      useSimulatorStore.subscribe(guard),
+      useStrategyStore.subscribe((s) => s.legs, guard),
+      useStrategyStore.subscribe((s) => s.dailyMaxLossLimit, guard),
+      useStrategyStore.subscribe((s) => s.profitTarget, guard),
+    ];
+    const timer = setInterval(() => {
+      void useStrategyStore.getState().syncPendingOrders();
+    }, 3_000);
+    return () => {
+      stops.forEach((stop) => stop());
+      clearInterval(timer);
+    };
+  }, [backendPhase]);
+
+  // The kill switch and loss protection matter in every mode and at every hour.
+  useEffect(() => {
+    if (backendPhase !== "ready") return;
+    const timer = setInterval(() => void useRiskStore.getState().loadRiskState(), 30_000);
+    return () => clearInterval(timer);
+  }, [backendPhase]);
 
   // Simulator AutoPlay playback loop
   useEffect(() => {

@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { formatSignedInr } from "@/lib/format";
+import { isDhanMode, isRealMoney, legLabel } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
-import { useStrategyStore } from "@/stores/strategyStore";
+import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
 
 export function PartialExitDialog() {
@@ -17,21 +18,23 @@ export function PartialExitDialog() {
   const isExecuting = useStrategyStore((s) => s.isExecuting);
   const activeLegQuotes = useMarketStore((s) => s.activeLegQuotes);
 
-  const leg = legs.find((l) => l.leg_id === partialExitLegId) ?? null;
-  const effectiveOpenLots = leg ? leg.lots * Math.max(1, lotMultiplier) : 0;
+  const leg =
+    getEffectiveLegs(legs, lotMultiplier).find((l) => l.leg_id === partialExitLegId) ?? null;
+  const effectiveOpenLots = leg?.lots ?? 0;
+  const liveLtp = leg ? (activeLegQuotes[leg.contract_id]?.ltp ?? leg.entry_price) : 0;
 
   const [lotsToExit, setLotsToExit] = useState(1);
-  const [exitPrice, setExitPrice] = useState("0");
+  const [exitPrice, setExitPrice] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     if (partialExitLegId && leg) {
-      const liveLtp = activeLegQuotes[leg.contract_id]?.ltp ?? leg.entry_price;
-      const effLots = leg.lots * Math.max(1, lotMultiplier);
-      setLotsToExit(Math.max(1, Math.floor(effLots / 2) || 1));
-      setExitPrice(liveLtp.toFixed(2));
+      setLotsToExit(leg.lots);
+      setExitPrice("");
+      setProblem(null);
       if (!dialog.open) {
         dialog.showModal();
       }
@@ -80,8 +83,9 @@ export function PartialExitDialog() {
     openPartialExitModal(null);
   };
 
-  const parsedPx = Number(exitPrice);
-  const priceValid = Number.isFinite(parsedPx) && parsedPx >= 0.05;
+  const atMarket = exitPrice.trim() === "";
+  const parsedPx = atMarket ? liveLtp : Number(exitPrice);
+  const priceValid = atMarket || (Number.isFinite(parsedPx) && parsedPx >= 0.05);
   const estPnl =
     leg && priceValid
       ? (leg.side === "BUY" ? parsedPx - leg.entry_price : leg.entry_price - parsedPx) *
@@ -91,11 +95,9 @@ export function PartialExitDialog() {
 
   const handleConfirm = async () => {
     if (!leg || !priceValid || lotsToExit < 1) return;
-    await partialExitLeg(leg.leg_id, lotsToExit, parsedPx);
-    const notice = useStrategyStore.getState().lastExecutionNotice ?? "";
-    if (!notice.startsWith("Exit failed")) {
-      handleClose();
-    }
+    const res = await partialExitLeg(leg.leg_id, lotsToExit, atMarket ? undefined : parsedPx);
+    if (res.ok || res.pending) handleClose();
+    else setProblem(res.message);
   };
 
   return (
@@ -114,7 +116,7 @@ export function PartialExitDialog() {
           <div className="flex items-start justify-between">
             <div>
               <h1 id="partial-exit-title" className="text-base font-semibold text-slate-900 dark:text-white">
-                Partial / Full Leg Exit
+                Exit {legLabel(leg)}
               </h1>
               <p className="mt-0.5 font-mono text-xs text-slate-500 dark:text-slate-400">
                 {leg.side} {leg.strike ?? "FUT"} {leg.option_type} ({leg.expiry}) ·{" "}
@@ -146,13 +148,14 @@ export function PartialExitDialog() {
 
             <div>
               <label htmlFor="exit-price-input" className="block text-slate-600 dark:text-slate-400">
-                Exit Price (₹)
+                Limit price (₹)
               </label>
               <input
                 id="exit-price-input"
                 type="number"
                 step="0.05"
                 min="0.05"
+                placeholder={`Now: ${liveLtp.toFixed(2)}`}
                 value={exitPrice}
                 onChange={(e) => setExitPrice(e.target.value)}
                 className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -160,9 +163,26 @@ export function PartialExitDialog() {
             </div>
           </div>
 
+          <p className="text-[11px] text-slate-400">
+            Leave the price empty to exit at the current price. If you type one,{" "}
+            {isDhanMode(leg.placed_mode)
+              ? "Dhan exits only at that price or better, so it may stay open."
+              : "the paper exit is booked at exactly that price."}
+          </p>
+          {isRealMoney(leg.placed_mode) && (
+            <p className="rounded-md border border-rose-500/50 bg-rose-950/50 px-3 py-2 text-xs font-semibold text-rose-200">
+              Real money: this sends an exit order to Dhan.
+            </p>
+          )}
+          {problem && (
+            <p className="rounded-md border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
+              {problem}
+            </p>
+          )}
+
           <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs tabular-nums dark:border-slate-800 dark:bg-slate-900/80">
             <span className="text-slate-600 dark:text-slate-400">
-              Projected Booked P&amp;L ({lotsToExit * leg.lot_size} qty):
+              Expected P&amp;L ({lotsToExit * leg.lot_size} qty):
             </span>
             <span
               className={`font-mono font-bold ${

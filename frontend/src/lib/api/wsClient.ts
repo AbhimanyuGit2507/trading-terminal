@@ -5,6 +5,9 @@ import type { IndexSymbol, WsSubscribeMessage, WsTickFrame } from "./types";
 const DEFAULT_WS_URL =
   process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/api/v1/ws/stream";
 
+const PING_EVERY_MS = 10_000;
+const SILENCE_LIMIT_MS = 30_000;
+
 function buildWsUrl(): string {
   return DEFAULT_WS_URL;
 }
@@ -25,6 +28,8 @@ interface MarketWsOptions {
 export class MarketStreamClient {
   private ws: WebSocket | null = null;
   private latestFrame: WsTickFrame | null = null;
+  private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private lastHeard = 0;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private currentSub: WsSubscribeMessage | null = null;
@@ -62,12 +67,14 @@ export class MarketStreamClient {
       this.opts.onStatusChange("connected");
       logUiEvent("WS", `Stream connected (${DEFAULT_WS_URL})`, "info");
       this.startFlushLoop();
+      this.startHeartbeat(ws);
       if (this.currentSub) {
         this.sendRaw(this.currentSub);
       }
     };
 
     ws.onmessage = (evt) => {
+      this.lastHeard = Date.now();
       try {
         const frame = JSON.parse(String(evt.data)) as WsTickFrame;
         if (frame.type === "tick") {
@@ -82,6 +89,7 @@ export class MarketStreamClient {
 
     ws.onclose = (evt) => {
       this.stopFlushLoop();
+      if (this.ws !== ws) return; // an old socket closing after a newer one took over
       this.ws = null;
       this.opts.onStatusChange("disconnected");
       if (evt.code === 4401) {
@@ -147,6 +155,23 @@ export class MarketStreamClient {
     }
   }
 
+  /**
+   * A dead mobile or sleeping connection can look open for minutes. Ping it, and drop it when
+   * nothing comes back, so prices never freeze silently.
+   */
+  private startHeartbeat(ws: WebSocket): void {
+    this.lastHeard = Date.now();
+    this.heartbeat = setInterval(() => {
+      if (Date.now() - this.lastHeard > SILENCE_LIMIT_MS) {
+        ws.onclose?.(new CloseEvent("close", { code: 4000 }));
+        ws.onclose = null;
+        ws.close();
+        return;
+      }
+      this.sendRaw({ action: "ping" });
+    }, PING_EVERY_MS);
+  }
+
   private startFlushLoop(): void {
     this.stopFlushLoop();
     const interval = this.opts.flushIntervalMs ?? 100;
@@ -160,6 +185,10 @@ export class MarketStreamClient {
   }
 
   private stopFlushLoop(): void {
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat);
+      this.heartbeat = null;
+    }
     if (this.flushTimer) {
       clearInterval(this.flushTimer);
       this.flushTimer = null;
