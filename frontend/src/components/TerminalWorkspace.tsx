@@ -2,6 +2,7 @@
 
 import { PanelLeftOpen } from "lucide-react";
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef } from "react";
+import { AutomationPanel } from "@/components/automation/AutomationPanel";
 import { BacktestPanel } from "@/components/backtest/BacktestPanel";
 import { StrategyBuilderPanel } from "@/components/builder/StrategyBuilderPanel";
 import { ChartsPanel } from "@/components/charts/ChartsPanel";
@@ -329,6 +330,12 @@ export function TerminalWorkspace() {
         {navMode === "backtest" && (
           <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
             <BacktestPanel />
+          </div>
+        )}
+
+        {navMode === "automation" && (
+          <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
+            <AutomationPanel />
           </div>
         )}
 

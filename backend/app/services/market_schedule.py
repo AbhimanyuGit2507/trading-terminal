@@ -51,6 +51,7 @@ DEFAULT_HOLIDAYS: tuple[str, ...] = (
     "2025-11-05",
     "2025-12-25",
     # 2026
+    "2026-01-15",  # announced late: Maharashtra civic elections; NSE published no files
     "2026-01-26",
     "2026-03-03",
     "2026-03-26",

@@ -10,7 +10,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -20,12 +20,15 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.deps import (
     get_dhan_broker,
+    get_eod_history,
     get_market_provider,
+    get_paper_engine,
     get_risk_guard,
     get_token_manager,
 )
 from app.api.v1 import (
     analytics,
+    automation,
     backtest,
     broker,
     charts,
@@ -37,6 +40,7 @@ from app.api.v1 import (
     system,
 )
 from app.api.ws import router as ws_router
+from app.core.calendar import shift_to_previous_trading_day
 from app.core.config import get_settings
 from app.core.logging_config import configure_logging
 from app.core.security import (
@@ -47,6 +51,7 @@ from app.core.security import (
     verify_terminal_key,
 )
 from app.db.session import AsyncSessionLocal, engine, get_db_session
+from app.services.eod_history import load_index_closes
 from app.services.market_schedule import (
     IST,
     get_market_schedule,
@@ -159,6 +164,38 @@ async def _daily_auto_ingest_loop() -> None:
             logger.warning("Daily auto-ingest check failed: %s", exc)
 
 
+async def _paper_trading_loop() -> None:
+    """Once a minute: value open paper trades, and decide near the close. Never sends orders."""
+    engine_ = get_paper_engine()
+    while True:
+        await asyncio.sleep(60.0)
+        try:
+            await engine_.tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - this loop must keep running
+            logger.error("Paper trading check failed: %s", redact_secrets(str(exc)))
+
+
+async def _nse_daily_prices_loop() -> None:
+    """Keep NSE's daily closing prices current, once the user has downloaded them."""
+    history = get_eod_history()
+    while True:
+        try:
+            stored = await asyncio.to_thread(load_index_closes, history.parquet_dir)
+            now = datetime.now(IST)
+            # NSE publishes the day's files in the evening.
+            newest = now.date() if now.hour >= 18 else now.date() - timedelta(days=1)
+            newest = shift_to_previous_trading_day(newest)
+            if stored and stored[-1][0] < newest and history.start(stored[-1][0], newest):
+                await history.wait()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - this loop must keep running
+            logger.warning("NSE daily price check failed: %s", exc)
+        await asyncio.sleep(1200.0)
+
+
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     token_mgr = get_token_manager()
@@ -166,6 +203,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     risk_guard = get_risk_guard()
     monitor_task: asyncio.Task[None] | None = None
     auto_ingest_task: asyncio.Task[None] | None = None
+    automation_tasks: list[asyncio.Task[None]] = []
 
     if get_db_session not in app_instance.dependency_overrides:
         from pathlib import Path
@@ -185,6 +223,10 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                 risk_guard.kill_switch_reason = "Startup PostgreSQL state unavailable; fail-safe engaged"
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
         auto_ingest_task = asyncio.create_task(_daily_auto_ingest_loop())
+        automation_tasks = [
+            asyncio.create_task(_paper_trading_loop()),
+            asyncio.create_task(_nse_daily_prices_loop()),
+        ]
 
         async def _startup_sync_and_catchup() -> None:
             written = await ensure_recent_nifty_parquet(
@@ -230,6 +272,11 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         auto_ingest_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await auto_ingest_task
+    for task in automation_tasks:
+        task.cancel()
+    await asyncio.gather(*automation_tasks, return_exceptions=True)
+    if automation_tasks:
+        await get_eod_history().stop()
     await market_provider.stop()
     if get_db_session not in app_instance.dependency_overrides:
         await engine.dispose()
@@ -368,6 +415,7 @@ async def health(request: Request) -> dict[str, str | bool]:
 
 app.include_router(market.router, prefix=settings.api_v1_prefix)
 app.include_router(analytics.router, prefix=settings.api_v1_prefix)
+app.include_router(automation.router, prefix=settings.api_v1_prefix)
 app.include_router(backtest.router, prefix=settings.api_v1_prefix)
 app.include_router(charts.router, prefix=settings.api_v1_prefix)
 app.include_router(orders.router, prefix=settings.api_v1_prefix)

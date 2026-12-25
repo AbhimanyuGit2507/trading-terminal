@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from app.core.config import get_settings
+from app.db.session import AsyncSessionLocal
 from app.providers.dhan_broker import CompositeExecutionProvider, DhanExecutionProvider
 from app.providers.dhan_margin import DhanMarginProvider
 from app.providers.dhan_ws import DhanLiveMarketProvider
@@ -14,6 +15,9 @@ from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.providers.virtual_broker import VirtualSimulatorBroker
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
+from app.services.eod_history import EOD_SYMBOL, EodHistoryService
+from app.services.paper_engine import PaperEngine
+from app.services.parquet_persistence import save_parquet_dir_to_db
 from app.services.risk_guard import RiskGuardService
 
 
@@ -85,3 +89,19 @@ def get_execution_provider() -> CompositeExecutionProvider:
         dhan_broker=get_dhan_broker(),
         risk_guard=get_risk_guard(),
     )
+
+
+@lru_cache
+def get_eod_history() -> EodHistoryService:
+    parquet_dir = get_settings().parquet_data_dir
+
+    async def back_up() -> None:
+        async with AsyncSessionLocal() as session:
+            await save_parquet_dir_to_db(session, parquet_dir, symbol_filter=EOD_SYMBOL)
+
+    return EodHistoryService(parquet_dir, back_up)
+
+
+@lru_cache
+def get_paper_engine() -> PaperEngine:
+    return PaperEngine(AsyncSessionLocal, get_market_provider(), get_settings().parquet_data_dir)

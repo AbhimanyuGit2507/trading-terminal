@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     false,
 )
@@ -227,3 +229,53 @@ class SystemSettingModel(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
     )
+
+
+class PaperRuleModel(Base):
+    __tablename__ = "paper_rules"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    rule_json: Mapped[dict] = mapped_column(JSON_VARIANT, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class PaperTradeModel(Base):
+    __tablename__ = "paper_trades"
+    # One trade per rule and expiry, even if two copies of the server run at once.
+    __table_args__ = (UniqueConstraint("rule_id", "expiry", name="uq_paper_trades_rule_expiry"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    rule_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("paper_rules.id", ondelete="CASCADE"), nullable=False
+    )
+    expiry: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="OPEN")
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    credit: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    edge: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False)
+    legs_json: Mapped[list[dict]] = mapped_column(JSON_VARIANT, nullable=False)
+    spot_entry: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    open_pnl: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    marked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    exit_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    charges: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    net_pnl: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+
+
+class PaperLogModel(Base):
+    __tablename__ = "paper_log"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    rule_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("paper_rules.id", ondelete="CASCADE"), nullable=False
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)

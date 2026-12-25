@@ -831,3 +831,171 @@ class IntradayMtmResponse(BaseModel):
     trade_date: date
     data_source: Literal["parquet", "model", "none"]
     points: list[IntradayMtmPoint]
+
+
+class CondorRule(BaseModel):
+    """A weekly NIFTY iron condor: sell a call and a put far from the index, buy both further out."""
+
+    days_before_expiry: int = Field(default=3, ge=1, le=6)  # trading days, entered near the close
+    strike_distance: float = Field(default=1.5, ge=0.5, le=3.0)  # x the expected move to expiry
+    wing_points: int = Field(default=200, ge=50, le=1000, multiple_of=50)
+    # Enter only if implied minus recent actual volatility is at least this (points). None: always.
+    min_iv_edge: float | None = Field(default=0.0, ge=-20.0, le=30.0)
+    max_vix: float | None = Field(default=None, gt=0.0, le=100.0)
+    # Close when the loss reaches this multiple of the credit received. None: no stop.
+    stop_loss_x: float | None = Field(default=2.0, gt=0.0, le=20.0)
+    target_pct: float | None = Field(default=None, gt=0.0, le=100.0)  # % of the credit kept
+    lots: int = Field(default=1, ge=1, le=50)
+
+
+class MonthlyEdgeSchema(BaseModel):
+    month: date
+    edge: float
+
+
+class SellCheckSchema(BaseModel):
+    """Are options paying enough to sell right now?"""
+
+    as_of: datetime
+    expiry: date
+    trading_days_left: float
+    spot: float
+    vix: float | None
+    implied_vol: float  # percent a year, from this expiry's own option prices
+    realised_vol: float  # percent a year, from the last 20 daily closes
+    edge: float  # implied minus realised, in points
+    expected_move: float  # index points to expiry
+    edge_percentile: float | None  # share of stored days with a smaller edge, 0-100
+    source: Literal["live", "nse_close"]
+    history: list[MonthlyEdgeSchema]
+
+
+class CondorLegSchema(BaseModel):
+    option_type: Literal["CE", "PE"]
+    side: OptionSide
+    strike: float
+    entry_price: float
+    exit_price: float | None = None
+
+
+class CondorTradeSchema(BaseModel):
+    expiry: date
+    entry_date: date
+    exit_date: date
+    spot_entry: float
+    spot_exit: float
+    credit: float  # points received per share
+    max_risk: float  # most this trade could lose, in rupees, before charges
+    gross_pnl: float
+    charges: float
+    net_pnl: float
+    exit_reason: str
+    edge: float
+    legs: list[CondorLegSchema]
+
+
+class CondorStatsSchema(BaseModel):
+    trades: int
+    wins: int
+    win_rate_pct: float
+    net_pnl: float
+    avg_win: float
+    avg_loss: float
+    worst_trade: float
+    max_drawdown: float
+    profit_factor: float | None
+
+
+class CondorYearSchema(BaseModel):
+    year: int
+    trades: int
+    net_pnl: float
+
+
+class CondorVariantSchema(BaseModel):
+    days_before_expiry: int
+    strike_distance: float
+    wing_points: int
+    filtered: bool
+    trades: int
+    earlier_pnl: float
+    last_year_pnl: float
+    max_drawdown: float
+
+
+class CondorTestRequest(BaseModel):
+    rule: CondorRule = Field(default_factory=CondorRule)
+    from_date: date | None = None
+    to_date: date | None = None
+
+
+class CondorTestResponse(BaseModel):
+    from_date: date
+    to_date: date
+    last_year_from: date
+    lot_size: int
+    overall: CondorStatsSchema
+    earlier: CondorStatsSchema  # everything before the last 12 months
+    last_year: CondorStatsSchema
+    without_filter: CondorStatsSchema
+    worse_fills: CondorStatsSchema  # the same rule with three times the assumed slippage
+    years: list[CondorYearSchema]
+    variants: list[CondorVariantSchema]
+    skipped: dict[str, int]
+    trades: list[CondorTradeSchema]
+
+
+class EodHistoryStatusSchema(BaseModel):
+    first_day: date | None
+    last_day: date | None
+    days: int
+    running: bool
+    done_days: int
+    total_days: int
+    message: str
+
+
+class PaperTradeSchema(BaseModel):
+    id: UUID
+    expiry: date
+    status: Literal["OPEN", "CLOSED"]
+    quantity: int
+    credit: float
+    edge: float
+    legs: list[CondorLegSchema]
+    spot_entry: float
+    opened_at: datetime
+    open_pnl: float | None
+    marked_at: datetime | None
+    closed_at: datetime | None
+    exit_reason: str | None
+    charges: float | None
+    net_pnl: float | None
+    tested_pnl: float | None  # the same week in the closing-price test, for comparison
+
+
+class PaperLogSchema(BaseModel):
+    at: datetime
+    kind: Literal["ENTERED", "SKIPPED", "EXITED", "PROBLEM"]
+    message: str
+
+
+class PaperRuleSchema(BaseModel):
+    id: UUID
+    name: str
+    rule: CondorRule
+    active: bool
+    created_at: datetime
+    trading_days: int  # trading days completed since it started
+    net_pnl: float
+    trades: list[PaperTradeSchema]
+    log: list[PaperLogSchema]
+
+
+class PaperRuleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    rule: CondorRule = Field(default_factory=CondorRule)
+
+
+class PaperRuleUpdate(BaseModel):
+    active: bool

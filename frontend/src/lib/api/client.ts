@@ -9,10 +9,13 @@ import type {
   BrokerOrderRecord,
   BrokerPositionRecord,
   BrokerReconcileResponse,
+  CondorRule,
+  CondorTestResponse,
   DhanStatusResponse,
   DhanTokenSaveRequest,
   DhanTotpGenerateRequest,
   EgressIpResponse,
+  EodHistoryStatus,
   ExecutionModeSwitchRequest,
   ExecutionResult,
   ExpiryInfo,
@@ -29,11 +32,13 @@ import type {
   OiProfileResponse,
   OptionChainSnapshot,
   OrderAuditLog,
+  PaperRule,
   PayoffEvaluateRequest,
   PayoffEvaluateResponse,
   RiskConfigUpdateRequest,
   RiskStateResponse,
   RollingStraddleResponse,
+  SellCheck,
   SimulatorJumpRequest,
   SimulatorStepRequest,
   SimulatorStepResponse,
@@ -484,3 +489,43 @@ export function triggerAutoIngestNow(): Promise<{
   });
 }
 
+export function getNseHistoryStatus(): Promise<EodHistoryStatus> {
+  return apiFetch("/api/v1/automation/history");
+}
+
+export function downloadNseHistory(): Promise<EodHistoryStatus> {
+  return apiFetch("/api/v1/automation/history/download", { method: "POST" });
+}
+
+export function getSellCheck(): Promise<SellCheck> {
+  return apiFetch("/api/v1/automation/sell-check");
+}
+
+export function runCondorTest(rule: CondorRule): Promise<CondorTestResponse> {
+  return apiFetch("/api/v1/automation/condor/test", {
+    method: "POST",
+    body: JSON.stringify({ rule }),
+  });
+}
+
+export function listPaperRules(): Promise<PaperRule[]> {
+  return apiFetch("/api/v1/automation/paper");
+}
+
+export function startPaperRule(name: string, rule: CondorRule): Promise<PaperRule> {
+  return apiFetch("/api/v1/automation/paper", {
+    method: "POST",
+    body: JSON.stringify({ name, rule }),
+  });
+}
+
+export function setPaperRuleActive(id: string, active: boolean): Promise<PaperRule> {
+  return apiFetch(`/api/v1/automation/paper/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ active }),
+  });
+}
+
+export function deletePaperRule(id: string): Promise<void> {
+  return apiFetch(`/api/v1/automation/paper/${id}`, { method: "DELETE" });
+}

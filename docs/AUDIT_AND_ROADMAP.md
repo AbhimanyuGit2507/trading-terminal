@@ -15,7 +15,7 @@ Scores out of 10, by judgement, against that goal.
 | Status and error messages | 4 | 8 | |
 | Phone use | 2 | 6.5 | Works, but many controls are small |
 | Hosting | 3 | 3 | Free Render plan, see below |
-| Automation | 0 | 1 | Designed here, not built |
+| Automation | 0 | 5 | Testing and paper trading work; no live orders on purpose |
 | **Overall** | **4** | **6.5** | |
 
 ## Before real money
@@ -43,9 +43,30 @@ These could only be tested against a simulated Dhan, so the first live test is t
 |---|---|---|
 | 1 | Download real history for each index | Backtests are only as good as their data |
 | 2 | Phone or Telegram alerts for fills, stops and disconnects | The user should not have to watch the screen |
-| 3 | Store India VIX history, then add the VIX filter | Common StockMock filter |
+| 3 | Add a VIX filter to the backtester (daily VIX is now stored) | Common StockMock filter |
 | 4 | Range breakout entry, compare several settings side by side | Common StockMock features |
 | 5 | Automatic daily Dhan login | Tokens last 24 hours; automation can't run without this |
+
+## Automation: what is built
+
+The Automation tab has three parts. None of them can place an order.
+
+- **Is it worth selling?** Compares what NIFTY options charge for movement with how much NIFTY really moved over the last 20 days.
+- **Condor test.** Every weekly expiry since 2021, on NSE's free daily files (all strikes, plus India VIX). Dhan's minute history only holds strikes near the money, too narrow for the hedges.
+- **Paper trading.** Follows a rule on live Dhan prices, decides between 15:20 and 15:29, settles at NSE's official close, and shows the test's result for the same week beside its own.
+
+First result, 1 lot, 1 Jan 2021 to 24 Dec 2026, with settings fixed before the test was run (3 trading days before expiry, 1.5x expected move, 200-point hedges, stop at 2x premium, only when options cost more than recent movement):
+
+| | Result after costs |
+|---|---|
+| Whole period | +44,697 rupees, 196 trades, 88% won, worst fall 15,261 |
+| Last 12 months | +8,046 rupees, 28 trades |
+| With 3x the assumed slippage | +12,630 rupees |
+| 96 similar settings, last 12 months | only 20 made money |
+
+So it is worth paper trading and not ready for real money. Do not pick the best of the 96 settings: that is choosing luck.
+
+Limits: stops are checked once a day at the close, not during the day. Today's lot size and charges are used for every year. NSE's options file for 30 Mar 2021 is missing. If the exchange announces a late holiday, add it under Admin or paper trading will wait.
 
 ## Automation design
 

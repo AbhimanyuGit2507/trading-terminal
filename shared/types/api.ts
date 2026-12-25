@@ -106,6 +106,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automation/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History Status */
+        get: operations["history_status_api_v1_automation_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation/history/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download History
+         * @description Fetch every missing day since 2021 from NSE's free daily files.
+         */
+        post: operations["download_history_api_v1_automation_history_download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation/condor/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Condor Test */
+        post: operations["condor_test_api_v1_automation_condor_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation/sell-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sell Check
+         * @description Compare what options charge for movement with how much NIFTY has really been moving.
+         */
+        get: operations["sell_check_api_v1_automation_sell_check_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation/paper": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Paper Rules */
+        get: operations["list_paper_rules_api_v1_automation_paper_get"];
+        put?: never;
+        /** Start Paper Rule */
+        post: operations["start_paper_rule_api_v1_automation_paper_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation/paper/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Paper Rule */
+        delete: operations["delete_paper_rule_api_v1_automation_paper__rule_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Paper Rule
+         * @description Pause or resume. A paused rule opens nothing new; its open trade still runs to its exit.
+         */
+        patch: operations["update_paper_rule_api_v1_automation_paper__rule_id__patch"];
+        trace?: never;
+    };
     "/api/v1/backtest/run": {
         parameters: {
             query?: never;
@@ -1311,6 +1424,195 @@ export interface components {
             /** Entry Time */
             entry_time?: string | null;
         };
+        /** CondorLegSchema */
+        CondorLegSchema: {
+            /**
+             * Option Type
+             * @enum {string}
+             */
+            option_type: "CE" | "PE";
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Strike */
+            strike: number;
+            /** Entry Price */
+            entry_price: number;
+            /** Exit Price */
+            exit_price?: number | null;
+        };
+        /**
+         * CondorRule
+         * @description A weekly NIFTY iron condor: sell a call and a put far from the index, buy both further out.
+         */
+        CondorRule: {
+            /**
+             * Days Before Expiry
+             * @default 3
+             */
+            days_before_expiry: number;
+            /**
+             * Strike Distance
+             * @default 1.5
+             */
+            strike_distance: number;
+            /**
+             * Wing Points
+             * @default 200
+             */
+            wing_points: number;
+            /**
+             * Min Iv Edge
+             * @default 0
+             */
+            min_iv_edge: number | null;
+            /** Max Vix */
+            max_vix?: number | null;
+            /**
+             * Stop Loss X
+             * @default 2
+             */
+            stop_loss_x: number | null;
+            /** Target Pct */
+            target_pct?: number | null;
+            /**
+             * Lots
+             * @default 1
+             */
+            lots: number;
+        };
+        /** CondorStatsSchema */
+        CondorStatsSchema: {
+            /** Trades */
+            trades: number;
+            /** Wins */
+            wins: number;
+            /** Win Rate Pct */
+            win_rate_pct: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Avg Win */
+            avg_win: number;
+            /** Avg Loss */
+            avg_loss: number;
+            /** Worst Trade */
+            worst_trade: number;
+            /** Max Drawdown */
+            max_drawdown: number;
+            /** Profit Factor */
+            profit_factor: number | null;
+        };
+        /** CondorTestRequest */
+        CondorTestRequest: {
+            rule?: components["schemas"]["CondorRule"];
+            /** From Date */
+            from_date?: string | null;
+            /** To Date */
+            to_date?: string | null;
+        };
+        /** CondorTestResponse */
+        CondorTestResponse: {
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * To Date
+             * Format: date
+             */
+            to_date: string;
+            /**
+             * Last Year From
+             * Format: date
+             */
+            last_year_from: string;
+            /** Lot Size */
+            lot_size: number;
+            overall: components["schemas"]["CondorStatsSchema"];
+            earlier: components["schemas"]["CondorStatsSchema"];
+            last_year: components["schemas"]["CondorStatsSchema"];
+            without_filter: components["schemas"]["CondorStatsSchema"];
+            worse_fills: components["schemas"]["CondorStatsSchema"];
+            /** Years */
+            years: components["schemas"]["CondorYearSchema"][];
+            /** Variants */
+            variants: components["schemas"]["CondorVariantSchema"][];
+            /** Skipped */
+            skipped: {
+                [key: string]: number;
+            };
+            /** Trades */
+            trades: components["schemas"]["CondorTradeSchema"][];
+        };
+        /** CondorTradeSchema */
+        CondorTradeSchema: {
+            /**
+             * Expiry
+             * Format: date
+             */
+            expiry: string;
+            /**
+             * Entry Date
+             * Format: date
+             */
+            entry_date: string;
+            /**
+             * Exit Date
+             * Format: date
+             */
+            exit_date: string;
+            /** Spot Entry */
+            spot_entry: number;
+            /** Spot Exit */
+            spot_exit: number;
+            /** Credit */
+            credit: number;
+            /** Max Risk */
+            max_risk: number;
+            /** Gross Pnl */
+            gross_pnl: number;
+            /** Charges */
+            charges: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Exit Reason */
+            exit_reason: string;
+            /** Edge */
+            edge: number;
+            /** Legs */
+            legs: components["schemas"]["CondorLegSchema"][];
+        };
+        /** CondorVariantSchema */
+        CondorVariantSchema: {
+            /** Days Before Expiry */
+            days_before_expiry: number;
+            /** Strike Distance */
+            strike_distance: number;
+            /** Wing Points */
+            wing_points: number;
+            /** Filtered */
+            filtered: boolean;
+            /** Trades */
+            trades: number;
+            /** Earlier Pnl */
+            earlier_pnl: number;
+            /** Last Year Pnl */
+            last_year_pnl: number;
+            /** Max Drawdown */
+            max_drawdown: number;
+        };
+        /** CondorYearSchema */
+        CondorYearSchema: {
+            /** Year */
+            year: number;
+            /** Trades */
+            trades: number;
+            /** Net Pnl */
+            net_pnl: number;
+        };
         /** DhanStatusResponse */
         DhanStatusResponse: {
             /** Connected */
@@ -1375,6 +1677,23 @@ export interface components {
             checked_at: string;
             /** Error */
             error?: string | null;
+        };
+        /** EodHistoryStatusSchema */
+        EodHistoryStatusSchema: {
+            /** First Day */
+            first_day: string | null;
+            /** Last Day */
+            last_day: string | null;
+            /** Days */
+            days: number;
+            /** Running */
+            running: boolean;
+            /** Done Days */
+            done_days: number;
+            /** Total Days */
+            total_days: number;
+            /** Message */
+            message: string;
         };
         /** ExecutionModeSwitchRequest */
         ExecutionModeSwitchRequest: {
@@ -1792,6 +2111,16 @@ export interface components {
             /** Quantity */
             quantity?: number | null;
         };
+        /** MonthlyEdgeSchema */
+        MonthlyEdgeSchema: {
+            /**
+             * Month
+             * Format: date
+             */
+            month: string;
+            /** Edge */
+            edge: number;
+        };
         /** NetGreeksSchema */
         NetGreeksSchema: {
             /** Delta */
@@ -2166,6 +2495,105 @@ export interface components {
             /** Trailing Jump */
             trailing_jump?: number | string | null;
         };
+        /** PaperLogSchema */
+        PaperLogSchema: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ENTERED" | "SKIPPED" | "EXITED" | "PROBLEM";
+            /** Message */
+            message: string;
+        };
+        /** PaperRuleCreate */
+        PaperRuleCreate: {
+            /** Name */
+            name: string;
+            rule?: components["schemas"]["CondorRule"];
+        };
+        /** PaperRuleSchema */
+        PaperRuleSchema: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            rule: components["schemas"]["CondorRule"];
+            /** Active */
+            active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Trading Days */
+            trading_days: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Trades */
+            trades: components["schemas"]["PaperTradeSchema"][];
+            /** Log */
+            log: components["schemas"]["PaperLogSchema"][];
+        };
+        /** PaperRuleUpdate */
+        PaperRuleUpdate: {
+            /** Active */
+            active: boolean;
+        };
+        /** PaperTradeSchema */
+        PaperTradeSchema: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Expiry
+             * Format: date
+             */
+            expiry: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "OPEN" | "CLOSED";
+            /** Quantity */
+            quantity: number;
+            /** Credit */
+            credit: number;
+            /** Edge */
+            edge: number;
+            /** Legs */
+            legs: components["schemas"]["CondorLegSchema"][];
+            /** Spot Entry */
+            spot_entry: number;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Open Pnl */
+            open_pnl: number | null;
+            /** Marked At */
+            marked_at: string | null;
+            /** Closed At */
+            closed_at: string | null;
+            /** Exit Reason */
+            exit_reason: string | null;
+            /** Charges */
+            charges: number | null;
+            /** Net Pnl */
+            net_pnl: number | null;
+            /** Tested Pnl */
+            tested_pnl: number | null;
+        };
         /** PayoffEvaluateRequest */
         PayoffEvaluateRequest: {
             /**
@@ -2389,6 +2817,45 @@ export interface components {
             data_source: "parquet" | "model" | "dhan_intraday" | "none";
             /** Points */
             points: components["schemas"]["RollingStraddlePoint"][];
+        };
+        /**
+         * SellCheckSchema
+         * @description Are options paying enough to sell right now?
+         */
+        SellCheckSchema: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Expiry
+             * Format: date
+             */
+            expiry: string;
+            /** Trading Days Left */
+            trading_days_left: number;
+            /** Spot */
+            spot: number;
+            /** Vix */
+            vix: number | null;
+            /** Implied Vol */
+            implied_vol: number;
+            /** Realised Vol */
+            realised_vol: number;
+            /** Edge */
+            edge: number;
+            /** Expected Move */
+            expected_move: number;
+            /** Edge Percentile */
+            edge_percentile: number | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "live" | "nse_close";
+            /** History */
+            history: components["schemas"]["MonthlyEdgeSchema"][];
         };
         /** SettledLegEventSchema */
         SettledLegEventSchema: {
@@ -3009,6 +3476,216 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PayoffEvaluateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_status_api_v1_automation_history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EodHistoryStatusSchema"];
+                };
+            };
+        };
+    };
+    download_history_api_v1_automation_history_download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EodHistoryStatusSchema"];
+                };
+            };
+        };
+    };
+    condor_test_api_v1_automation_condor_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CondorTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CondorTestResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sell_check_api_v1_automation_sell_check_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SellCheckSchema"];
+                };
+            };
+        };
+    };
+    list_paper_rules_api_v1_automation_paper_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperRuleSchema"][];
+                };
+            };
+        };
+    };
+    start_paper_rule_api_v1_automation_paper_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperRuleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperRuleSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_paper_rule_api_v1_automation_paper__rule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_paper_rule_api_v1_automation_paper__rule_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperRuleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperRuleSchema"];
                 };
             };
             /** @description Validation Error */

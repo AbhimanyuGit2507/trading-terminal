@@ -30,6 +30,7 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
   { key: "portfolio", label: "Portfolio" },
   { key: "option_chain", label: "Option Chain" },
   { key: "charts", label: "Charts" },
+  { key: "automation", label: "Automation" },
 ];
 
 export function TopBar() {
@@ -205,7 +206,7 @@ export function TopBar() {
             </div>
           </div>
 
-          {/* 5 Core StockMock Navigation Modes */}
+          {/* Primary Platform Modes */}
           <nav
             aria-label="Primary Platform Modes"
             className="relative flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-0.5"
@@ -272,31 +273,33 @@ export function TopBar() {
             })}
           </nav>
 
-          {/* Index / Stock Selector */}
-          <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
-            {SYMBOLS.map((sym) => {
-              const active = sym === symbol;
-              return (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => void handleSymbolChange(sym)}
-                  className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
-                    active
-                      ? "bg-blue-600 text-white shadow-sm"
-                      : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                  }`}
-                >
-                  {sym}
-                </button>
-              );
-            })}
-          </div>
+          {/* Index / Stock Selector (Automation is NIFTY only) */}
+          {navMode !== "automation" && (
+            <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
+              {SYMBOLS.map((sym) => {
+                const active = sym === symbol;
+                return (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => void handleSymbolChange(sym)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                      active
+                        ? "bg-blue-600 text-white shadow-sm"
+                        : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                    }`}
+                  >
+                    {sym}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Right: Execution Environment + Kill Switch + Saved + Orders + Dhan Token */}
         <div className="flex flex-wrap items-center gap-2">
-          {navMode !== "backtest" && navMode !== "simulator" && (
+          {navMode !== "backtest" && navMode !== "simulator" && navMode !== "automation" && (
             <div
               className="flex items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5"
               role="group"

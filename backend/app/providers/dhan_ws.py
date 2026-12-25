@@ -951,6 +951,20 @@ class DhanLiveMarketProvider:
             expiries,
         )
 
+    async def live_option_chain(self, symbol: str, expiry: date) -> MockChainData | None:
+        """Dhan's own current prices, or None. Never stored, modelled or test prices."""
+        if not self.token_manager.market_data_ready():
+            return None
+        now = datetime.now(IST)
+        chain = await self._fetch_rest_option_chain(symbol.upper(), expiry, now)
+        if chain is None or (now - chain.as_of).total_seconds() > _LIVE_SNAPSHOT_MAX_AGE_S:
+            return None
+        return chain
+
+    def live_vix(self) -> float | None:
+        tick = self.ticks.get("IDX_I:INDIAVIX:SPOT")
+        return tick.ltp if tick is not None and tick.ltp > 0 else None
+
     async def get_contract_quotes(
         self, contract_ids: list[str], as_of: datetime | None = None
     ) -> dict[str, LegQuoteSchema]:
