@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal
 
 BROKERAGE_PER_ORDER = 20.0
-STT_OPTION_SELL = 0.001  # 0.1% on option sell turnover (2024+ Indian F&O rate)
-STT_FUT_SELL = 0.0002  # 0.02% on futures sell turnover
+# Securities Transaction Tax by effective date: (from, option sell, futures sell, exercised option)
+_STT_RATES: tuple[tuple[date, float, float, float], ...] = (
+    (date(2026, 4, 1), 0.0015, 0.0005, 0.0015),  # NSE circular FATAX73524
+    (date(2024, 10, 1), 0.001, 0.0002, 0.00125),
+    (date.min, 0.000625, 0.000125, 0.00125),
+)
 EXCHANGE_TXN_NSE_OPT = 0.0003503
 EXCHANGE_TXN_BSE_OPT = 0.000325
 EXCHANGE_TXN_FUT = 0.0000173
@@ -15,6 +20,14 @@ SEBI_TURNOVER_FEE = 0.000001  # ₹10 per crore
 STAMP_DUTY_OPT_BUY = 0.00003  # 0.003% on buy side
 STAMP_DUTY_FUT_BUY = 0.00002
 GST_RATE = 0.18
+
+
+def _stt_rates(on_date: date | None) -> tuple[float, float, float]:
+    day = on_date or date.today()
+    for start, option_sell, future_sell, exercise in _STT_RATES:
+        if day >= start:
+            return option_sell, future_sell, exercise
+    raise AssertionError("STT table must cover every date")
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,17 +48,27 @@ def estimate_leg_charges(
     option_type: Literal["CE", "PE", "FUT"],
     exchange: Literal["NSE_FNO", "BSE_FNO"] = "NSE_FNO",
     orders_count: int = 1,
+    on_date: date | None = None,
+    settled: bool = False,
 ) -> ChargesBreakdown:
-    """Estimate round-trip or single-side statutory charges for an F&O leg."""
+    """Estimate charges for one side of an F&O leg on a given date.
+
+    `settled` means the option was held to expiry: no order is placed, but a holder of an
+    in-the-money option pays STT on its intrinsic value.
+    """
+    stt_option, stt_future, stt_exercise = _stt_rates(on_date)
+    if settled and option_type != "FUT":
+        stt = max(price, 0.0) * abs(quantity) * stt_exercise if side == "SELL" else 0.0
+        return ChargesBreakdown(0.0, round(stt, 2), 0.0, 0.0, 0.0, 0.0, round(stt, 2))
     turnover = max(price, 0.0) * abs(quantity)
     brokerage = BROKERAGE_PER_ORDER * orders_count
 
     if option_type == "FUT":
-        stt = turnover * STT_FUT_SELL if side == "SELL" else 0.0
+        stt = turnover * stt_future if side == "SELL" else 0.0
         exch = turnover * EXCHANGE_TXN_FUT
         stamp = turnover * STAMP_DUTY_FUT_BUY if side == "BUY" else 0.0
     else:
-        stt = turnover * STT_OPTION_SELL if side == "SELL" else 0.0
+        stt = turnover * stt_option if side == "SELL" else 0.0
         exch_rate = EXCHANGE_TXN_BSE_OPT if exchange == "BSE_FNO" else EXCHANGE_TXN_NSE_OPT
         exch = turnover * exch_rate
         stamp = turnover * STAMP_DUTY_OPT_BUY if side == "BUY" else 0.0

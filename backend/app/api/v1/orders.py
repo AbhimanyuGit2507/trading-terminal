@@ -55,6 +55,7 @@ async def execute_orders(
 @router.get("", response_model=list[OrderAuditLogSchema])
 async def list_orders(
     strategy_id: UUID | None = None,
+    idempotency_key: UUID | None = None,
     source: Literal["all", "virtual", "live"] = "all",
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=10000),
@@ -66,6 +67,8 @@ async def list_orders(
         v_stmt = select(VirtualOrderModel).order_by(VirtualOrderModel.created_at.desc())
         if strategy_id is not None:
             v_stmt = v_stmt.where(VirtualOrderModel.strategy_id == strategy_id)
+        if idempotency_key is not None:
+            v_stmt = v_stmt.where(VirtualOrderModel.idempotency_key == idempotency_key)
         v_rows = (await session.execute(v_stmt.limit(limit + offset))).scalars().all()
         logs.extend(OrderAuditLogSchema.model_validate(r, from_attributes=True) for r in v_rows)
 
@@ -73,6 +76,8 @@ async def list_orders(
         l_stmt = select(LiveOrderModel).order_by(LiveOrderModel.created_at.desc())
         if strategy_id is not None:
             l_stmt = l_stmt.where(LiveOrderModel.strategy_id == strategy_id)
+        if idempotency_key is not None:
+            l_stmt = l_stmt.where(LiveOrderModel.idempotency_key == idempotency_key)
         l_rows = (await session.execute(l_stmt.limit(limit + offset))).scalars().all()
         logs.extend(OrderAuditLogSchema.model_validate(r, from_attributes=True) for r in l_rows)
 

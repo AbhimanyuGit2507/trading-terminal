@@ -196,6 +196,11 @@ class StrategyLegSchema(BaseModel):
     target_price: float | None = Field(default=None, ge=0.0)
     stop_loss_price: float | None = Field(default=None, ge=0.0)
     trailing_jump: float | None = Field(default=None, ge=0.0)
+    entry_time: datetime | None = None  # when the entry price was taken (market or replay time)
+    placed_mode: TradingMode | None = None  # where the leg was executed; None = still a plan
+    pending_action: Literal["OPEN", "EXIT"] | None = None  # order sent, result not final yet
+    pending_key: UUID | None = None  # idempotency key of that order
+    pending_lots: int | None = Field(default=None, ge=1)
 
 
 class ClosedLegRecordSchema(BaseModel):
@@ -212,6 +217,7 @@ class ClosedLegRecordSchema(BaseModel):
     exit_price: float
     realized_pnl: float
     closed_at: datetime
+    entry_time: datetime | None = None
 
 
 class WhatIfParamsSchema(BaseModel):
@@ -706,6 +712,13 @@ class BacktestRunRequest(BaseModel):
     overall_target_inr: float | None = Field(default=None, gt=0.0)
     include_charges: bool = False
     legs: list[BacktestLegRule] = Field(min_length=1)
+    expiry_rule: Literal["CURRENT", "NEXT", "MONTHLY"] = "CURRENT"
+    days_to_expiry: list[int] | None = None  # trading days left at entry, 0 = expiry day
+    slippage_pct: float = Field(default=0.0, ge=0.0, le=10.0)  # adverse, on every entry and exit
+    move_sl_to_cost: bool = False  # after one leg's stop is hit, the other stops move to entry
+    lock_profit_trigger_inr: float | None = Field(default=None, gt=0.0)
+    lock_profit_floor_inr: float = Field(default=0.0, ge=0.0)
+    allow_modelled: bool = False  # also test days that only have estimated prices
 
 
 class BacktestTradeRecord(BaseModel):
@@ -720,6 +733,8 @@ class BacktestTradeRecord(BaseModel):
     net_pnl: float
     exit_reason: str
     legs_summary: str
+    exit_date: date | None = None
+    estimated: bool = False  # some prices were modelled because no trade was recorded
 
 
 class BacktestEquityPoint(BaseModel):
@@ -747,6 +762,9 @@ class BacktestRunResponse(BaseModel):
     roi_pct: float
     estimated_capital: float
     equity_curve: list[BacktestEquityPoint]
+    days_tested: int = 0
+    skipped_days: dict[str, int] = Field(default_factory=dict)  # reason -> number of days
+    warnings: list[str] = Field(default_factory=list)
     trades: list[BacktestTradeRecord]
 
 
@@ -764,7 +782,7 @@ class RollingStraddleResponse(BaseModel):
     symbol: IndexSymbol
     trade_date: date
     expiry: date | None = None
-    data_source: Literal["parquet", "dhan_intraday", "none"]
+    data_source: Literal["parquet", "model", "dhan_intraday", "none"]
     points: list[RollingStraddlePoint]
 
 
@@ -805,5 +823,5 @@ class IntradayMtmPoint(BaseModel):
 class IntradayMtmResponse(BaseModel):
     symbol: IndexSymbol
     trade_date: date
-    data_source: Literal["parquet", "none"]
+    data_source: Literal["parquet", "model", "none"]
     points: list[IntradayMtmPoint]
