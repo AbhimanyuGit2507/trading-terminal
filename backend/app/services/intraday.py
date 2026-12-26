@@ -273,8 +273,10 @@ class IntradayDesk:
         self._looking: dict[UUID, asyncio.Task[None]] = {}
         self._entry_poll: dict[UUID, datetime] = {}
         self.watching_prices = False
+        self._look_now = asyncio.Event()  # a stop was just set: don't sleep through its first seconds
         self._failures: dict[UUID, tuple[int, datetime]] = {}  # how often, and when to try again
         self._looked: dict[UUID, datetime] = {}
+        self._stopped_at: datetime | None = None  # the kill switch closed things behind our back
         self.confirm_s = 1.0
 
     # ------------------------------------------------------ One at a time
@@ -385,6 +387,7 @@ class IntradayDesk:
                 await self._place(session, trade, req)
             finally:
                 self._being_placed.discard(req.id)
+                self._look_now.set()
         return (await self._show(session, [trade]))[0]
 
     async def _exit_at(
@@ -565,9 +568,11 @@ class IntradayDesk:
         async def held() -> int:
             return min(ours, max(0, _way(trade.side) * await self._hub.main_position(trade.contract_id)))
 
+        # The kill switch made sure at Dhan that nothing is open any more.
+        stopped = self._stopped_at is not None and self._stopped_at >= _aware(trade.opened_at)
         left = await held()
         if left < ours:
-            if self._clock() - self._filled_at.get(trade.id, _aware(trade.opened_at)) < _SETTLING:
+            if not stopped and self._clock() - self._filled_at.get(trade.id, _aware(trade.opened_at)) < _SETTLING:
                 raise IntradayError("Dhan does not show this position yet. Try again in a few seconds.")
             # Giving a trade up can't be undone, so one wrong answer must not be enough.
             await asyncio.sleep(self.confirm_s)
@@ -577,7 +582,7 @@ class IntradayDesk:
         trade.outside_quantity += ours - left
         if left == 0:
             if not trade.exits:  # nothing was sent from here
-                trade.exit_reason = "Closed outside this page"
+                trade.exit_reason = "Closed by the kill switch" if stopped else "Closed outside this page"
                 if not trade.copy_ids:
                     trade.closing_since = None
             await self._end(trade)
@@ -723,6 +728,12 @@ class IntradayDesk:
     async def tick(self) -> None:
         """One look at every trade, until all of them are done."""
         await asyncio.gather(*await self.look_round())
+
+    async def pause(self) -> None:
+        """Between two rounds: a second while a price is watched, longer without."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._look_now.wait(), 1.0 if self.watching_prices else 5.0)
+        self._look_now.clear()
 
     async def look_round(self) -> list[asyncio.Task[None]]:
         """Look at every trade. Each on its own: an exit that takes long must not hold up another one's stop."""
@@ -994,6 +1005,7 @@ class IntradayDesk:
             trade.message = None
             self._failures.pop(trade.id, None)
             await own.commit()
+        self._look_now.set()
         return await self.show(session, trade_id)
 
     async def _get(self, session: AsyncSession, trade_id: UUID) -> IntradayTradeModel:
@@ -1001,6 +1013,10 @@ class IntradayDesk:
         if trade is None:
             raise LookupError("This trade does not exist.")
         return trade
+
+    def kill_switch_done(self) -> None:
+        """It got flat. Compare every trade with Dhan the next time the page is shown, not half a minute later."""
+        self._stopped_at = self._clock()
 
     async def show(self, session: AsyncSession, trade_id: UUID) -> IntradayTradeSchema:
         return (await self._show(session, [await self._get(session, trade_id)]))[0]
@@ -1022,7 +1038,8 @@ class IntradayDesk:
             if trade.status in _DONE or trade.id in self._being_placed or lock.locked():
                 continue
             try:
-                if now - self._looked.get(trade.id, _aware(trade.opened_at)) >= _LOOK_EVERY:
+                last = self._looked.get(trade.id, _aware(trade.opened_at))
+                if now - last >= _LOOK_EVERY or (self._stopped_at is not None and last < self._stopped_at):
                     self._looked[trade.id] = now
                     async with self._hold(trade.id) as (own, row):
                         if row.status not in _DONE:

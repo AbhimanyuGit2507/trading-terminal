@@ -268,6 +268,12 @@ def resolve_effective_as_of(as_of: datetime | None) -> tuple[datetime, bool]:
     return now_ist, False
 
 
+async def until_market_closes() -> None:
+    """Automatic downloads wait for this. On a small server they would slow down stop losses and prices."""
+    while get_market_schedule().is_market_open_at(datetime.now(IST))[0]:
+        await asyncio.sleep(60.0)
+
+
 async def run_missed_days_catchup(lookback_trading_days: int = 5) -> None:
     """Catch up recent missing trading days when waking on ephemeral/free hosting."""
     from app.api.deps import get_token_manager
@@ -293,13 +299,12 @@ async def run_missed_days_catchup(lookback_trading_days: int = 5) -> None:
             days.append(cur)
         cur -= timedelta(days=1)
 
-    have = {
-        sym: set(await asyncio.to_thread(hist.get_available_dates, sym))
-        for sym in _AUTO_INGEST_SYMBOLS
-    }
     for day in days:
-        missing = [sym for sym in _AUTO_INGEST_SYMBOLS if day not in have[sym]]
+        missing = [
+            sym for sym in _AUTO_INGEST_SYMBOLS if not await asyncio.to_thread(hist.has_data_for_date, sym, day)
+        ]
         if missing:
+            await until_market_closes()
             await run_daily_auto_ingest(day, symbols=missing)
 
 

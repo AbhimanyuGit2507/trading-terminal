@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_intraday_desk, get_notifier
+from app.core.bad_input import BAD_INPUT, is_bad_input
 from app.core.security import redact_secrets
 from app.db.session import get_db_session
 from app.providers.virtual_broker import KillSwitchEngagedError, TradingModeMismatchError
@@ -43,6 +44,8 @@ def _explained() -> Iterator[None]:
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="This trade is already being placed.") from exc
     except SQLAlchemyError as exc:
+        if is_bad_input(exc):
+            raise HTTPException(status_code=422, detail=BAD_INPUT) from exc
         raise HTTPException(status_code=503, detail="The database is not available right now.") from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"Dhan could not be reached: {redact_secrets(str(exc))}") from exc

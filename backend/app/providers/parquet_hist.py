@@ -154,7 +154,7 @@ class ParquetHistoricalProvider:
         part_path = self._partition_path(symbol, d)
         if not part_path.exists():
             return False
-        return d in set(self.get_available_dates(symbol))
+        return d in self._recorded_days(part_path)
 
     async def get_instrument_spec(
         self, symbol: str, as_of: datetime | date | None = None

@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.v1 import simulator
+from app.core.calendar import IST
 from app.db.base import Base
+from app.providers import dhan_ws
 from app.providers.dhan_ws import DhanLiveMarketProvider
-from app.services import historical_ingestor, recent_nifty_sync
+from app.providers.parquet_hist import ParquetHistoricalProvider
+from app.services import historical_ingestor, market_schedule, recent_nifty_sync
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
 from app.services.historical_ingestor import (
@@ -173,6 +178,12 @@ async def test_connecting_again_downloads_only_missing_days(
 
     monkeypatch.setattr(DhanRollingOptionIngestor, "ingest_symbol", ingest)
     monkeypatch.setattr(recent_nifty_sync, "datetime", Clock)
+    waited: list[int] = []
+
+    async def closes() -> None:
+        waited.append(len(asked))
+
+    monkeypatch.setattr(recent_nifty_sync, "until_market_closes", closes)
     sync = recent_nifty_sync.ensure_recent_nifty_parquet
     tuesday = date(2026, 12, 8)
     await sync(tmp_path, "1000000001", "token")
@@ -182,3 +193,70 @@ async def test_connecting_again_downloads_only_missing_days(
     write_parquet_partitions(tmp_path, [_bar(tuesday)])
     await sync(tmp_path, "1000000001", "token")
     assert asked == [(tuesday - timedelta(days=10), tuesday), (date(2026, 12, 5), tuesday)]
+    # The very first download is needed at once. Later ones leave the open market alone.
+    assert waited == [1]
+
+
+async def test_automatic_downloads_wait_while_the_market_is_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    opens = [True, True, False]
+    waits: list[float] = []
+
+    class Schedule:
+        def is_market_open_at(self, _: datetime) -> tuple[bool, str]:
+            return opens.pop(0), ""
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(market_schedule, "get_market_schedule", Schedule)
+    monkeypatch.setattr(market_schedule.asyncio, "sleep", sleep)
+    await market_schedule.until_market_closes()
+    assert waits == [60.0, 60.0]
+
+
+async def test_a_new_token_does_not_ask_dhan_for_the_same_chain_too_soon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dhan refused the second request, and orders had no price for the next five seconds."""
+    monkeypatch.setattr(dhan_ws, "_CHAIN_GAP_S", 0.3)
+    asked: list[float] = []
+
+    def dhan(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/v2/optionchain":
+            return httpx.Response(404)
+        asked.append(time.monotonic())
+        if len(asked) > 1 and asked[-1] - asked[-2] < 0.3:
+            return httpx.Response(429, json={"data": {"805": "Too many requests"}, "status": "failed"})
+        side = {"last_price": 100.0, "top_bid_price": 99.5, "top_ask_price": 100.5, "oi": 1}
+        return httpx.Response(200, json={"data": {"last_price": 26000.0, "oc": {"26000.0": {"ce": side, "pe": side}}}})
+
+    tokens = DhanTokenManager()
+    tokens.client_id, tokens.access_token = "1000000001", "token"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(dhan)) as client:
+        provider = DhanLiveMarketProvider(
+            token_manager=tokens, scrip_master=DhanScripMaster(tmp_path / "s.csv"), http_client=client
+        )
+        now, expiry = datetime.now(IST), date.today() + timedelta(days=7)
+        assert await provider._fetch_rest_option_chain("NIFTY", expiry, now)
+        await provider.hot_reload(None, None, active=False)
+        assert await provider._fetch_rest_option_chain("NIFTY", expiry, now)
+    assert len(asked) == 2
+
+
+async def test_only_the_needed_month_is_read_to_find_missing_days(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_parquet_partitions(tmp_path, [_bar(date(2026, m, 2)) for m in range(1, 13)])
+    read: list[str] = []
+    original = ParquetHistoricalProvider._recorded_days
+
+    def spy(self: ParquetHistoricalProvider, path: Path) -> list[date]:
+        read.append(path.parent.name)
+        return original(self, path)
+
+    monkeypatch.setattr(ParquetHistoricalProvider, "_recorded_days", spy)
+    provider = ParquetHistoricalProvider(tmp_path)
+    assert provider.has_data_for_date("NIFTY", date(2026, 12, 2))
+    assert not provider.has_data_for_date("NIFTY", date(2026, 12, 3))
+    recent_nifty_sync._missing_days(provider, 10, 0)
+    assert set(read) == {"month=12"}

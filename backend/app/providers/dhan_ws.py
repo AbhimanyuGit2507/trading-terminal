@@ -82,6 +82,7 @@ _FULL_BODY_FMT = "<fHIfIIIIIIffff"  # 54 bytes => depth starts at byte 62
 _DEPTH_LEVEL_FMT = "<IIHHff"  # bid qty, ask qty, bid orders, ask orders, bid price, ask price
 
 # Feed disconnect reasons (Annexure: Data API errors)
+_CHAIN_GAP_S = 3.1  # Dhan refuses the same option chain when asked twice within 3 seconds
 _WS_TOKEN_INVALID = frozenset({807, 808, 809, 810})
 _WS_NO_DATA_PLAN = 806
 _WS_TOO_MANY = 805
@@ -276,6 +277,7 @@ class DhanLiveMarketProvider:
         self._rest_chain_cache: dict[tuple[str, date], tuple[float, MockChainData]] = {}
         self._rest_chain_cooldown_until: dict[tuple[str, date], float] = {}
         self._rest_chain_locks: dict[tuple[str, date], asyncio.Lock] = {}
+        self._rest_chain_asked: dict[tuple[str, date], float] = {}
         self._rest_chain_problem: dict[str, str] = {}
         self._day_open_cache: dict[tuple[str, date], tuple[float, float]] = {}
         self._sub_diff_lock = asyncio.Lock()
@@ -607,6 +609,9 @@ class DhanLiveMarketProvider:
             if not headers or not scrip_id:
                 return None
 
+            # A new login empties the cache, but Dhan still remembers when it was last asked.
+            await asyncio.sleep(max(0.0, self._rest_chain_asked.get(cache_key, 0.0) + _CHAIN_GAP_S - now_mono))
+            now_mono = self._rest_chain_asked[cache_key] = time.monotonic()
             try:
                 resp = await self._post_dhan(
                     DHAN_OPTION_CHAIN_URL,

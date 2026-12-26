@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 
 IndexSymbol = Literal["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"]
 ExchangeSegment = Literal["NSE_FNO", "BSE_FNO"]
@@ -512,9 +513,25 @@ class WsTickFrameSchema(BaseModel):
     message: str | None = None
 
 
+def _without_paste_marks(text: Any) -> Any:
+    """Copying from a chat or a mail adds line breaks, invisible characters and quote marks."""
+    if not isinstance(text, str):
+        return text
+    return re.sub(r"[\s\u200b-\u200f\u2060\ufeff\x00]", "", text).strip("\"'`\u201c\u201d\u2018\u2019")
+
+
+def _plain(text: str) -> str:
+    if not text.isascii():
+        raise ValueError("has characters that are not part of a Dhan login. Copy it again from Dhan")
+    return text
+
+
+Pasted = Annotated[str, BeforeValidator(_without_paste_marks), AfterValidator(_plain)]
+
+
 class DhanTokenSaveRequest(BaseModel):
-    client_id: str = Field(min_length=2, max_length=64)
-    access_token: str = Field(min_length=8)
+    client_id: Pasted = Field(min_length=2, max_length=64)
+    access_token: Pasted = Field(min_length=8)
 
 
 class DhanTotpGenerateRequest(BaseModel):

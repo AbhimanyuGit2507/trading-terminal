@@ -14,6 +14,7 @@ import contextlib
 import logging
 import time
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -200,7 +201,7 @@ class DhanExecutionProvider:
         self._http_client = http_client
         self._poll_timeout_s = poll_timeout_s
         self._poll_interval_s = poll_interval_s
-        self._exec_lock = asyncio.Lock()  # held while orders are being sent
+        self._busy: dict[str | UUID, asyncio.Event] = {}  # contracts and batches being worked on
         self._entry_lock = asyncio.Lock()  # one new trade is checked at a time
         self._last_order_ts = 0.0
 
@@ -574,10 +575,10 @@ class DhanExecutionProvider:
     # ------------------------------------------------------- Sending one order
 
     async def _pace(self) -> None:
-        wait = self._last_order_ts + _MIN_ORDER_GAP_S - time.monotonic()
-        if wait > 0:
-            await asyncio.sleep(wait)
-        self._last_order_ts = time.monotonic()
+        now = time.monotonic()
+        # The turn is taken before waiting for it, so two orders never go out in the same one.
+        self._last_order_ts = max(now, self._last_order_ts + _MIN_ORDER_GAP_S)
+        await asyncio.sleep(self._last_order_ts - now)
 
     async def _lookup(
         self, env: DhanEnv, *, order_id: str | None, correlation_id: str | None, is_super: bool
@@ -903,16 +904,35 @@ class DhanExecutionProvider:
     async def execute_orders(
         self, session: AsyncSession, req: BatchOrderRequest, idempotency_key: UUID
     ) -> ExecutionResultSchema:
+        contracts = {leg.contract_id for leg in req.legs}
         if req.action in EXIT_ACTIONS:
-            async with self._exec_lock:
+            async with self._alone(idempotency_key, *contracts):
                 return await self._execute_orders_locked(session, req, idempotency_key)
         # Checking a new trade can wait for Dhan's history or for Telegram. An exit must not wait
-        # behind that, so the lock that exits need is taken only once it is time to send.
+        # behind that, so its contracts are taken only once it is time to send.
         async with self._entry_lock:
             if await self._root_row(session, idempotency_key) is None:
                 await self._check_entry(session, req)
-            async with self._exec_lock:
+            async with self._alone(idempotency_key, *contracts):
                 return await self._execute_orders_locked(session, req, idempotency_key)
+
+    @contextlib.asynccontextmanager
+    async def _alone(self, *names: str | UUID) -> AsyncIterator[None]:
+        """One at a time per contract, until its orders are finished or have waited long enough.
+
+        Two exits of one contract at once could both see the position open and close it twice. Other
+        contracts don't wait: a stop loss must not stand behind an order that takes its time to fill.
+        """
+        while taken := [self._busy[n] for n in names if n in self._busy]:
+            await taken[0].wait()
+        done = asyncio.Event()
+        self._busy |= dict.fromkeys(names, done)
+        try:
+            yield
+        finally:
+            for name in dict.fromkeys(names):
+                del self._busy[name]
+            done.set()
 
     async def _root_row(self, session: AsyncSession, key: UUID) -> LiveOrderModel | None:
         stmt = select(LiveOrderModel).where(LiveOrderModel.idempotency_key == key)
@@ -967,7 +987,7 @@ class DhanExecutionProvider:
 
     async def batch_status(self, session: AsyncSession, key: UUID) -> ExecutionResultSchema | None:
         """What Dhan says now about every order sent under this key, or None if there was none."""
-        async with self._exec_lock:  # never read a batch that is still being sent
+        async with self._alone(key):  # never read a batch that is still being sent
             root = (
                 await session.execute(
                     select(LiveOrderModel).where(LiveOrderModel.idempotency_key == key)
