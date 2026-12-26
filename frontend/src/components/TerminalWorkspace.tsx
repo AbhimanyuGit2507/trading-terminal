@@ -8,6 +8,7 @@ import { BacktestPanel } from "@/components/backtest/BacktestPanel";
 import { StrategyBuilderPanel } from "@/components/builder/StrategyBuilderPanel";
 import { ChartsPanel } from "@/components/charts/ChartsPanel";
 import { HomePanel } from "@/components/home/HomePanel";
+import { IntradayPanel } from "@/components/intraday/IntradayPanel";
 import { JournalPanel } from "@/components/journal/JournalPanel";
 import { AdminMarketModal } from "@/components/modals/AdminMarketModal";
 import { AlertsModal } from "@/components/modals/AlertsModal";
@@ -35,6 +36,7 @@ import { restorePage } from "@/lib/navigation";
 import { keepWorkspacesSaved, restoreWorkspaces } from "@/lib/workspaceStorage";
 import { useBackendStore } from "@/stores/backendStore";
 import { useAccountsStore } from "@/stores/accountsStore";
+import { useIntradayStore } from "@/stores/intradayStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -132,15 +134,12 @@ export function TerminalWorkspace() {
     [setBuilderHeightPct]
   );
 
-  const activeLegContractsKey = useMemo(
-    () =>
-      legs
-        .filter((l) => l.status === "OPEN")
-        .map((l) => l.contract_id)
-        .sort()
-        .join("|"),
-    [legs]
-  );
+  const intradayChosen = useIntradayStore((s) => (navMode === "intraday" ? s.chosen : null));
+  const activeLegContractsKey = useMemo(() => {
+    const wanted = new Set(legs.filter((l) => l.status === "OPEN").map((l) => l.contract_id));
+    if (intradayChosen) wanted.add(intradayChosen);
+    return [...wanted].sort().join("|");
+  }, [legs, intradayChosen]);
 
   // Enforce Dark Mode + backend wake-up / single-user auth check
   useEffect(() => {
@@ -339,6 +338,12 @@ export function TerminalWorkspace() {
         {navMode === "home" && (
           <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
             {backendPhase === "ready" && <HomePanel />}
+          </div>
+        )}
+
+        {navMode === "intraday" && (
+          <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
+            {backendPhase === "ready" && <IntradayPanel />}
           </div>
         )}
 

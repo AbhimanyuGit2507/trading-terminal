@@ -213,6 +213,36 @@ class LiveOrderModel(Base):
     )
 
 
+class IntradayTradeModel(Base):
+    """One option trade from the Intraday page. Its id is also the key of its entry order."""
+
+    __tablename__ = "intraday_trades"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    contract_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    lots: Mapped[int] = mapped_column(Integer, nullable=False)
+    lot_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    trading_mode: Mapped[str] = mapped_column(String(24), nullable=False)
+    product_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    auto_exit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    exit_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="OPENING", index=True)
+    exits: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # exit orders tried so far
+    filled_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    closed_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Closed by the kill switch, by Dhan or in the Dhan app, at a price this app does not know.
+    outside_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    entry_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    exit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    exit_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    opened_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class RiskConfigModel(Base):
     __tablename__ = "risk_config"
 

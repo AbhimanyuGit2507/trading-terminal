@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, CheckCircle2, Circle, FlaskConical, History, LineChart, Loader2, Repeat } from "lucide-react";
+import { BookOpen, CheckCircle2, Circle, FlaskConical, History, Timer, LineChart, Loader2, Repeat } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { CARD, money, QUIET_BUTTON } from "@/components/ui/panel";
 import {
@@ -27,6 +27,7 @@ interface Loaded {
 }
 
 const PLACES: Array<{ page: NavMode; icon: ReactNode; title: string; text: string }> = [
+  { page: "intraday", icon: <Timer className="h-4 w-4" />, title: "Quick intraday trade", text: "Pick one call or put, and let it close by itself at the time you set." },
   { page: "builder", icon: <LineChart className="h-4 w-4" />, title: "Trade", text: "Pick options, see the payoff, then place the order on paper or with Dhan." },
   { page: "simulator", icon: <History className="h-4 w-4" />, title: "Practise on a past day", text: "Go back to any stored day and trade it minute by minute." },
   { page: "backtest", icon: <FlaskConical className="h-4 w-4" />, title: "Test a strategy", text: "See how fixed rules would have done over months of past prices." },
@@ -138,7 +139,7 @@ export function HomePanel() {
         </p>
       </section>
 
-      <section aria-label="What do you want to do?" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+      <section aria-label="What do you want to do?" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {PLACES.map((p) => (
           <button key={p.page} type="button" onClick={() => void goTo(p.page)} className={`${CARD} flex flex-col items-start text-left hover:border-blue-500/60`}>
             <span className="flex items-center gap-2 text-sm font-bold text-slate-100">

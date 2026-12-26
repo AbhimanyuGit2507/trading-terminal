@@ -22,6 +22,7 @@ from app.api.deps import (
     get_account_hub,
     get_dhan_broker,
     get_eod_history,
+    get_intraday_desk,
     get_market_provider,
     get_notifier,
     get_paper_engine,
@@ -38,6 +39,7 @@ from app.api.v1 import (
     backtest,
     broker,
     charts,
+    intraday,
     journal,
     market,
     orders,
@@ -232,6 +234,19 @@ async def _strategy_loop() -> None:
             logger.error("Paper strategies check failed: %s", redact_secrets(str(exc)))
 
 
+async def _timed_exit_loop() -> None:
+    """Closes Intraday trades at the time the user set, only where they switched that on."""
+    desk = get_intraday_desk()
+    while True:
+        await asyncio.sleep(5.0)
+        try:
+            await desk.tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - this loop must keep running
+            logger.error("Timed exits failed: %s", redact_secrets(str(exc)))
+
+
 async def _nse_daily_prices_loop() -> None:
     """Keep NSE's daily closing prices current, once the user has downloaded them."""
     history = get_eod_history()
@@ -284,6 +299,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         automation_tasks = [
             asyncio.create_task(_paper_trading_loop()),
             asyncio.create_task(_strategy_loop()),
+            asyncio.create_task(_timed_exit_loop()),
             asyncio.create_task(get_notifier().run()),
             asyncio.create_task(_watch_loop()),
             asyncio.create_task(_nse_daily_prices_loop()),
@@ -492,6 +508,7 @@ app.include_router(strategy_rules.router, prefix=settings.api_v1_prefix)
 app.include_router(backtest.router, prefix=settings.api_v1_prefix)
 app.include_router(charts.router, prefix=settings.api_v1_prefix)
 app.include_router(orders.router, prefix=settings.api_v1_prefix)
+app.include_router(intraday.router, prefix=settings.api_v1_prefix)
 app.include_router(accounts.router, prefix=settings.api_v1_prefix)
 app.include_router(strategies.router, prefix=settings.api_v1_prefix)
 app.include_router(simulator.router, prefix=settings.api_v1_prefix)

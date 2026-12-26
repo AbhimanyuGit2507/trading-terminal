@@ -11,6 +11,7 @@ import type {
   InstrumentSpec,
   LegQuote,
   MarketScheduleResponse,
+  MinuteCandle,
   OptionChainRow,
   OptionChainSnapshot,
   WsTickFrame,
@@ -50,6 +51,8 @@ export interface MarketState {
   maxOi: number;
   /** Multi-expiry quote cache so Calendar/Diagonal legs stay live across expiry switches */
   activeLegQuotes: Record<string, LegQuote>;
+  /** The one-minute candle now forming, for the index and the options in use. */
+  candles: Record<string, MinuteCandle>;
   feedStatus: FeedStatus;
   dhanStatus: DhanStatusResponse | null;
   marketSchedule: MarketScheduleResponse | null;
@@ -186,6 +189,7 @@ export const useMarketStore = create<MarketState>()(
     strikes: [],
     rowsByStrike: {},
     maxOi: 1,
+    candles: {},
     activeLegQuotes: {},
     feedStatus: "DISCONNECTED",
     dhanStatus: null,
@@ -289,6 +293,7 @@ export const useMarketStore = create<MarketState>()(
         indiaVix: frame.india_vix ?? cur.indiaVix,
         atmStrike: nextAtm,
         feedStatus: frame.feed_status ?? cur.feedStatus,
+        candles: frame.candles ?? {},
       };
 
       let nextQuotes = { ...cur.activeLegQuotes };

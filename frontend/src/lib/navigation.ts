@@ -2,7 +2,7 @@ import { useSimulatorStore } from "@/stores/simulatorStore";
 import { type NavMode, useUiStore } from "@/stores/uiStore";
 
 const KEY = "tradefastly_page";
-const RESTORED: NavMode[] = ["home", "builder", "portfolio", "option_chain", "charts", "backtest", "automation", "journal", "accounts"];
+const RESTORED: NavMode[] = ["home", "intraday", "builder", "portfolio", "option_chain", "charts", "backtest", "automation", "journal", "accounts"];
 
 /** Open a page. The simulator keeps its own clock, so it is switched on and off with its page. */
 export async function goTo(page: NavMode): Promise<void> {

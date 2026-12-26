@@ -40,6 +40,10 @@ import type {
   InstrumentSpec,
   IntradayMtmRequest,
   IntradayMtmResponse,
+  IntradaySettings,
+  IntradayState,
+  IntradayTrade,
+  IntradayTradeCreate,
   Journal,
   KillSwitchTriggerResponse,
   LegQuote,
@@ -729,4 +733,27 @@ export function unlockAccount(id: string): Promise<BrokerAccount> {
     method: "POST",
     body: JSON.stringify({ confirmation_text: "UNLOCK" }),
   });
+}
+
+export function getIntraday(): Promise<IntradayState> {
+  return apiFetch("/api/v1/intraday");
+}
+
+export function saveIntradaySettings(req: IntradaySettings): Promise<IntradaySettings> {
+  return apiFetch("/api/v1/intraday/settings", { method: "PUT", body: JSON.stringify(req) });
+}
+
+export function openIntradayTrade(req: IntradayTradeCreate): Promise<IntradayTrade> {
+  return apiFetch("/api/v1/intraday/trades", { method: "POST", body: JSON.stringify(req) });
+}
+
+export function changeIntradayTrade(
+  id: string,
+  req: { auto_exit: boolean; exit_time?: string | null }
+): Promise<IntradayTrade> {
+  return apiFetch(`/api/v1/intraday/trades/${id}`, { method: "PATCH", body: JSON.stringify(req) });
+}
+
+export function closeIntradayTrade(id: string): Promise<IntradayTrade> {
+  return apiFetch(`/api/v1/intraday/trades/${id}/close`, { method: "POST" });
 }
