@@ -89,12 +89,12 @@ async def get_order_batch(
     ).scalar_one_or_none()
     if virtual is not None and "cached_result" in virtual.metadata_json:
         paper = ExecutionResultSchema.model_validate(virtual.metadata_json["cached_result"])
-        paper.accounts = await hub.report(idempotency_key)
+        paper.accounts = await hub.report(idempotency_key, paper)
         return paper
     result = await dhan_broker.batch_status(session, idempotency_key)
     if result is None:
         raise HTTPException(status_code=404, detail="No order was received under this key.")
-    result.accounts = await hub.report(idempotency_key)
+    result.accounts = await hub.report(idempotency_key, result)
     return result
 
 

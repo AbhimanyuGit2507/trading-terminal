@@ -59,7 +59,12 @@ The Accounts page adds other people's Dhan accounts. A trade placed in the main 
 
 - A new trade is copied after the main order went through, to the accounts named on screen. Real orders need a separate switch per account, off by default.
 - A size that does not give whole lots for every leg is left out completely, so a hedge is never missing.
-- An exit goes to every account that still holds the copy, even if its switches are off or the main exit fails. It closes the same share as the main exit, never more than this app opened and never the owner's own trades.
+- A full exit goes to every account that still holds the copy at the same moment, even if its switches are off or the main exit fails. It never closes more than this app opened, and never the owner's own trades.
+- A partial exit goes to the main account first, and the copies then close the share that really went through there. When that share is not a whole number of lots, more of a sold option is bought back and less of a bought one is sold, so the hedge is never the first to go.
+- What an account holds is this app's orders checked against Dhan's position list. Trades closed by a target, a stop, the kill switch or in the Dhan app are written down as gone (`position_corrections`).
+- One account does one thing at a time. An exit waits for an entry that is being sent and then closes it; an entry not sent yet is dropped.
+- "Not sure" is shown as a problem, never as "nothing open": an unconfirmed order, a missing contract list, or an exit cut short by a restart. A check during market hours warns when a copy is still open after the main account closed its own.
+- If the list of accounts can't be read at startup, new real trades wait until it can. Exits always work.
 - The main kill switch or loss limit stops every account. An account's own limit stops only that one. A stop closes everything in that Dhan account, like the main one.
 - A failed copy never changes the main order. It is shown in red, on the Accounts page, and sent as an alert.
 - Sending the same request again never sends an order twice, in any account.

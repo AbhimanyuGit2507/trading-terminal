@@ -196,6 +196,7 @@ async def _watch_loop() -> None:
 
 
 def _tell_kill_switch(result: KillSwitchTriggerResponse) -> None:
+    get_account_hub().main_stopped(result)
     ending = "Everything is closed." if result.flat else " ".join(result.errors) or "Check the Dhan app now."
     # An exit that has to be retried reports again only when its outcome changes.
     get_notifier().notify(
@@ -268,7 +269,6 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             async with AsyncSessionLocal() as session:
                 await token_mgr.load_on_startup(session)
                 await risk_guard.load_or_init(session)
-                await get_account_hub().load(session)
                 await get_market_schedule().load_from_db(session)
                 await restore_parquet_from_db(session, settings.parquet_data_dir)
                 await remove_estimated_prices(session, settings.parquet_data_dir)
@@ -277,6 +277,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             if settings.environment == "production":
                 risk_guard.daily_kill_switch_active = True
                 risk_guard.kill_switch_reason = "Startup PostgreSQL state unavailable; fail-safe engaged"
+        await get_account_hub().load()
         get_account_hub().start(_watch_losses)
         risk_guard.on_kill = _tell_kill_switch
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())

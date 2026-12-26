@@ -140,6 +140,22 @@ class BrokerAccountModel(Base):
     )
 
 
+class PositionCorrectionModel(Base):
+    """Quantity that left a real account without an order from this app: a stop, a target, the
+    kill switch, Dhan's own square-off or the Dhan app. Added to the orders, it gives what is open.
+    """
+
+    __tablename__ = "position_corrections"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[str | None] = mapped_column(String(12), nullable=True, index=True)
+    contract_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)  # signed, like a buy or a sell
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
 class LiveOrderModel(Base):
     __tablename__ = "live_orders"
 

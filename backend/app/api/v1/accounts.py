@@ -47,6 +47,10 @@ def _account(account_id: str, hub: AccountHub = Depends(get_account_hub)) -> Acc
 
 @router.get("", response_model=list[BrokerAccountSchema])
 async def list_accounts(hub: AccountHub = Depends(get_account_hub)) -> list[BrokerAccountSchema]:
+    try:
+        hub.check_loaded()
+    except AccountError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     await hub.refresh_waiting()
     return [hub.describe(a) for a in hub.accounts.values()]
 

@@ -153,7 +153,8 @@ async def family(tmp_path: Path) -> AsyncIterator[Family]:
         broker = DhanExecutionProvider(
             tokens, scrip, market, risk_guard=guard, http_client=client, poll_timeout_s=0.05, poll_interval_s=0.005
         )
-        hub = AccountHub(sessions, tokens, guard, scrip, market, margin, http_client=client)
+        hub = AccountHub(sessions, tokens, guard, scrip, market, margin, broker, http_client=client)
+        hub.settle_s = hub.confirm_s = 0
         main = CompositeExecutionProvider(VirtualSimulatorBroker(market), broker, guard)
         yield Family(exchange, hub, main, guard, sessions, client, broker)
     await engine.dispose()
@@ -424,10 +425,9 @@ async def test_every_account_is_watched_and_survives_a_restart(family: Family) -
 
     again = AccountHub(
         family.sessions, DhanTokenManager(), family.guard, family.broker._scrip, family.broker._market,
-        StressMarginProvider(),
+        StressMarginProvider(), family.broker,
     )
-    async with family.sessions() as session:
-        await again.load(session)
+    await again.load()
     again.start(watch)  # type: ignore[arg-type]
     await asyncio.sleep(0)
     await again.close()

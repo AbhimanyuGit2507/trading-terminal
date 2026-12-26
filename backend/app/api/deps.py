@@ -143,6 +143,7 @@ def get_account_hub() -> AccountHub:
         get_scrip_master(),
         get_market_provider(),
         get_margin_provider(),
+        get_dhan_broker(),
         tell=lambda kind, message, key: get_notifier().notify(kind, message, key=key),  # type: ignore[arg-type]
     )
 
