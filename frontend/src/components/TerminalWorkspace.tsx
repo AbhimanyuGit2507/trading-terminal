@@ -163,7 +163,6 @@ export function TerminalWorkspace() {
     const risk = useRiskStore.getState();
 
     void risk.loadRiskState();
-    void risk.loadEgressIp();
     void useAccountsStore.getState().load();
     void useMarketStore.getState().loadMarketSchedule();
     void getDhanStatus()

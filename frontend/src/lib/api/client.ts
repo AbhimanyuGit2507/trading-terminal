@@ -97,6 +97,18 @@ export function detailText(detail: unknown): string {
   return JSON.stringify(detail);
 }
 
+const SLOW_REPORT_EVERY_MS = 60_000;
+const slowReportedAt = new Map<string, number>();
+
+/** Each report is itself a request, so a slow server hears about each address once a minute at most. */
+function shouldReportSlow(path: string): boolean {
+  const key = path.split("?")[0];
+  const now = Date.now();
+  if (now - (slowReportedAt.get(key) ?? -Infinity) < SLOW_REPORT_EVERY_MS) return false;
+  slowReportedAt.set(key, now);
+  return true;
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const started = typeof performance !== "undefined" ? performance.now() : 0;
   const termKey = getTerminalKey();
@@ -105,7 +117,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
       headers: {
-        "Content-Type": "application/json",
+        ...(init?.body ? { "Content-Type": "application/json" } : {}),
         ...(termKey ? { "X-Terminal-Key": termKey } : {}),
         ...(init?.headers ?? {}),
       },
@@ -146,7 +158,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     );
     throw new ApiError(message, res.status);
   }
-  if (elapsedMs >= 500) {
+  if (elapsedMs >= 500 && shouldReportSlow(path)) {
     logUiEvent(
       "API",
       `Slow response ${init?.method ?? "GET"} ${path} (${elapsedMs.toFixed(0)}ms)`,

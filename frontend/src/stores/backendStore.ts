@@ -48,10 +48,27 @@ export const useBackendStore = create<BackendLifecycleState>((set, get) => ({
     const startMs = Date.now();
     let attempts = 0;
 
+    // Ask everything at once: one round trip instead of three when the server is awake.
+    const ask = () => {
+      const key = getTerminalKey();
+      const status = getAuthStatus();
+      const verified = key ? verifyTerminalPasscode(key) : null;
+      // Their errors are handled below, once the server is known to be awake.
+      status.catch(() => undefined);
+      verified?.catch(() => undefined);
+      return { status, verified };
+    };
+    let asked: ReturnType<typeof ask> | null = null;
+
     while (true) {
       attempts += 1;
-      const ok = await pingBackendHealth(8000);
-      if (ok) break;
+      const ping = pingBackendHealth(8000);
+      asked ??= ask();
+      const ok = await ping;
+      if (ok) {
+        if (attempts > 1) asked = ask(); // the first ones went to a sleeping server
+        break;
+      }
 
       set({
         phase: "waking",
@@ -62,7 +79,7 @@ export const useBackendStore = create<BackendLifecycleState>((set, get) => ({
     }
 
     try {
-      const authStatus = await getAuthStatus();
+      const authStatus = await asked.status;
       if (!authStatus.auth_required) {
         setBackendReadyForLogs(true);
         set({
@@ -74,10 +91,9 @@ export const useBackendStore = create<BackendLifecycleState>((set, get) => ({
         return;
       }
 
-      const existingKey = getTerminalKey();
-      if (existingKey) {
+      if (asked.verified) {
         try {
-          const verified = await verifyTerminalPasscode(existingKey);
+          const verified = await asked.verified;
           if (verified.authenticated) {
             setBackendReadyForLogs(true);
             set({

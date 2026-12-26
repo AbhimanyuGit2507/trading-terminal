@@ -17,6 +17,7 @@ describe("TradeFastly Backend Wake-Up, Auth Gate & Keep-Alive", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -58,6 +59,31 @@ describe("TradeFastly Backend Wake-Up, Auth Gate & Keep-Alive", () => {
 
     const ok = await useBackendStore.getState().unlockWithPasscode("my-passcode", true);
     expect(ok).toBe(true);
+    expect(useBackendStore.getState().phase).toBe("ready");
+  });
+
+  it("asks for everything at once instead of one answer at a time", async () => {
+    const storage = { getItem: () => "my-passcode", setItem: () => undefined, removeItem: () => undefined };
+    vi.stubGlobal("window", { sessionStorage: storage, localStorage: storage });
+    const waiting: ((body: object) => void)[] = [];
+    const fetchMock = vi.fn(
+      (_url: string) =>
+        new Promise<Response>((resolve) =>
+          waiting.push((body) => resolve(new Response(JSON.stringify(body), { status: 200 })))
+        )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const done = useBackendStore.getState().ensureBackendAwakeAndAuthed();
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      "/health",
+      "/api/v1/system/auth-status",
+      "/api/v1/system/auth-verify",
+    ]);
+    waiting[0]({ status: "ok" });
+    waiting[1]({ auth_required: true, environment: "production" });
+    waiting[2]({ authenticated: true });
+    await done;
     expect(useBackendStore.getState().phase).toBe("ready");
   });
 

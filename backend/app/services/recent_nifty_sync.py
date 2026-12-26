@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import httpx
@@ -28,23 +28,28 @@ async def ensure_recent_nifty_parquet(
     client_id: str = "",
     access_token: str = "",
     days: int = 10,
-    force_dhan_sync: bool = False,
+    only_if_older_than_days: int = 0,
 ) -> int:
-    """Download recent NIFTY minutes when none are stored. Without Dhan nothing is stored."""
+    """Download the recent NIFTY days that are not stored yet. Without Dhan nothing is stored."""
     if not (client_id and access_token):
         return 0
     provider = ParquetHistoricalProvider(parquet_dir)
     avail = await asyncio.to_thread(provider.get_available_dates, "NIFTY")
-    target_end = latest_trading_day()
-    if avail and avail[-1] >= target_end - timedelta(days=3) and not force_dhan_sync:
+    now = datetime.now(IST)
+    # A day is complete only after the close.
+    target_end = latest_trading_day(now.date() - timedelta(days=0 if now.time() >= time(15, 35) else 1))
+    if avail and avail[-1] >= target_end - timedelta(days=only_if_older_than_days):
         return 0
+    from_date = target_end - timedelta(days=days)
+    if avail:
+        from_date = max(from_date, avail[-1] + timedelta(days=1))
     try:
         ingestor = DhanRollingOptionIngestor(
             client_id=client_id, access_token=access_token, parquet_dir=parquet_dir
         )
         stats = await ingestor.ingest_symbol(
             symbol="NIFTY",
-            from_date=target_end - timedelta(days=days),
+            from_date=from_date,
             to_date=target_end,
             strikes_each_side=10,
             expiry_flag="ALL",

@@ -52,6 +52,7 @@ export interface RiskStoreState {
   unlockKillSwitch: (confirmationText: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
+let egressCheck: Promise<void> | null = null;
 let armResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useRiskStore = create<RiskStoreState>((set, get) => ({
@@ -84,12 +85,14 @@ export const useRiskStore = create<RiskStoreState>((set, get) => ({
   },
 
   loadEgressIp: async () => {
-    try {
-      const ip = await getEgressIp();
-      set({ egressIp: ip });
-    } catch {
-      // ignore egress check error
-    }
+    // One check at a time: it goes out through the proxy and takes seconds on a busy server.
+    egressCheck ??= getEgressIp()
+      .then((ip) => set({ egressIp: ip }))
+      .catch(() => undefined)
+      .finally(() => {
+        egressCheck = null;
+      });
+    await egressCheck;
   },
 
   loadFunds: async (env) => {

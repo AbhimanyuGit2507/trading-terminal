@@ -699,7 +699,7 @@ async def start_ingest_job(
         _ingest_job["bars_written"] = bars
         _ingest_job["files_written"] = files
         _ingest_job["skipped_windows"] = skipped
-        if done % 6 == 0 and bars > 0:
+        if bars > 0:  # a restart then costs at most the part in progress
             await _persist_symbol_partitions(req.symbol, settings.parquet_data_dir)
 
     async def _runner() -> None:
@@ -720,14 +720,14 @@ async def start_ingest_job(
             _ingest_job["status"] = "completed"
             _ingest_job["current_window"] = "Completed"
         except asyncio.CancelledError:
-            if int(_ingest_job["bars_written"]) > 0:  # type: ignore[arg-type]
-                await _persist_symbol_partitions(req.symbol, settings.parquet_data_dir)
+            await _persist_symbol_partitions(req.symbol, settings.parquet_data_dir)
             _ingest_job["status"] = "cancelled"
             _ingest_job["current_window"] = "Cancelled"
             raise
         except (httpx.HTTPError, RuntimeError, ValueError, OSError) as exc:
             _ingest_job["status"] = "failed"
             _ingest_job["error"] = str(exc)
+            await _persist_symbol_partitions(req.symbol, settings.parquet_data_dir)
 
     _ingest_job["task"] = asyncio.create_task(_runner())
     return _snapshot_ingest_status(hist_provider)
@@ -741,14 +741,19 @@ async def get_ingest_job_status(
     return _snapshot_ingest_status(hist_provider)
 
 
-@router.post("/ingest/cancel", response_model=IngestJobStatusResponse)
-async def cancel_ingest_job(
-    hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
-) -> IngestJobStatusResponse:
-    """Cancel an in-progress historical ingestion job, preserving already-written Parquet partitions."""
+async def stop_ingest_job() -> None:
+    """Stop a running download and save what it has."""
     task = _ingest_job.get("task")
     if isinstance(task, asyncio.Task) and not task.done():
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+
+
+@router.post("/ingest/cancel", response_model=IngestJobStatusResponse)
+async def cancel_ingest_job(
+    hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
+) -> IngestJobStatusResponse:
+    """Cancel an in-progress historical ingestion job, preserving already-written Parquet partitions."""
+    await stop_ingest_job()
     return _snapshot_ingest_status(hist_provider)

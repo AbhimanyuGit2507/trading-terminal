@@ -7,7 +7,7 @@ import logging
 import re
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ParquetPartitionModel
@@ -16,6 +16,8 @@ from app.services.historical_ingestor import drop_estimated_bars
 logger = logging.getLogger(__name__)
 
 _PARTITION_RE = re.compile(r"symbol=([A-Z0-9_]+)/year=(\d{4})/month=(\d{2})/data\.parquet$")
+# What each file looked like when it was last saved or restored, so unchanged months are not sent again.
+_saved_files: dict[Path, tuple[int, int]] = {}
 DEFAULT_MAX_DB_BYTES = 650 * 1024 * 1024  # 650 MB safety cap for 1 GB free Postgres
 
 
@@ -45,13 +47,22 @@ async def save_parquet_dir_to_db(
         if symbol_filter and sym != symbol_filter.upper():
             continue
 
-        raw = file_path.read_bytes()
+        stat = file_path.stat()
+        seen = (stat.st_mtime_ns, stat.st_size)
+        if _saved_files.get(file_path) == seen:
+            continue
+        raw = await asyncio.to_thread(file_path.read_bytes)
         size = len(raw)
         if size == 0:
             continue
         key = f"{sym}/{year_s}/{month_s}"
-        existing = await session.get(ParquetPartitionModel, key)
-        delta = size - (existing.size_bytes if existing else 0)
+        # Only the size: loading the row would download the whole old file.
+        stored_size = (
+            await session.execute(
+                select(ParquetPartitionModel.size_bytes).where(ParquetPartitionModel.partition_key == key)
+            )
+        ).scalar_one_or_none()
+        delta = size - (stored_size or 0)
         if current_total + delta > max_total_bytes:
             logger.warning(
                 "Skipping Postgres Parquet backup for %s (%d bytes): exceeds %d MB budget.",
@@ -61,7 +72,7 @@ async def save_parquet_dir_to_db(
             )
             continue
 
-        if existing is None:
+        if stored_size is None:
             session.add(
                 ParquetPartitionModel(
                     partition_key=key,
@@ -73,14 +84,18 @@ async def save_parquet_dir_to_db(
                 )
             )
         else:
-            existing.size_bytes = size
-            existing.parquet_bytes = raw
+            await session.execute(
+                update(ParquetPartitionModel)
+                .where(ParquetPartitionModel.partition_key == key)
+                .values(size_bytes=size, parquet_bytes=raw)
+            )
 
         current_total += delta
         saved += 1
         # Commit & release each partition blob individually to stay well under 512MB RAM
         await session.commit()
         session.expunge_all()
+        _saved_files[file_path] = seen
 
     return saved
 
@@ -144,6 +159,8 @@ async def restore_parquet_from_db(
         tmp_target = target.with_suffix(".writing")
         tmp_target.write_bytes(blob)
         tmp_target.replace(target)
+        stat = target.stat()
+        _saved_files[target] = (stat.st_mtime_ns, stat.st_size)
         restored += 1
     if restored > 0:
         logger.info("Restored %d Parquet partition(s) from PostgreSQL.", restored)

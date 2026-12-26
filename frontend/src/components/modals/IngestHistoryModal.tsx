@@ -108,7 +108,7 @@ export function IngestHistoryModal() {
           }
         })
         .catch(() => undefined);
-    }, 1500);
+    }, 4000);
     return () => clearInterval(timer);
   }, [isOpen, isRunning, loadAvailableDates]);
 
