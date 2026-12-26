@@ -2,30 +2,33 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+import asyncio
 
-from app.api.deps import get_margin_provider
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.api.deps import get_eod_history, get_margin_provider, get_risk_guard
 from app.core.config import get_settings
 from app.providers.base import MarginProvider
 from app.quant.payoff import PayoffLeg, evaluate_payoff
 from app.schemas.domain import (
+    CrashDrillRequest,
+    CrashDrillResponse,
     MarginBreakdownSchema,
     NetGreeksSchema,
     PayoffEvaluateRequest,
     PayoffEvaluateResponse,
     PayoffPointSchema,
+    StrategyLegSchema,
 )
+from app.services.crash_drill import run_crash_drill
+from app.services.eod_history import EodHistoryService, load_index_closes
+from app.services.risk_guard import RiskGuardService
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
-@router.post("/evaluate", response_model=PayoffEvaluateResponse)
-async def evaluate_strategy_payoff(
-    req: PayoffEvaluateRequest,
-    margin_provider: MarginProvider = Depends(get_margin_provider),
-) -> PayoffEvaluateResponse:
-    settings = get_settings()
-    payoff_legs = [
+def _payoff_legs(legs: list[StrategyLegSchema]) -> list[PayoffLeg]:
+    return [
         PayoffLeg(
             leg_id=leg.leg_id,
             symbol=leg.symbol,
@@ -42,8 +45,17 @@ async def evaluate_strategy_payoff(
             status=leg.status,
             exchange=leg.exchange,
         )
-        for leg in req.legs
+        for leg in legs
     ]
+
+
+@router.post("/evaluate", response_model=PayoffEvaluateResponse)
+async def evaluate_strategy_payoff(
+    req: PayoffEvaluateRequest,
+    margin_provider: MarginProvider = Depends(get_margin_provider),
+) -> PayoffEvaluateResponse:
+    settings = get_settings()
+    payoff_legs = _payoff_legs(req.legs)
     eval_spot = req.what_if.target_spot if req.what_if else req.spot
     target_dt = req.what_if.target_datetime if req.what_if else req.as_of
     iv_shift = req.what_if.iv_shift_pct if req.what_if else 0.0
@@ -85,3 +97,18 @@ async def evaluate_strategy_payoff(
         sd_2_high=result.sd_2_high,
     )
 
+
+@router.post("/crash-drill", response_model=CrashDrillResponse)
+async def crash_drill(
+    req: CrashDrillRequest,
+    history: EodHistoryService = Depends(get_eod_history),
+    guard: RiskGuardService = Depends(get_risk_guard),
+) -> CrashDrillResponse:
+    """The position's result if tomorrow repeated each real day since 2021."""
+    closes = await asyncio.to_thread(load_index_closes, history.parquet_dir)
+    try:
+        return await asyncio.to_thread(
+            run_crash_drill, _payoff_legs(req.legs), req.spot, req.as_of, closes, guard.daily_max_loss_inr
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

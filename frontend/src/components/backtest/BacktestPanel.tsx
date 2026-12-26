@@ -53,6 +53,21 @@ const FIELD =
   "w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] text-slate-100";
 const FIELD_LABEL = "mb-1 block text-[10px] font-semibold uppercase text-slate-400";
 
+const FILTERS = [
+  {
+    label: "India VIX",
+    low: "vix_min",
+    high: "vix_max",
+    title: "Trade only when India VIX closed in this range the day before. Needs the NSE download under Automation.",
+  },
+  {
+    label: "Opening gap %",
+    low: "gap_min_pct",
+    high: "gap_max_pct",
+    title: "Trade only when the index opened this far from the previous close, up or down.",
+  },
+] as const;
+
 export function BacktestPanel() {
   const defaultSymbol = useMarketStore((s) => s.symbol);
   const openIngestPrompt = useUiStore((s) => s.openIngestPrompt);
@@ -80,6 +95,7 @@ export function BacktestPanel() {
   const [lockTrigger, setLockTrigger] = useState("");
   const [lockFloor, setLockFloor] = useState("");
   const [allowModelled, setAllowModelled] = useState(false);
+  const [filters, setFilters] = useState({ vix_min: "", vix_max: "", gap_min_pct: "", gap_max_pct: "" });
 
   const [legRules, setLegRules] = useState<BacktestLegRule[]>([
     legRule("CE", "SELL", 0, 25),
@@ -259,6 +275,9 @@ export function BacktestPanel() {
         lock_profit_trigger_inr: Number(lockTrigger) > 0 ? Number(lockTrigger) : null,
         lock_profit_floor_inr: Math.max(0, Number(lockFloor) || 0),
         allow_modelled: allowModelled,
+        ...Object.fromEntries(
+          Object.entries(filters).map(([key, text]) => [key, text.trim() === "" ? null : Number(text)])
+        ),
         legs: legRules,
       });
       setResult(res);
@@ -519,6 +538,27 @@ export function BacktestPanel() {
               className={FIELD}
             />
           </label>
+          {FILTERS.map(({ label, low, high, title }) => (
+            <div key={low} role="group" aria-label={label}>
+              <span className={FIELD_LABEL}>{label}</span>
+              <div className="flex items-center gap-1">
+                {([low, high] as const).map((key, i) => (
+                  <input
+                    key={key}
+                    type="number"
+                    min={0}
+                    step={0.1}
+                    aria-label={`${label}, ${i === 0 ? "lowest" : "highest"}`}
+                    placeholder={i === 0 ? "from" : "to"}
+                    title={title}
+                    value={filters[key]}
+                    onChange={(e) => setFilters((f) => ({ ...f, [key]: e.target.value }))}
+                    className={`${FIELD} min-w-0`}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
           <label>
             <span className={FIELD_LABEL}>Slippage %</span>
             <input
@@ -927,6 +967,7 @@ export function BacktestPanel() {
               {Object.entries(result.skipped_days ?? {}).map(
                 ([reason, count]) => ` · ${count} skipped: ${reason}`
               )}
+              {(result.filtered_days ?? 0) > 0 && ` · ${result.filtered_days} left out by your VIX and gap filters`}
             </span>
             <button
               type="button"

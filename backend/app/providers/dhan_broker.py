@@ -14,7 +14,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, get_args
 from uuid import UUID
@@ -173,7 +173,8 @@ class DhanExecutionProvider:
         self._http_client = http_client
         self._poll_timeout_s = poll_timeout_s
         self._poll_interval_s = poll_interval_s
-        self._exec_lock = asyncio.Lock()
+        self._exec_lock = asyncio.Lock()  # held while orders are being sent
+        self._entry_lock = asyncio.Lock()  # one new trade is checked at a time
         self._last_order_ts = 0.0
 
     # ------------------------------------------------------------------ HTTP
@@ -183,7 +184,7 @@ class DhanExecutionProvider:
         tok = self._tokens.access_token
         if not cid or not tok or self._tokens.token_expired:
             raise DhanAuthError(
-                "Valid DhanHQ Client ID & Access Token required for Sandbox/Live execution."
+                "Connect your Dhan account first: this needs a valid client ID and access token."
             )
         return cid, {
             "access-token": tok,
@@ -327,6 +328,17 @@ class DhanExecutionProvider:
                 )
             )
         return positions
+
+    def contract_of(self, segment: str, security_id: str) -> str | None:
+        return self._scrip.to_contract(segment, security_id) if security_id else None
+
+    async def fetch_trades_today(self) -> list[dict[str, Any]]:
+        """Today's executions in the real account, wherever the orders were placed."""
+        return _as_items(await self._get_json(f"{base_url_for_env('LIVE')}/trades", "LIVE"))
+
+    async def fetch_trade_history(self, first: date, last: date, page: int) -> list[dict[str, Any]]:
+        url = f"{base_url_for_env('LIVE')}/trades/{first.isoformat()}/{last.isoformat()}/{page}"
+        return _as_items(await self._get_json(url, "LIVE"))
 
     async def reconcile_orders(self, session: AsyncSession, env: DhanEnv) -> BrokerReconcileResponse:
         """Bring our order log in line with Dhan's order book."""
@@ -482,6 +494,12 @@ class DhanExecutionProvider:
             raise DhanBrokerError(
                 f"Order is already {current.get('orderStatus')} and cannot be changed."
             )
+        now_quantity = int(float(current.get("quantity") or 0))
+        if quantity is not None and quantity > now_quantity:
+            raise DhanBrokerError(
+                "An order can only be made smaller here. To trade more, place a new order, so your "
+                "limits and rules are checked."
+            )
         await self._pace()
         resp = await self._request(
             "PUT",
@@ -491,7 +509,7 @@ class DhanExecutionProvider:
                 "orderId": order_id,
                 "orderType": "LIMIT",
                 "legName": "",
-                "quantity": quantity or int(float(current.get("quantity") or 0)),
+                "quantity": quantity or now_quantity,
                 "price": round_to_tick(float(price), 0.05),
                 "disclosedQuantity": 0,
                 "triggerPrice": 0.0,
@@ -853,8 +871,45 @@ class DhanExecutionProvider:
     async def execute_orders(
         self, session: AsyncSession, req: BatchOrderRequest, idempotency_key: UUID
     ) -> ExecutionResultSchema:
-        async with self._exec_lock:
-            return await self._execute_orders_locked(session, req, idempotency_key)
+        if req.action in EXIT_ACTIONS:
+            async with self._exec_lock:
+                return await self._execute_orders_locked(session, req, idempotency_key)
+        # Checking a new trade can wait for Dhan's history or for Telegram. An exit must not wait
+        # behind that, so the lock that exits need is taken only once it is time to send.
+        async with self._entry_lock:
+            if await self._root_row(session, idempotency_key) is None:
+                await self._check_entry(session, req)
+            async with self._exec_lock:
+                return await self._execute_orders_locked(session, req, idempotency_key)
+
+    async def _root_row(self, session: AsyncSession, key: UUID) -> LiveOrderModel | None:
+        stmt = select(LiveOrderModel).where(LiveOrderModel.idempotency_key == key)
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    def _check_connection(self, env: DhanEnv) -> None:
+        self._auth_headers()
+        if env != "LIVE":
+            return
+        if self._tokens.force_mock_override:
+            raise DhanAuthError("Dhan is disconnected in this app. Reconnect to place orders.")
+        _, proxy_error = get_settings().egress_proxy_status()
+        if proxy_error:
+            raise DhanBrokerError(
+                f"Order not sent: the static IP proxy is not set up correctly. {proxy_error}"
+            )
+
+    async def _check_entry(self, session: AsyncSession, req: BatchOrderRequest) -> None:
+        env = resolve_dhan_env(req.trading_mode)
+        self._check_connection(env)
+        await self._scrip.ensure_loaded()
+        if self._risk_guard is not None:
+            await self._risk_guard.validate_pre_trade(
+                session=session,
+                req=req,
+                env=env,
+                fund_fetcher=self.fetch_fund_limits,
+                position_fetcher=self.fetch_positions,
+            )
 
     @staticmethod
     def _batch_ref(idempotency_key: UUID) -> str:
@@ -1001,33 +1056,21 @@ class DhanExecutionProvider:
     async def _execute_orders_locked(
         self, session: AsyncSession, req: BatchOrderRequest, idempotency_key: UUID
     ) -> ExecutionResultSchema:
-        root = (
-            await session.execute(
-                select(LiveOrderModel).where(LiveOrderModel.idempotency_key == idempotency_key)
-            )
-        ).scalar_one_or_none()
+        root = await self._root_row(session, idempotency_key)
         if root is not None:
             return await self._replay(session, req, idempotency_key, root)
 
         env = resolve_dhan_env(req.trading_mode)
         is_exit = req.action in EXIT_ACTIONS
-        self._auth_headers()
-        if env == "LIVE" and not is_exit:
-            if self._tokens.force_mock_override:
-                raise DhanAuthError("Dhan is disconnected in this app. Reconnect to place orders.")
-            _, proxy_error = get_settings().egress_proxy_status()
-            if proxy_error:
-                raise DhanBrokerError(
-                    f"Order not sent: the static IP proxy is not set up correctly. {proxy_error}"
-                )
+        if is_exit:
+            self._auth_headers()
+        else:
+            self._check_connection(env)
         if self._risk_guard is not None:
-            await self._risk_guard.validate_pre_trade(
-                session=session,
-                req=req,
-                env=env,
-                fund_fetcher=self.fetch_fund_limits,
-                position_fetcher=self.fetch_positions,
-            )
+            if is_exit:
+                self._risk_guard.arm(env)
+            else:  # things may have changed while the checks ran
+                self._risk_guard.check_entries_allowed(env)
 
         await self._scrip.ensure_loaded()
         now_ist = datetime.now(IST)
@@ -1051,6 +1094,8 @@ class DhanExecutionProvider:
 
         def new_row(plan: _PlannedLeg, lots: int, **extra: Any) -> LiveOrderModel:
             entry = plan.instr.entry_price
+            quote = quotes.get(plan.instr.contract_id)
+            live = quote is not None and quote.is_live
             return LiveOrderModel(
                 strategy_id=strategy_id,
                 trading_mode=req.trading_mode,
@@ -1078,6 +1123,9 @@ class DhanExecutionProvider:
                     "leg_id": plan.instr.leg_id,
                     "leg_index": plan.index,
                     "entry_price": str(entry) if entry is not None else None,
+                    # The market when the order was sent, to judge the fill by later.
+                    "bid": quote.bid if quote is not None and live else None,
+                    "ask": quote.ask if quote is not None and live else None,
                 },
                 **extra,
             )
@@ -1246,6 +1294,8 @@ class CompositeExecutionProvider:
         if self._risk_guard is not None:
             if req.trading_mode == "PAPER_LIVE":
                 await self._risk_guard.validate_paper_trade(req)
+                if self._risk_guard.discipline is not None and req.action not in EXIT_ACTIONS:
+                    await self._risk_guard.discipline.check(session, req, live=False)
             elif self._risk_guard.daily_kill_switch_active and req.action not in EXIT_ACTIONS:
                 raise KillSwitchEngagedError(
                     "Execution blocked: Daily Kill Switch is active. Unlock manually to resume."

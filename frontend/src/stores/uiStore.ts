@@ -5,8 +5,8 @@ export type ThemeMode = "dark";
 export type PnlUnit = "INR" | "POINTS";
 export type DisplayQtyMode = "lots" | "qty";
 export type StrikeWindow = 15 | 25 | 999;
-export type ActiveDrawer = null | "strategies" | "orders" | "dhan" | "ingest" | "admin";
-export type NavMode = "backtest" | "simulator" | "builder" | "portfolio" | "option_chain" | "charts" | "automation";
+export type ActiveDrawer = null | "strategies" | "orders" | "dhan" | "ingest" | "admin" | "alerts";
+export type NavMode = "backtest" | "simulator" | "builder" | "portfolio" | "option_chain" | "charts" | "automation" | "journal";
 export type AtmBasis = "spot" | "fut" | "synth";
 export type PayoffRightTab =
   | "graph"
@@ -14,7 +14,8 @@ export type PayoffRightTab =
   | "oi"
   | "rolling_straddle"
   | "table"
-  | "greeks";
+  | "greeks"
+  | "drill";
 export type ChartsSubTab = "rolling_straddle" | "oi_profile" | "iv_skew";
 
 export interface IngestPromptContext {

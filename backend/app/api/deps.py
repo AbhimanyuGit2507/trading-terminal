@@ -13,12 +13,17 @@ from app.providers.margin_provider import StressMarginProvider
 from app.providers.mock_static import MockStaticProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.providers.virtual_broker import VirtualSimulatorBroker
+from app.services.approvals import Approvals
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
+from app.services.discipline_guard import DisciplineGuard
 from app.services.eod_history import EOD_SYMBOL, EodHistoryService
+from app.services.notifier import Notifier
 from app.services.paper_engine import PaperEngine
 from app.services.parquet_persistence import save_parquet_dir_to_db
 from app.services.risk_guard import RiskGuardService
+from app.services.trade_book import TradeBook
+from app.services.watcher import Watcher
 
 
 @lru_cache
@@ -74,12 +79,48 @@ def get_risk_guard() -> RiskGuardService:
 
 
 @lru_cache
+def get_notifier() -> Notifier:
+    return Notifier(AsyncSessionLocal)
+
+
+@lru_cache
+def get_approvals() -> Approvals:
+    return Approvals(get_notifier())
+
+
+@lru_cache
 def get_dhan_broker() -> DhanExecutionProvider:
-    return DhanExecutionProvider(
+    guard = get_risk_guard()
+    broker = DhanExecutionProvider(
         token_manager=get_token_manager(),
         scrip_master=get_scrip_master(),
         market_provider=get_market_provider(),
-        risk_guard=get_risk_guard(),
+        risk_guard=guard,
+    )
+    # The rules need Dhan's trade history, so they can only be attached once the broker exists.
+    guard.discipline = DisciplineGuard(
+        TradeBook(broker, get_settings().parquet_data_dir), get_approvals()
+    )
+    return broker
+
+
+@lru_cache
+def get_trade_book() -> TradeBook:
+    get_dhan_broker()
+    guard = get_risk_guard()
+    assert isinstance(guard.discipline, DisciplineGuard)
+    return guard.discipline.book  # one copy, so two syncs never overlap
+
+
+@lru_cache
+def get_watcher() -> Watcher:
+    return Watcher(
+        AsyncSessionLocal,
+        get_notifier(),
+        get_token_manager(),
+        get_risk_guard(),
+        get_trade_book(),
+        get_market_provider(),
     )
 
 
@@ -104,4 +145,9 @@ def get_eod_history() -> EodHistoryService:
 
 @lru_cache
 def get_paper_engine() -> PaperEngine:
-    return PaperEngine(AsyncSessionLocal, get_market_provider(), get_settings().parquet_data_dir)
+    return PaperEngine(
+        AsyncSessionLocal,
+        get_market_provider(),
+        get_settings().parquet_data_dir,
+        tell=lambda message: get_notifier().notify("PAPER", message),
+    )

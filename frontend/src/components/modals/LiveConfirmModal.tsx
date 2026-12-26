@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ShieldAlert, ShieldCheck, X, Zap } from "lucide-react";
-import type { OptionSide, StrategyLeg } from "@/lib/api/types";
+import type { Approval, OptionSide, StrategyLeg } from "@/lib/api/types";
+import { getApproval } from "@/lib/api/client";
 import { formatInr } from "@/lib/format";
 import { estimateLegCharges } from "@/lib/quant/charges";
 import { isPlan, legLabel } from "@/lib/orders/book";
@@ -37,6 +38,8 @@ export function LiveConfirmModal() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const submittingRef = useRef(false);
+  const [approval, setApproval] = useState<Approval | null>(null);
+  const waitingForApproval = Boolean(errorMsg?.includes("approval on Telegram"));
 
   const isLive = executionMode === "DHAN_LIVE";
   const env: "SANDBOX" | "LIVE" = isLive ? "LIVE" : "SANDBOX";
@@ -77,6 +80,22 @@ export function LiveConfirmModal() {
       dialog.removeEventListener("pointerup", onUp);
     };
   }, []);
+
+  // After a second person was asked, watch for the answer. It never sends the order by itself.
+  useEffect(() => {
+    setApproval(null);
+    if (!isOpen || !waitingForApproval) return;
+    let stopped = false;
+    const check = async () => {
+      const latest = await getApproval().catch(() => null);
+      if (!stopped) setApproval(latest);
+    };
+    const timer = window.setInterval(() => void check(), 3000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [isOpen, waitingForApproval]);
 
   const openLegs = useMemo(() => {
     const active = getEffectiveLegs(
@@ -373,7 +392,22 @@ export function LiveConfirmModal() {
           </div>
         )}
 
-        {errorMsg && (
+        {approval && approval.status !== "PENDING" && (
+          <div
+            role="status"
+            className={`rounded-md border px-3 py-2 font-semibold ${
+              approval.status === "APPROVED"
+                ? "border-emerald-500/40 bg-emerald-950/40 text-emerald-200"
+                : "border-rose-500/40 bg-rose-950/40 text-rose-200"
+            }`}
+          >
+            {approval.status === "APPROVED"
+              ? `${approval.approver} approved this order. Check the prices, then confirm again.`
+              : `${approval.approver} said no to this order.`}
+          </div>
+        )}
+
+        {errorMsg && !(approval && approval.status !== "PENDING") && (
           <div className="rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-200">
             {errorMsg}
           </div>

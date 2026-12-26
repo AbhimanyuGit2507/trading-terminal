@@ -8,6 +8,7 @@ import {
   LineChart,
   PlusCircle,
   RefreshCw,
+  ShieldAlert,
   Sigma,
   Table2,
   TrendingUp,
@@ -45,6 +46,7 @@ import { bookPnl } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
 import { type PayoffRightTab, useUiStore } from "@/stores/uiStore";
+import { CrashDrill } from "./CrashDrill";
 import { MetricsRibbon } from "./MetricsRibbon";
 import { WhatIfControls } from "./WhatIfControls";
 
@@ -104,6 +106,7 @@ const TABS: Array<{ id: PayoffRightTab; label: string; icon: typeof LineChart }>
   { id: "rolling_straddle", label: "Rolling Straddle", icon: Activity },
   { id: "table", label: "Payoff Table", icon: Table2 },
   { id: "greeks", label: "Greeks", icon: Sigma },
+  { id: "drill", label: "Crash Drill", icon: ShieldAlert },
 ];
 
 export function PayoffPanel() {
@@ -1788,6 +1791,10 @@ export function PayoffPanel() {
             </table>
           )}
         </div>
+      )}
+
+      {rightTab === "drill" && (
+        <CrashDrill legs={activeOpenLegs} spot={effectiveSpot} asOf={baseDtIso} symbol={symbol} />
       )}
 
       {rightTab === "greeks" && (

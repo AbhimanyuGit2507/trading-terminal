@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import httpx
 from sqlalchemy import func, or_, select
@@ -53,6 +53,10 @@ _KILL_WATCH_S = 120.0  # keep checking this long that nothing filled after an em
 
 class RiskLimitError(RuntimeError):
     """Raised when pre-trade risk limits or margin checks reject an order."""
+
+
+class DisciplineCheck(Protocol):
+    async def check(self, session: AsyncSession, req: BatchOrderRequest, live: bool) -> None: ...
 
 
 def is_market_hours_ist(now_ist: datetime | None = None) -> bool:
@@ -134,6 +138,8 @@ class RiskGuardService:
         self.orders_in_flight: int = 0  # orders on their way to Dhan right now
         self._exit_epoch = 0  # goes up on unlock, so an exit still running knows it was called off
         self._watch_until = 0.0
+        self.discipline: DisciplineCheck | None = None  # the trader's own rules
+        self.on_kill: Callable[[KillSwitchTriggerResponse], None] | None = None
         self._mode_lock = asyncio.Lock()
         self._kill_lock = asyncio.Lock()
 
@@ -314,6 +320,21 @@ class RiskGuardService:
                     f"Order lot cap exceeded: leg {leg.contract_id} asks {leg.lots} lots > max_lots_per_order={self.max_lots_per_order}."
                 )
 
+    def arm(self, env: Literal["SANDBOX", "LIVE"]) -> None:
+        if env == "LIVE":
+            self.live_armed = True
+
+    def check_entries_allowed(self, env: Literal["SANDBOX", "LIVE"]) -> None:
+        if get_settings().kill_switch_engaged or self.daily_kill_switch_active:
+            raise KillSwitchEngagedError(
+                f"Execution blocked: DAILY_KILL_SWITCH_ACTIVE=True ({self.kill_switch_reason or 'Kill switch active'})."
+            )
+        expected_mode: ExecutionMode = "DHAN_LIVE" if env == "LIVE" else "DHAN_SANDBOX"
+        if self.active_execution_mode != expected_mode:
+            raise TradingModeMismatchError(
+                f"Execution blocked: active execution mode is {self.active_execution_mode}, not {expected_mode}."
+            )
+
     async def validate_pre_trade(
         self,
         session: AsyncSession,
@@ -325,23 +346,12 @@ class RiskGuardService:
         ]
         | None = None,
     ) -> None:
-        if env == "LIVE":
-            self.live_armed = True
+        self.arm(env)
         if req.action in EXIT_ACTIONS:
             # Limits exist to stop risk being added. Real exits are checked against Dhan's own
             # positions by the broker, so they stay possible with the kill switch on.
             return
-        settings = get_settings()
-        if settings.kill_switch_engaged or self.daily_kill_switch_active:
-            raise KillSwitchEngagedError(
-                f"Execution blocked: DAILY_KILL_SWITCH_ACTIVE=True ({self.kill_switch_reason or 'Kill switch active'})."
-            )
-
-        expected_mode: ExecutionMode = "DHAN_LIVE" if env == "LIVE" else "DHAN_SANDBOX"
-        if self.active_execution_mode != expected_mode:
-            raise TradingModeMismatchError(
-                f"Execution blocked: active execution mode is {self.active_execution_mode}, not {expected_mode}."
-            )
+        self.check_entries_allowed(env)
 
         eval_dt = datetime.now(IST)
         total_order_lots = 0
@@ -429,6 +439,9 @@ class RiskGuardService:
                 f"< required margin ₹{est_margin.total_margin:,.2f}"
                 f"{'' if est_margin.margin_source == 'dhan_span_api' else ' (our estimate)'}."
             )
+        # Last, so that a second person is only asked about an order that can go out.
+        if env == "LIVE" and self.discipline is not None:
+            await self.discipline.check(session, req, live=True)
 
     async def _open_lots(
         self,
@@ -478,9 +491,13 @@ class RiskGuardService:
         session: AsyncSession,
         reason: str = "Manual Emergency Exit triggered by user",
         env: Literal["SANDBOX", "LIVE"] | None = None,
+        first_at: datetime | None = None,
     ) -> KillSwitchTriggerResponse:
-        """Block new orders, then cancel and close everything until Dhan confirms it is flat."""
-        now_utc = datetime.now(UTC)
+        """Block new orders, then cancel and close everything until Dhan confirms it is flat.
+
+        A retry passes when the switch was first pressed as `first_at`.
+        """
+        now_utc = first_at or datetime.now(UTC)
         self.daily_kill_switch_active = True  # blocks new orders from this instant
         self.kill_switch_reason = reason
         self.kill_switch_engaged_at = now_utc
@@ -534,7 +551,7 @@ class RiskGuardService:
                 f"Kill switch is on, but could not be saved ({exc.__class__.__name__}). "
                 "It would be lost if the server restarts."
             )
-        return KillSwitchTriggerResponse(
+        response = KillSwitchTriggerResponse(
             kill_switch_active=True,
             cancelled_orders=summary.cancelled,
             exited_positions=summary.exited,
@@ -546,6 +563,9 @@ class RiskGuardService:
             triggered_at=now_utc,
             reason=reason,
         )
+        if self.on_kill is not None:
+            self.on_kill(response)
+        return response
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -784,10 +804,11 @@ class RiskGuardService:
         """Keep trying to get flat while the kill switch is on and positions remain."""
         if not (self.daily_kill_switch_active and self.exit_incomplete):
             return None
-        engaged_at = self.kill_switch_engaged_at
-        res = await self.trigger_kill_switch(session, reason=self.kill_switch_reason or "Kill switch")
-        self.kill_switch_engaged_at = engaged_at
-        return res
+        return await self.trigger_kill_switch(
+            session,
+            reason=self.kill_switch_reason or "Kill switch",
+            first_at=self.kill_switch_engaged_at,
+        )
 
     async def unlock_kill_switch(
         self, session: AsyncSession, confirmation_text: str

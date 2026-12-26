@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   Activity,
   BarChart3,
+  Bell,
   BookMarked,
   ChevronDown,
   History,
@@ -31,6 +32,7 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
   { key: "option_chain", label: "Option Chain" },
   { key: "charts", label: "Charts" },
   { key: "automation", label: "Automation" },
+  { key: "journal", label: "Journal" },
 ];
 
 export function TopBar() {
@@ -273,8 +275,8 @@ export function TopBar() {
             })}
           </nav>
 
-          {/* Index / Stock Selector (Automation is NIFTY only) */}
-          {navMode !== "automation" && (
+          {/* Index / Stock Selector (Automation is NIFTY only, the journal covers every index) */}
+          {navMode !== "automation" && navMode !== "journal" && (
             <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
               {SYMBOLS.map((sym) => {
                 const active = sym === symbol;
@@ -299,7 +301,7 @@ export function TopBar() {
 
         {/* Right: Execution Environment + Kill Switch + Saved + Orders + Dhan Token */}
         <div className="flex flex-wrap items-center gap-2">
-          {navMode !== "backtest" && navMode !== "simulator" && navMode !== "automation" && (
+          {navMode !== "backtest" && navMode !== "simulator" && navMode !== "automation" && navMode !== "journal" && (
             <div
               className="flex items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5"
               role="group"
@@ -378,6 +380,15 @@ export function TopBar() {
           >
             <History className="h-3.5 w-3.5 text-slate-400" />
             <span>Orders</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveDrawer("alerts")}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
+          >
+            <Bell className="h-3.5 w-3.5 text-amber-300" />
+            <span>Alerts</span>
           </button>
 
           <button

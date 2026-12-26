@@ -5,12 +5,12 @@ import { useEffect, useRef } from "react";
 import type { CondorTestResponse, SellCheck } from "@/lib/api/types";
 import { formatInr } from "@/lib/format";
 
-const INK = "#94a3b8";
-const GRID = "#1e293b";
-const POSITIVE = "#3987e5";
-const NEGATIVE = "#d95926";
+export const INK = "#94a3b8";
+export const GRID = "#1e293b";
+export const POSITIVE = "#3987e5";
+export const NEGATIVE = "#d95926";
 
-const BASE: echarts.EChartsCoreOption = {
+export const BASE: echarts.EChartsCoreOption = {
   animation: false,
   grid: { left: 48, right: 32, top: 24, bottom: 24 },
   tooltip: {
@@ -21,14 +21,14 @@ const BASE: echarts.EChartsCoreOption = {
     textStyle: { color: "#f8fafc", fontSize: 11 },
   },
 };
-const CATEGORY = {
+export const CATEGORY = {
   type: "category" as const,
   axisLabel: { color: INK, fontSize: 10, hideOverlap: true },
   axisLine: { lineStyle: { color: "#334155" } },
   axisTick: { show: false },
 };
 
-function Chart({ option, label }: { option: echarts.EChartsCoreOption; label: string }) {
+export function Chart({ option, label }: { option: echarts.EChartsCoreOption; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;

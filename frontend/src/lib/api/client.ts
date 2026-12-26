@@ -1,6 +1,9 @@
 import { clearTerminalKey, getTerminalKey } from "@/lib/auth";
 import { logUiEvent } from "@/lib/devLogger";
 import type {
+  AlertItem,
+  AlertSettings,
+  Approval,
   AvailableDatesResponse,
   BacktestRunRequest,
   BacktestRunResponse,
@@ -11,14 +14,18 @@ import type {
   BrokerReconcileResponse,
   CondorRule,
   CondorTestResponse,
+  CrashDrillResult,
   DhanStatusResponse,
   DhanTokenSaveRequest,
   DhanTotpGenerateRequest,
+  DisciplineRules,
+  DisciplineState,
   EgressIpResponse,
   EodHistoryStatus,
   ExecutionModeSwitchRequest,
   ExecutionResult,
   ExpiryInfo,
+  FillQuality,
   FundLimitResponse,
   HistoryIngestRequest,
   HistoryIngestResponse,
@@ -27,6 +34,7 @@ import type {
   InstrumentSpec,
   IntradayMtmRequest,
   IntradayMtmResponse,
+  Journal,
   KillSwitchTriggerResponse,
   LegQuote,
   OiProfileResponse,
@@ -35,16 +43,21 @@ import type {
   PaperRule,
   PayoffEvaluateRequest,
   PayoffEvaluateResponse,
+  PriceAlert,
   RiskConfigUpdateRequest,
   RiskStateResponse,
   RollingStraddleResponse,
+  RuleReplay,
   SellCheck,
   SimulatorJumpRequest,
   SimulatorStepRequest,
   SimulatorStepResponse,
   StrategyCreateRequest,
+  StrategyLeg,
   StrategyResponse,
   StrategyUpdateRequest,
+  TradeBookName,
+  TradeSync,
 } from "./types";
 
 const API_BASE =
@@ -528,4 +541,81 @@ export function setPaperRuleActive(id: string, active: boolean): Promise<PaperRu
 
 export function deletePaperRule(id: string): Promise<void> {
   return apiFetch(`/api/v1/automation/paper/${id}`, { method: "DELETE" });
+}
+
+export function getJournal(book: TradeBookName, days: number): Promise<Journal> {
+  return apiFetch(`/api/v1/journal?book=${book}&days=${days}`);
+}
+
+/** Copies the account's trade history from Dhan. Reads only. */
+export function syncTrades(days: number): Promise<TradeSync> {
+  return apiFetch("/api/v1/journal/sync", { method: "POST", body: JSON.stringify({ days }) });
+}
+
+export function saveJournalNote(day: string, note: string): Promise<{ day: string; note: string }> {
+  return apiFetch("/api/v1/journal/notes", { method: "PUT", body: JSON.stringify({ day, note }) });
+}
+
+export function getRules(): Promise<DisciplineState> {
+  return apiFetch("/api/v1/journal/rules");
+}
+
+export function saveRules(rules: DisciplineRules): Promise<DisciplineState> {
+  return apiFetch("/api/v1/journal/rules", { method: "PUT", body: JSON.stringify(rules) });
+}
+
+export function testRules(rules: DisciplineRules, book: TradeBookName, days: number): Promise<RuleReplay> {
+  return apiFetch(`/api/v1/journal/rules/test?book=${book}&days=${days}`, { method: "POST", body: JSON.stringify(rules) });
+}
+
+export function getFillQuality(days: number): Promise<FillQuality> {
+  return apiFetch(`/api/v1/journal/fills?days=${days}`);
+}
+
+export function getApproval(): Promise<Approval | null> {
+  return apiFetch("/api/v1/journal/approval");
+}
+
+export function runCrashDrill(spot: number, asOf: string, legs: StrategyLeg[]): Promise<CrashDrillResult> {
+  return apiFetch("/api/v1/analytics/crash-drill", { method: "POST", body: JSON.stringify({ spot, as_of: asOf, legs }) });
+}
+
+export function listAlerts(): Promise<AlertItem[]> {
+  return apiFetch("/api/v1/alerts");
+}
+
+export function getAlertSettings(): Promise<AlertSettings> {
+  return apiFetch("/api/v1/alerts/settings");
+}
+
+export function updateAlertSettings(change: { muted?: AlertSettings["muted"]; approver?: string }): Promise<AlertSettings> {
+  return apiFetch("/api/v1/alerts/settings", { method: "PUT", body: JSON.stringify(change) });
+}
+
+export function connectTelegram(token: string): Promise<AlertSettings> {
+  return apiFetch("/api/v1/alerts/telegram", { method: "POST", body: JSON.stringify({ token }) });
+}
+
+export function findTelegramPeople(): Promise<AlertSettings> {
+  return apiFetch("/api/v1/alerts/telegram/people", { method: "POST" });
+}
+
+export function sendTestAlert(): Promise<void> {
+  return apiFetch("/api/v1/alerts/telegram/test", { method: "POST" });
+}
+
+export function disconnectTelegram(): Promise<AlertSettings> {
+  return apiFetch("/api/v1/alerts/telegram", { method: "DELETE" });
+}
+
+export function listPriceAlerts(): Promise<PriceAlert[]> {
+  return apiFetch("/api/v1/alerts/prices");
+}
+
+export function createPriceAlert(alert: Pick<PriceAlert, "contract_ids" | "direction" | "level">): Promise<PriceAlert> {
+  return apiFetch("/api/v1/alerts/prices", { method: "POST", body: JSON.stringify(alert) });
+}
+
+export function deletePriceAlert(id: string): Promise<void> {
+  return apiFetch(`/api/v1/alerts/prices/${id}`, { method: "DELETE" });
 }

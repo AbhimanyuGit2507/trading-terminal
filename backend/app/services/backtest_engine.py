@@ -10,6 +10,7 @@ What the results assume, on purpose on the pessimistic side:
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -24,6 +25,7 @@ from app.core.calendar import (
     get_expiries,
     get_instrument_spec,
     is_trading_day,
+    shift_to_previous_trading_day,
     time_to_expiry_years,
 )
 from app.quant.black76 import greeks_black76_scalar, implied_volatility_black76
@@ -37,8 +39,11 @@ from app.schemas.domain import (
     BacktestRunResponse,
     BacktestTradeRecord,
 )
+from app.services.eod_history import load_index_closes
 from app.services.historical_ingestor import source_sql, with_source_column
 
+_OPEN_MIN = 9 * 60 + 15
+_LAST_BARS_MIN = 15 * 60 + 25  # a stored day must reach this far to know its close
 _ENTRY_GRACE_MIN = 5  # accept the first bar up to this long after the entry time
 
 
@@ -248,8 +253,13 @@ def _trading_days_left(day: date, expiry: date) -> int:
 
 
 class _Backtest:
-    def __init__(self, req: BacktestRunRequest) -> None:
+    def __init__(
+        self, req: BacktestRunRequest, closes: dict[date, tuple[float, float]] | None = None
+    ) -> None:
         self.req = req
+        self.closes = closes or {}  # day -> (NIFTY close, India VIX close)
+        self.last_day: tuple[date, float] | None = None  # the stored day before, and its last price
+        self.filtered = 0
         self.entry_min = _hhmm_to_minutes(req.entry_time)
         self.exit_min = _hhmm_to_minutes(req.exit_time)
         if req.strategy_type == "intraday" and self.exit_min <= self.entry_min:
@@ -271,6 +281,36 @@ class _Backtest:
             return next(e.expiry_date for e in listed if e.is_monthly)
         return listed[1 if self.req.expiry_rule == "NEXT" else 0].expiry_date
 
+    def _previous_close(self, before: date) -> float | None:
+        if self.req.symbol == "NIFTY" and before in self.closes:
+            return self.closes[before][0]
+        if self.last_day is not None and self.last_day[0] == before:
+            return self.last_day[1]
+        return None
+
+    def _passes_filters(self, day: _Day) -> bool:
+        """The VIX and opening gap filters, from what was known when the market opened."""
+        req = self.req
+        before = shift_to_previous_trading_day(day.day - timedelta(days=1))
+        if req.vix_min is not None or req.vix_max is not None:
+            if before not in self.closes:
+                self.skipped["India VIX not stored for the day before"] += 1
+                return False
+            vix = self.closes[before][1]
+            if vix < (req.vix_min or 0.0) or vix > (req.vix_max or math.inf):
+                self.filtered += 1
+                return False
+        if req.gap_min_pct is not None or req.gap_max_pct is not None:
+            close, first = self._previous_close(before), min(day.index)
+            if close is None or _minutes(first) > _OPEN_MIN + _ENTRY_GRACE_MIN:
+                self.skipped["Opening gap not known"] += 1
+                return False
+            gap = abs(day.index[first][0] / close - 1) * 100
+            if gap < (req.gap_min_pct or 0.0) or (req.gap_max_pct is not None and gap > req.gap_max_pct):
+                self.filtered += 1
+                return False
+        return True
+
     def _try_enter(self, day: _Day) -> _Trade | None:
         req = self.req
         if day.day.weekday() not in req.weekdays:
@@ -281,6 +321,8 @@ class _Backtest:
         if req.expiry_only and expiry != day.day:
             return None
         if req.days_to_expiry and _trading_days_left(day.day, expiry) not in req.days_to_expiry:
+            return None
+        if not self._passes_filters(day):
             return None
         if expiry not in day.recorded:
             self.skipped["No prices stored for that expiry"] += 1
@@ -420,6 +462,8 @@ class _Backtest:
         if entered is not None:
             self.open.append(entered)
             self._advance(entered, day)
+        last = max(day.index)
+        self.last_day = (day.day, day.index[last][0]) if _minutes(last) >= _LAST_BARS_MIN else None
 
     def _advance(self, trade: _Trade, day: _Day) -> None:
         if trade.expiry < day.day:  # its expiry day is missing from the stored data
@@ -660,6 +704,7 @@ class _Backtest:
             trades=trades,
             days_tested=self.days_tested,
             skipped_days=dict(self.skipped),
+            filtered_days=self.filtered,
             warnings=warnings,
         )
 
@@ -668,7 +713,15 @@ def run_parquet_backtest(parquet_dir: str | Path, req: BacktestRunRequest) -> Ba
     """Run the rules over every stored trading day in the range."""
     if req.to_date < req.from_date:
         raise ValueError("The end date must not be before the start date.")
-    test = _Backtest(req)
+    for low, high in ((req.vix_min, req.vix_max), (req.gap_min_pct, req.gap_max_pct)):
+        if low is not None and high is not None and low > high:
+            raise ValueError("A filter's lowest value must not be above its highest value.")
+    filters = (req.vix_min, req.vix_max, req.gap_min_pct, req.gap_max_pct)
+    wants_closes = any(value is not None for value in filters)
+    closes = {
+        d: (spot, vix) for d, spot, vix in (load_index_closes(parquet_dir) if wants_closes else []) if spot and vix
+    }
+    test = _Backtest(req, closes)
     for day in _iter_days(Path(parquet_dir) / f"symbol={req.symbol.upper()}", req.from_date, req.to_date):
         test.run_day(day)
     return test.result()

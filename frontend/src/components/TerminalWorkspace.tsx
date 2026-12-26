@@ -6,7 +6,9 @@ import { AutomationPanel } from "@/components/automation/AutomationPanel";
 import { BacktestPanel } from "@/components/backtest/BacktestPanel";
 import { StrategyBuilderPanel } from "@/components/builder/StrategyBuilderPanel";
 import { ChartsPanel } from "@/components/charts/ChartsPanel";
+import { JournalPanel } from "@/components/journal/JournalPanel";
 import { AdminMarketModal } from "@/components/modals/AdminMarketModal";
+import { AlertsModal } from "@/components/modals/AlertsModal";
 import { DhanConnectModal } from "@/components/modals/DhanConnectModal";
 import { IngestHistoryModal } from "@/components/modals/IngestHistoryModal";
 import { LiveConfirmModal } from "@/components/modals/LiveConfirmModal";
@@ -339,6 +341,12 @@ export function TerminalWorkspace() {
           </div>
         )}
 
+        {navMode === "journal" && (
+          <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
+            <JournalPanel />
+          </div>
+        )}
+
         {navMode === "option_chain" && (
           <div className="h-[88dvh] overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1">
             <OptionChainFullPanel />
@@ -426,6 +434,7 @@ export function TerminalWorkspace() {
       <OrdersDrawer />
       <DhanConnectModal />
       <AdminMarketModal />
+      <AlertsModal />
       <IngestHistoryModal />
       <LiveConfirmModal />
       <SafetyGuardModals />

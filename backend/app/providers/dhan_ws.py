@@ -11,6 +11,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime
+from datetime import time as clock_time
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -737,6 +738,13 @@ class DhanLiveMarketProvider:
 
         return calendar_get_expiries(sym, now_ist, count=count)
 
+    async def _last_stored_moment(self, symbol: str) -> datetime | None:
+        """The close of the newest stored day, which stands in for live prices while Dhan is off."""
+        if self.parquet_provider is None:
+            return None
+        days = await asyncio.to_thread(self.parquet_provider.get_available_dates, symbol)
+        return datetime.combine(days[-1], clock_time(15, 29, 59, 999999), tzinfo=IST) if days else None
+
     async def get_option_chain(
         self, symbol: str, expiry: date | None = None, as_of: datetime | None = None
     ) -> tuple[MockChainData, list[ExpiryInfo]]:
@@ -752,14 +760,12 @@ class DhanLiveMarketProvider:
 
         # 1. Offline mode (no live Dhan data): use real ingested Parquet -> else explicit test mock -> else honest empty DISCONNECTED
         if not self.token_manager.market_data_ready():
-            if self.parquet_provider is not None:
-                avail = await asyncio.to_thread(self.parquet_provider.get_available_dates, sym)
-                if avail:
-                    latest_dt = datetime.combine(avail[-1], datetime.max.time().replace(hour=15, minute=29), tzinfo=IST)
-                    try:
-                        return await self.parquet_provider.get_option_chain(sym, expiry=expiry, as_of=latest_dt)
-                    except (FileNotFoundError, ValueError):
-                        pass
+            latest_dt = await self._last_stored_moment(sym)
+            if self.parquet_provider is not None and latest_dt is not None:
+                try:
+                    return await self.parquet_provider.get_option_chain(sym, expiry=expiry, as_of=latest_dt)
+                except (FileNotFoundError, ValueError):
+                    pass
             if self.mock_fallback is not None:
                 return await self.mock_fallback.get_option_chain(sym, expiry=expiry, as_of=as_of)
 
@@ -972,14 +978,22 @@ class DhanLiveMarketProvider:
 
         now_ist, _ = resolve_effective_as_of(as_of)
         if not self.token_manager.market_data_ready():
-            if self.parquet_provider is not None:
-                try:
-                    return await self.parquet_provider.get_contract_quotes(contract_ids, as_of=now_ist)
-                except (FileNotFoundError, ValueError):
-                    pass
-            if self.mock_fallback is not None:
-                return await self.mock_fallback.get_contract_quotes(contract_ids, as_of=as_of)
-            return {}
+            # Price positions at the same stored moment as the chain on screen, never at another one.
+            by_symbol: dict[str, list[str]] = {}
+            for cid in contract_ids:
+                by_symbol.setdefault(parse_contract_id(cid).symbol, []).append(cid)
+            stored: dict[str, LegQuoteSchema] = {}
+            for sym, cids in by_symbol.items():
+                latest_dt = await self._last_stored_moment(sym)
+                if self.parquet_provider is not None and latest_dt is not None:
+                    try:
+                        stored |= await self.parquet_provider.get_contract_quotes(cids, as_of=latest_dt)
+                        continue
+                    except (FileNotFoundError, ValueError):
+                        pass
+                if self.mock_fallback is not None:
+                    stored |= await self.mock_fallback.get_contract_quotes(cids, as_of=as_of)
+            return stored
 
         now_real = datetime.now(IST)
         quotes: dict[str, LegQuoteSchema] = {}
