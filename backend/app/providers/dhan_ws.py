@@ -23,6 +23,7 @@ from app.core.calendar import (
     InstrumentSpec,
     future_contract_for,
     get_instrument_spec,
+    has_expired,
     time_to_expiry_years,
     to_ist,
 )
@@ -254,7 +255,7 @@ class DhanLiveMarketProvider:
         self._ws_retry_after_s = 0.0
 
         # Short TTL caches for Dhan REST calls so option chain & expiries stay fast & under rate limits
-        self._expiry_cache: dict[str, tuple[float, list[ExpiryInfo]]] = {}
+        self._expiry_cache: dict[str, tuple[float, list[date]]] = {}
         self._rest_chain_cache: dict[tuple[str, date], tuple[float, MockChainData]] = {}
         self._rest_chain_cooldown_until: dict[tuple[str, date], float] = {}
         self._rest_chain_locks: dict[tuple[str, date], asyncio.Lock] = {}
@@ -611,61 +612,59 @@ class DhanLiveMarketProvider:
     ) -> InstrumentSpec:
         return get_instrument_spec(symbol, as_of)
 
+    async def _fetch_expiry_dates(self, sym: str) -> list[date]:
+        """Every expiry Dhan lists for the index, or nothing when Dhan can't be asked."""
+        headers = self._dhan_headers()
+        scrip_id = _UNDERLYING_SCRIP_ID.get(sym)
+        if not headers or not scrip_id:
+            return []
+        now_mono = time.monotonic()
+        cached = self._expiry_cache.get(sym)
+        if cached and now_mono - cached[0] < 60.0:
+            return cached[1]
+        try:
+            resp = await self._post_dhan(
+                DHAN_EXPIRY_LIST_URL,
+                headers,
+                {"UnderlyingScrip": scrip_id, "UnderlyingSeg": "IDX_I"},
+            )
+            if resp.status_code >= 400:
+                await self.token_manager.handle_rejection(resp, data_api=True, http_client=self._http_client)
+                return []
+            raw_list = resp.json().get("data") or []
+        except (httpx.HTTPError, ValueError):
+            return []
+        dates: list[date] = []
+        for ds in raw_list:
+            try:
+                dates.append(date.fromisoformat(str(ds)[:10]))
+            except ValueError:
+                continue
+        if dates:
+            self._expiry_cache[sym] = (now_mono, dates)
+        return dates
+
     async def get_expiries(
         self, symbol: str, as_of: datetime | None = None, count: int = 8
     ) -> list[ExpiryInfo]:
         sym = symbol.upper()
         now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
-        headers = self._dhan_headers()
-        scrip_id = _UNDERLYING_SCRIP_ID.get(sym)
-
-        if headers and scrip_id:
-            now_mono = time.monotonic()
-            cached = self._expiry_cache.get(sym)
-            if cached and now_mono - cached[0] < 60.0:
-                return cached[1][:count]
-            try:
-                resp = await self._post_dhan(
-                    DHAN_EXPIRY_LIST_URL,
-                    headers,
-                    {"UnderlyingScrip": scrip_id, "UnderlyingSeg": "IDX_I"},
+        listed = [d for d in await self._fetch_expiry_dates(sym) if not has_expired(d, now_ist)]
+        if listed:
+            cal = {e.expiry_date: e for e in calendar_get_expiries(sym, now_ist, count=16)}
+            spec = get_instrument_spec(sym, now_ist)
+            return [
+                cal.get(d)
+                or ExpiryInfo(
+                    expiry_date=d,
+                    label=f"{d.strftime('%d %b %y')} ({'W' if spec.has_weekly else 'M'})",
+                    is_weekly=spec.has_weekly,
+                    is_monthly=not spec.has_weekly,
+                    dte=(d - now_ist.date()).days,
+                    lot_size=spec.lot_size,
                 )
-                if resp.status_code >= 400:
-                    await self.token_manager.handle_rejection(
-                        resp, data_api=True, http_client=self._http_client
-                    )
-                else:
-                    raw_list = resp.json().get("data") or []
-                    cal = {e.expiry_date: e for e in calendar_get_expiries(sym, now_ist, count=16)}
-                    spec = get_instrument_spec(sym, now_ist)
-                    today = now_ist.date()
-                    out: list[ExpiryInfo] = []
-                    for ds in raw_list:
-                        try:
-                            d = date.fromisoformat(str(ds)[:10])
-                        except ValueError:
-                            continue
-                        if d < today:
-                            continue
-                        if d in cal:
-                            out.append(cal[d])
-                        else:
-                            out.append(
-                                ExpiryInfo(
-                                    expiry_date=d,
-                                    label=f"{d.strftime('%d %b %y')} ({'W' if spec.has_weekly else 'M'})",
-                                    is_weekly=spec.has_weekly,
-                                    is_monthly=not spec.has_weekly,
-                                    dte=(d - today).days,
-                                    lot_size=spec.lot_size,
-                                )
-                            )
-                    if out:
-                        self._expiry_cache[sym] = (now_mono, out)
-                        return out[:count]
-            except (httpx.HTTPError, ValueError):
-                pass
-
+                for d in listed[:count]
+            ]
         return calendar_get_expiries(sym, now_ist, count=count)
 
     async def _last_stored_moment(self, symbol: str) -> datetime | None:
@@ -682,8 +681,10 @@ class DhanLiveMarketProvider:
 
         sym = symbol.upper()
         now_ist, _ = resolve_effective_as_of(as_of)
-        expiries = await self.get_expiries(sym, as_of=now_ist)
-        if expiry is not None and expiry < now_ist.date():
+        # Off hours the prices are the last session's, but its expiry may be over by now.
+        listed_at = now_ist if as_of is not None else datetime.now(IST)
+        expiries = await self.get_expiries(sym, as_of=listed_at)
+        if expiry is not None and expiry < listed_at.date():
             expiry = None  # already expired: move on to the nearest live expiry
         chosen_expiry = expiry or expiries[0].expiry_date
         spec = get_instrument_spec(sym, chosen_expiry)
@@ -693,11 +694,17 @@ class DhanLiveMarketProvider:
             latest_dt = await self._last_stored_moment(sym)
             if self.parquet_provider is not None and latest_dt is not None:
                 try:
-                    return await self.parquet_provider.get_option_chain(sym, expiry=expiry, as_of=latest_dt)
+                    if as_of is not None:
+                        return await self.parquet_provider.get_option_chain(sym, expiry=expiry, as_of=latest_dt)
+                    chain, _ = await self.parquet_provider.get_option_chain(
+                        sym, expiry=chosen_expiry, as_of=latest_dt
+                    )
+                    return chain, expiries
                 except (FileNotFoundError, ValueError):
                     pass
             if self.mock_fallback is not None:
-                return await self.mock_fallback.get_option_chain(sym, expiry=expiry, as_of=as_of)
+                chain, _ = await self.mock_fallback.get_option_chain(sym, expiry=chosen_expiry, as_of=as_of)
+                return chain, expiries
 
             return self._no_prices(sym, chosen_expiry, now_ist), expiries
 
@@ -710,7 +717,8 @@ class DhanLiveMarketProvider:
 
         if spot_tick is None or spot_tick.ltp <= 0:
             if self.mock_fallback is not None:
-                return await self.mock_fallback.get_option_chain(sym, expiry=chosen_expiry, as_of=now_ist)
+                chain, _ = await self.mock_fallback.get_option_chain(sym, expiry=chosen_expiry, as_of=now_ist)
+                return chain, expiries
             return self._no_prices(sym, chosen_expiry, now_ist), expiries
 
         # Live ticks lead; Dhan's option chain covers the strikes that have not ticked yet.
@@ -916,7 +924,7 @@ class DhanLiveMarketProvider:
         from app.services.market_schedule import resolve_effective_as_of
 
         now_ist, _ = resolve_effective_as_of(as_of)
-        chain, _ = await self.get_option_chain(symbol, expiry=chain_expiry, as_of=now_ist)
+        chain, _ = await self.get_option_chain(symbol, expiry=chain_expiry, as_of=as_of)
         if self.token_manager.market_data_ready() and chain.rows:
             # The one place that decides what to stream. Doing it for every chain that is read would
             # drop the open legs' own prices each time, and get them back only a moment later.

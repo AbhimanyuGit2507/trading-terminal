@@ -188,6 +188,12 @@ def _calendar_expiries(symbol: str, today: date, count: int) -> dict[date, bool]
     return out
 
 
+def has_expired(expiry: date, at: datetime) -> bool:
+    """Whether contracts of this expiry have stopped trading at the given moment."""
+    now_ist = to_ist(at)
+    return expiry < now_ist.date() or (expiry == now_ist.date() and now_ist.time() > MARKET_CLOSE_IST)
+
+
 def _listed_expiries(symbol: str, today: date) -> dict[date, bool]:
     if _LISTED_ON is None or today < _LISTED_ON:
         return {}  # replaying the past: today's contract list does not apply
@@ -210,11 +216,10 @@ def get_expiries(
     today = now_ist.date()
     sym = symbol.upper()
     candidates = _listed_expiries(sym, today) or _calendar_expiries(sym, today, count)
-    if now_ist.time() > MARKET_CLOSE_IST:
-        candidates.pop(today, None)
+    live = sorted((d, monthly) for d, monthly in candidates.items() if not has_expired(d, now_ist))
 
     result: list[ExpiryInfo] = []
-    for exp_date, is_monthly in sorted(candidates.items())[:count]:
+    for exp_date, is_monthly in live[:count]:
         result.append(
             ExpiryInfo(
                 expiry_date=exp_date,

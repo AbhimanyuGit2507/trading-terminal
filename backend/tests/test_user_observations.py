@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.core.calendar import IST, future_contract_for, get_expiries
+from app.core.calendar import IST, future_contract_for, get_expiries, shift_to_previous_trading_day
 from app.core.config import Settings
 from app.core.contracts import build_option_contract_id
 from app.db.models import Base
@@ -286,7 +286,8 @@ async def test_live_chain_holds_only_what_dhan_sent(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_positions_and_chain_show_the_same_day_while_dhan_is_off(tmp_path: Path) -> None:
-    day, expiry = datetime(2026, 12, 3, 15, 29), date(2026, 12, 8)
+    last_day = shift_to_previous_trading_day(datetime.now(IST).date() - timedelta(days=1))
+    day, expiry = datetime(last_day.year, last_day.month, last_day.day, 15, 29), _near_expiry()
     bars = [
         HistoricalOptionBar(day, "NIFTY", expiry, 25300.0, kind, px, px, px, px, 100, 100, 0.13, 25260.0, 25280.0)
         for kind, px in (("CE", 142.5), ("PE", 156.3))
