@@ -406,7 +406,8 @@ class IntradayDesk:
         at = datetime.combine(now.date(), clock, IST)
         if req.auto_exit and at <= now + timedelta(minutes=1):
             raise IntradayError(
-                f"The timed exit is set to {_say(clock)}, which has passed. Choose a later time or switch it off."
+                f"The timed exit is set to {_say(clock)}, which has passed or is less than a minute away. Choose a later "
+                "time or switch it off."
             )
         return at
 

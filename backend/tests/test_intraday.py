@@ -340,7 +340,7 @@ async def test_the_same_request_twice_opens_one_trade(room: Room) -> None:
 
 async def test_a_refused_entry_leaves_nothing_to_close(room: Room) -> None:
     room.home.guard.active_execution_mode = "PAPER_LIVE"
-    with pytest.raises(RuntimeError, match="PAPER_LIVE"):
+    with pytest.raises(RuntimeError, match="the app is on Paper"):
         await room.open()
     room.home.guard.active_execution_mode = "DHAN_LIVE"
     room.home.dad.fill = lambda b: {"orderStatus": "REJECTED", "omsErrorDescription": "no margin"}

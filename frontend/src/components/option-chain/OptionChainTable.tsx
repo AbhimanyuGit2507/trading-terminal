@@ -586,7 +586,7 @@ export function OptionChainTable() {
               );
             })()
           ) : (
-            <span className="font-sans text-slate-500">
+            <span className="hidden font-sans text-slate-500 lg:inline">
               Hover strike for instant Bid/Ask &amp; Greeks · Right-click for quick actions
             </span>
           )}

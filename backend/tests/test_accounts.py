@@ -249,7 +249,7 @@ async def test_own_limits_apply_per_account(family: Family) -> None:
     async with family.sessions() as session:
         await family.hub.update(session, mum, BrokerAccountUpdate(max_lots_per_order=2, max_open_lots=5))
     res = await family.send([leg(CE, "SELL")])
-    assert res.accounts[0].status == "PROBLEM" and "cap exceeded" in res.accounts[0].message
+    assert res.accounts[0].status == "PROBLEM" and "your limit of" in res.accounts[0].message
     assert family.dad.net(CE) == -LOT and family.mum.posted == []
 
 

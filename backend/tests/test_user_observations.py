@@ -305,3 +305,33 @@ async def test_positions_and_chain_show_the_same_day_while_dhan_is_off(tmp_path:
 
     assert [q.ltp for q in quotes.values()] == [row.ce_ltp, row.pe_ltp] == [142.5, 156.3]
     assert not any(q.is_live for q in quotes.values())
+
+
+@pytest.mark.asyncio
+async def test_a_past_moment_is_never_answered_with_live_prices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    last_day = shift_to_previous_trading_day(datetime.now(IST).date() - timedelta(days=1))
+    moment, expiry = datetime(last_day.year, last_day.month, last_day.day, 10, 0), _near_expiry()
+    bars = [
+        HistoricalOptionBar(moment, "NIFTY", expiry, 25300.0, kind, px, px, px, px, 100, 100, 0.13, 25260.0, 25280.0)
+        for kind, px in (("CE", 142.5), ("PE", 156.3))
+    ]
+    write_parquet_partitions(tmp_path / "parquet", bars)
+    provider = DhanLiveMarketProvider(
+        DhanTokenManager(),
+        DhanScripMaster(tmp_path / "s.csv"),
+        mock_fallback=None,
+        parquet_provider=ParquetHistoricalProvider(parquet_dir=tmp_path / "parquet"),
+    )
+    call = f"NSE_FNO:NIFTY:{expiry.isoformat()}:25300:CE"
+    monkeypatch.setattr(provider.token_manager, "market_data_ready", lambda: True)
+    provider.ticks["IDX_I:NIFTY:SPOT"] = LiveQuoteCacheEntry(26_000.0, 25_999.0, 26_001.0)
+    provider.ticks[call] = LiveQuoteCacheEntry(700.0, 699.0, 701.0)
+
+    then = moment.replace(tzinfo=IST)
+    chain, _ = await provider.get_option_chain("NIFTY", expiry=expiry, as_of=then)
+    assert (chain.spot, chain.rows[0].ce_ltp) == (25260.0, 142.5)
+    assert (await provider.get_contract_quotes([call], as_of=then))[call].ltp == 142.5
+    unknown, _ = await provider.get_option_chain("NIFTY", as_of=then - timedelta(days=60))
+    assert unknown.spot == 0 and not any(r.ce_ltp for r in unknown.rows)

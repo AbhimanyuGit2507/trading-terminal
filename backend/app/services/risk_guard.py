@@ -115,6 +115,14 @@ def _still_trades(pos: dict[str, Any]) -> bool:
     return expiry.year < 2000 or expiry_settlement_datetime(expiry) > datetime.now(IST)
 
 
+_MODE_NAMES: dict[str, str] = {
+    "SIMULATOR": "Simulator",
+    "PAPER_LIVE": "Paper",
+    "DHAN_SANDBOX": "Sandbox",
+    "DHAN_LIVE": "Live",
+}
+
+
 class RiskGuardService:
     """Enforces pre-trade capital caps, live margin checks, 1s MTM breaker & Kill Switch."""
 
@@ -353,7 +361,7 @@ class RiskGuardService:
             return  # closing a paper position is always allowed
         if self.daily_kill_switch_active:
             raise KillSwitchEngagedError(
-                "Execution blocked: Daily Kill Switch is active. Unlock manually to resume."
+                "New trades are stopped by the kill switch. Unlock it to trade again."
             )
         eval_dt = to_ist(req.as_of) if req.as_of is not None else datetime.now(IST)
         for leg in req.legs:
@@ -365,7 +373,7 @@ class RiskGuardService:
                 )
             if leg.lots > self.max_lots_per_order:
                 raise RiskLimitError(
-                    f"Order lot cap exceeded: leg {contract_name(leg.contract_id)} asks {leg.lots} lots > max_lots_per_order={self.max_lots_per_order}."
+                    f"{contract_name(leg.contract_id)}: {leg.lots} lots is more than your limit of {self.max_lots_per_order} lots per order."
                 )
 
     def arm(self, env: Literal["SANDBOX", "LIVE"]) -> None:
@@ -375,12 +383,13 @@ class RiskGuardService:
     def check_entries_allowed(self, env: Literal["SANDBOX", "LIVE"]) -> None:
         if get_settings().kill_switch_engaged or self.daily_kill_switch_active:
             raise KillSwitchEngagedError(
-                f"Execution blocked: DAILY_KILL_SWITCH_ACTIVE=True ({self.kill_switch_reason or 'Kill switch active'})."
+                f"New trades are stopped ({self.kill_switch_reason or 'kill switch pressed'}). Unlock to trade again."
             )
         expected_mode: ExecutionMode = "DHAN_LIVE" if env == "LIVE" else "DHAN_SANDBOX"
         if self.active_execution_mode != expected_mode:
             raise TradingModeMismatchError(
-                f"Execution blocked: active execution mode is {self.active_execution_mode}, not {expected_mode}."
+                f"This needs {_MODE_NAMES[expected_mode]} mode, but the app is on "
+                f"{_MODE_NAMES[self.active_execution_mode]}. Switch at the top of the page first."
             )
 
     async def validate_pre_trade(
@@ -412,20 +421,20 @@ class RiskGuardService:
                 )
             if leg.lots > self.max_lots_per_order:
                 raise RiskLimitError(
-                    f"Order lot cap exceeded: leg {contract_name(leg.contract_id)} asks {leg.lots} lots > max_lots_per_order={self.max_lots_per_order}."
+                    f"{contract_name(leg.contract_id)}: {leg.lots} lots is more than your limit of {self.max_lots_per_order} lots per order."
                 )
             total_order_lots += leg.lots
 
         existing_open_lots = await self._open_lots(session, env, position_fetcher)
         if existing_open_lots + total_order_lots > self.max_open_lots:
             raise RiskLimitError(
-                f"Open lots cap exceeded: {existing_open_lots} existing + {total_order_lots} new > max_open_lots={self.max_open_lots}."
+                f"{existing_open_lots} lots are open and this adds {total_order_lots}: more than your limit of {self.max_open_lots} open lots."
             )
 
         trades_today = await self.count_trades_today(session, env=env)
         if trades_today >= self.max_daily_trades:
             raise RiskLimitError(
-                f"Daily trade limit reached: {trades_today} >= max_daily_trades={self.max_daily_trades}."
+                f"You have placed {trades_today} trades today, and your limit is {self.max_daily_trades}."
             )
 
         # Verify available Dhan balance before adding risk
@@ -491,8 +500,8 @@ class RiskGuardService:
                 logger.warning("Sandbox returned ₹0 balance; skipping strict margin block.")
                 return
             raise RiskLimitError(
-                f"Insufficient Dhan funds: available ₹{funds.available_balance:,.2f} "
-                f"< required margin ₹{est_margin.total_margin:,.2f}"
+                f"Not enough money at Dhan: ₹{funds.available_balance:,.0f} is available, "
+                f"and this needs about ₹{est_margin.total_margin:,.0f}"
                 f"{'' if est_margin.margin_source == 'dhan_span_api' else ' (our estimate)'}."
             )
         # Last, so that a second person is only asked about an order that can go out.

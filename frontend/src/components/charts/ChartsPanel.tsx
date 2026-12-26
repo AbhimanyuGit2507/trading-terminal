@@ -380,7 +380,7 @@ export function ChartsPanel() {
               type: "line",
               showSymbol: false,
               lineStyle: { color: "#f87171", width: 2 },
-              data: pts.map((p) => p.ce_iv),
+              data: pts.map((p) => p.ce_iv || null),
               ...(atmLabel
                 ? {
                     markLine: {
@@ -408,7 +408,7 @@ export function ChartsPanel() {
               type: "line",
               showSymbol: false,
               lineStyle: { color: "#4ade80", width: 2 },
-              data: pts.map((p) => p.pe_iv),
+              data: pts.map((p) => p.pe_iv || null),
             },
           ],
         },

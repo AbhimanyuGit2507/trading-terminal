@@ -1239,7 +1239,11 @@ class DhanExecutionProvider:
         for position, plan in enumerate(plans):
             if self._halted(is_exit):
                 if not rows:
-                    raise KillSwitchEngagedError("Kill switch was pressed; nothing was sent.")
+                    raise KillSwitchEngagedError(
+                        "The emergency exit is still closing everything, so nothing was sent. Look again in a few seconds."
+                        if is_exit
+                        else "Kill switch was pressed; nothing was sent."
+                    )
                 return finish(position, "Kill switch was pressed; the remaining legs were not sent.")
 
             # Leftover target/stop legs would open a fresh position after the exit.

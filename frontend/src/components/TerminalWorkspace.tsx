@@ -407,7 +407,7 @@ export function TerminalWorkspace() {
         )}
 
         {navMode === "option_chain" && (
-          <div className="h-[88dvh] overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1">
+          <div className="lg:min-h-0 lg:flex-1 lg:overflow-hidden">
             <OptionChainFullPanel />
           </div>
         )}

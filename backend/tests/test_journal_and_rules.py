@@ -210,3 +210,12 @@ def test_replay_does_not_count_blocked_trades_or_know_the_future() -> None:
     assert replay(_rules(max_losses_per_day=1), overlapping)[1] == []
     result = journal.replay_rules(DisciplineRules(pause_after_loss_min=30), trades)
     assert result.net_as_traded == pytest.approx(0) and result.net_with_rules == pytest.approx(20 * LOT)
+
+
+def test_a_quick_new_trade_after_a_loss_is_counted_on_its_own() -> None:
+    """Three losses within two minutes are three losses, or the limit on losses comes too late."""
+    lost = [f for n in range(3) for f in (
+        Fill(_id(25000), "BUY", LOT, 100, _at("10:00") + timedelta(seconds=30 * n), charges=0.0),
+        Fill(_id(25000), "SELL", LOT, 90, _at("10:00") + timedelta(seconds=30 * n + 20), charges=0.0),
+    )]
+    assert [t.net for t in build_trades(lost, {}, NOW)] == [-650.0] * 3

@@ -437,7 +437,7 @@ async def test_kill_pressed_mid_basket_stops_the_rest(desk: Desk) -> None:
 async def test_open_lot_cap_counts_positions_from_earlier_days(desk: Desk) -> None:
     desk.guard.max_open_lots = 5
     desk.dhan.hold(PE, -5 * LOT)
-    with pytest.raises(Exception, match="Open lots cap"):
+    with pytest.raises(Exception, match="limit of 5 open lots"):
         await desk.send([leg(CE, "SELL")])
 
 

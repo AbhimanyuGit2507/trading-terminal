@@ -32,3 +32,18 @@ def test_a_login_copied_from_a_chat_is_cleaned() -> None:
     assert (login.client_id, login.access_token) == ("1000000001", "eyJhbGci.eyJzdWIi.sig")
     with pytest.raises(ValidationError, match="not part of a Dhan login"):
         DhanTokenSaveRequest(client_id="1000000001", access_token="eyJhbGci\u0915.sig")
+
+
+def test_no_made_up_volatility_when_a_price_holds_no_time_value() -> None:
+    from datetime import date
+
+    from app.core.calendar import get_instrument_spec
+    from app.quant.option_rows import SideQuote, option_row
+
+    expiry = date(2026, 12, 29)
+    spec, t = get_instrument_spec("NIFTY", expiry), 1 / 365
+    both = option_row(spec, "NIFTY", expiry, 25600, SideQuote(ltp=400.0), SideQuote(ltp=3.0), 26000.0, t)
+    assert both.ce_iv == both.pe_iv > 5
+    alone = option_row(spec, "NIFTY", expiry, 25600, SideQuote(ltp=400.0), None, 26000.0, t)
+    assert (alone.ce_iv, alone.pe_iv) == (0.0, 0.0)
+    assert alone.ce_delta == pytest.approx(1.0)
