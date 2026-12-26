@@ -20,7 +20,6 @@ export function BacktestPanel() {
   const activeDrawer = useUiStore((s) => s.activeDrawer);
   const { symbol } = request;
 
-  const [dates, setStoredDates] = useState<string[] | null>(null);
   const [stored, setStored] = useState("checking…");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +30,6 @@ export function BacktestPanel() {
     getAvailableSimulatorDates(symbol)
       .then((res) => {
         if (gone) return;
-        setStoredDates(res.dates);
         setStored(res.min_date && res.max_date ? `${res.dates.length} days, ${res.min_date} to ${res.max_date}` : "none yet");
         const lab = useLabStore.getState();
         if (!lab.datesChosen && res.min_date && res.max_date) lab.setDates(res.min_date, res.max_date, false);
@@ -46,8 +44,13 @@ export function BacktestPanel() {
 
   const test = async () => {
     const { from_date, to_date } = request;
+    setRunning(true);
+    setError(null);
+    // Asked again here: the page may still be waiting for the first answer, or have it for another index.
+    const dates = await getAvailableSimulatorDates(symbol).then((res) => res.dates, () => null);
     // Run on the stored days in the range; only ask to download when there are none at all.
     if (dates && !dates.some((d) => d >= from_date && d <= to_date)) {
+      setRunning(false);
       openIngestPrompt({
         symbol,
         fromDate: from_date,
@@ -56,8 +59,6 @@ export function BacktestPanel() {
       });
       return;
     }
-    setRunning(true);
-    setError(null);
     try {
       setResult(await runBacktest(request), request);
     } catch (err) {

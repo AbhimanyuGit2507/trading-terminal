@@ -260,6 +260,10 @@ const MIN_TRADES = 30;
 /** How far one backtest can be trusted. */
 export function backtestVerdict(res: BacktestRunResponse): Verdict {
   const { trades, total_pnl: total } = res;
+  if (trades.length === 0 && res.days_tested === 0) {
+    const detail = "No day in these dates could be tested. Check that prices are stored for them, and that your rules don't leave out every day.";
+    return { tone: "caution", title: "Nothing was tested", detail };
+  }
   if (trades.length === 0) {
     return { tone: "caution", title: "No trades", detail: "The rules never led to a trade in these dates." };
   }

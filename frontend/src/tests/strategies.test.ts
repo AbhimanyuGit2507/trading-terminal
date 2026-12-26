@@ -55,7 +55,8 @@ describe("backtest verdict", () => {
   it("calls a result good only when every check passes", () => {
     expect(backtestVerdict(result(steady)).tone).toBe("good");
     expect(backtestVerdict(result(steady.map((v) => -v))).tone).toBe("bad");
-    expect(backtestVerdict(result([])).title).toBe("No trades");
+    expect(backtestVerdict({ ...result([]), days_tested: 5 }).title).toBe("No trades");
+    expect(backtestVerdict({ ...result([]), days_tested: 0 }).title).toBe("Nothing was tested");
     expect(backtestVerdict(result(steady, -5)).detail).toMatch(/1% more slippage/);
     expect(backtestVerdict(result([100, 100])).detail).toMatch(/^2 trades are too few/);
     expect(backtestVerdict(result([...steady.map(() => 100), ...Array(30).fill(-10)])).detail).toMatch(/latest third/);
