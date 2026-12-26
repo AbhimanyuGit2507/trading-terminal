@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.calendar import IST, get_instrument_spec, to_ist
 from app.core.config import get_settings
-from app.core.contracts import parse_contract_id
+from app.core.contracts import contract_name, parse_contract_id
 from app.core.network import create_dhan_httpx_client
 from app.core.security import redact_secrets
 from app.db.models import LiveOrderModel, RiskConfigModel
@@ -399,7 +399,12 @@ class RiskGuardService:
                 ref_spot = chain.spot
             spec = get_instrument_spec(pcid.symbol, pcid.expiry or eval_dt)
             q = quotes.get(leg.contract_id)
-            ltp = float(leg.limit_price) if leg.limit_price is not None else (q.ltp if q else 100.0)
+            if q is None and leg.limit_price is None:
+                raise RiskLimitError(
+                    f"No price is available for {contract_name(leg.contract_id)}, so the margin can't be "
+                    "checked. Enter a limit price yourself, or wait until prices are back."
+                )
+            ltp = float(leg.limit_price) if leg.limit_price is not None else q.ltp
             iv = (q.iv / 100.0) if (q and q.iv > 0) else 0.14
             exch = pcid.exchange if pcid.exchange in ("NSE_FNO", "BSE_FNO") else spec.exchange
             payoff_legs.append(
@@ -414,14 +419,17 @@ class RiskGuardService:
                     lot_size=spec.lot_size,
                     entry_price=ltp,
                     entry_iv=iv,
-                    forward_at_base=chain.forward_price if chain.forward_price > 0 else ref_spot,
+                    forward_at_base=chain.forward_price or ref_spot or pcid.strike or ltp,
                     exchange=exch,  # type: ignore[arg-type]
                 )
             )
 
-        effective_spot = ref_spot if ref_spot > 0 else 25000.0
+        if ref_spot <= 0:
+            # Prices are off but a limit price was typed. Dhan works out the margin itself; the level
+            # only sizes our own stand-in for it, and the strike is close enough for that.
+            ref_spot = payoff_legs[0].strike or payoff_legs[0].entry_price
         est_margin = await self._margin.estimate_margin(
-            legs=payoff_legs, spot=effective_spot, as_of=eval_dt
+            legs=payoff_legs, spot=ref_spot, as_of=eval_dt
         )
         try:
             funds = await fund_fetcher(env)

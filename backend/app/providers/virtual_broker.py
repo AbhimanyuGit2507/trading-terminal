@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.calendar import IST, get_instrument_spec, round_to_tick, to_ist
 from app.core.config import get_settings
-from app.core.contracts import parse_contract_id
+from app.core.contracts import contract_name, parse_contract_id
 from app.db.models import VirtualOrderModel
 from app.providers.base import MarketDataProvider
 from app.schemas.domain import (
@@ -103,7 +103,7 @@ class VirtualSimulatorBroker:
 
             if instr.limit_price is not None:
                 raw_px = float(instr.limit_price)
-            elif instr.contract_id in quotes:
+            elif instr.contract_id in quotes and quotes[instr.contract_id].ltp > 0:
                 q = quotes[instr.contract_id]
                 if req.trading_mode == "PAPER_LIVE":
                     # Fill at live Bid/Ask (Ask for BUY, Bid for SELL) with LTP fallback
@@ -111,7 +111,10 @@ class VirtualSimulatorBroker:
                 else:
                     raw_px = q.ltp
             else:
-                raise ValueError(f"Unable to resolve market quote for contract {instr.contract_id}")
+                raise ValueError(
+                    f"No price is available for {contract_name(instr.contract_id)} right now, so nothing was "
+                    "traded. Try again when prices are back, or enter a price yourself."
+                )
 
             if req.action == "SETTLED_AT_EXPIRY" and raw_px <= 0.0:
                 snapped_px = Decimal("0.00")

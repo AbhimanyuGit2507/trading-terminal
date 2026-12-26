@@ -8,7 +8,7 @@ Scores out of 10, by judgement, against that goal.
 
 | Area | Before | Now | What still holds it back |
 |---|---|---|---|
-| Strategy builder and simulator | 6 | 8 | Far expiries use estimated prices until real history is downloaded |
+| Strategy builder and simulator | 6 | 8 | Only recorded prices: strikes and expiries without stored history show no price |
 | Backtester | 4 | 8.5 | Only as good as the minute prices downloaded so far |
 | Live Dhan orders | 3 | 6.5 | Not yet proven on a real account |
 | Safety (loss limit, kill switch, stops) | 3 | 7 | Works only while the server is awake |
@@ -34,7 +34,7 @@ These could only be tested against a simulated Dhan, so the first live test is t
 - A leg is a plan, being sent, or placed. Only confirmed fills make it placed, at the price Dhan reports.
 - An order whose answer was lost is looked up, never sent again.
 - Exits go where the leg was opened (Paper, Sandbox or Live), whatever the screen is set to.
-- Stops, targets and loss limits ignore estimated and replayed prices.
+- Every price shown was quoted by Dhan or recorded from the market. Without one, the screen shows `--` and says why, nothing can be traded at it, and loss limits pause.
 - The kill switch only says "closed" once Dhan shows no positions and no order that could still fill. If not, it keeps trying, even after a server restart.
 - The loss limit keeps working if the database is down.
 - A backtest day with missing prices is skipped and counted, never half traded.

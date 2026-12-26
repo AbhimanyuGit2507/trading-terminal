@@ -20,13 +20,13 @@ from app.core.calendar import (
     MARKET_OPEN_IST,
     ExpiryInfo,
     expiry_settlement_datetime,
+    future_contract_for,
     get_expiries,
     get_instrument_spec,
     is_trading_day,
     to_ist,
 )
 from app.core.config import get_settings
-from app.core.contracts import build_future_contract_id
 from app.db.session import AsyncSessionLocal, get_db_session
 from app.providers.base import MarketDataProvider
 from app.providers.dhan_ws import DhanLiveMarketProvider
@@ -54,6 +54,7 @@ from app.schemas.domain import (
     StrategyLegSchema,
 )
 from app.services.dhan_auth import DhanTokenManager
+from app.services.eod_history import load_index_closes
 from app.services.historical_ingestor import DhanRollingOptionIngestor
 from app.services.parquet_persistence import save_parquet_dir_to_db
 
@@ -173,7 +174,7 @@ class NoHistoryProvider:
             atm_strike=0.0,
             lot_size=spec.lot_size,
             strike_step=spec.strike_step,
-            futures_contract_id=build_future_contract_id(spec.exchange, symbol, chosen),
+            futures_contract_id=future_contract_for(symbol, chosen),
             rows=[],
         )
         return chain, expiries
@@ -191,6 +192,14 @@ def _replay_fallback(provider: MarketDataProvider) -> MarketDataProvider:
     return provider
 
 
+def _expiry_close(hist_provider: ParquetHistoricalProvider, symbol: str, day: date) -> float:
+    """The index level an expiry settles at: recorded minutes first, then NSE's daily close."""
+    close = hist_provider.index_close(symbol, day)
+    if close is None and symbol == "NIFTY":
+        close = next((spot for d, spot, _ in load_index_closes(hist_provider.parquet_dir) if d == day), None)
+    return float(close or 0.0)
+
+
 async def _settle_expired_legs(
     session: AsyncSession,
     symbol: IndexSymbol,
@@ -198,7 +207,6 @@ async def _settle_expired_legs(
     open_legs: list[StrategyLegSchema],
     hist_provider: ParquetHistoricalProvider,
     mock_provider: MarketDataProvider,
-    fallback_spot: float,
     dry_run: bool = False,
 ) -> tuple[list[SettledLegEventSchema], Decimal]:
     """Settle every open leg whose 15:30 IST expiry is at or before the new simulator time.
@@ -217,11 +225,10 @@ async def _settle_expired_legs(
             continue
         key = (leg.symbol, leg.expiry)
         if key not in spot_cache:
-            close = await asyncio.to_thread(hist_provider.index_close, leg.symbol, leg.expiry)
-            spot_cache[key] = close or fallback_spot
+            spot_cache[key] = await asyncio.to_thread(_expiry_close, hist_provider, leg.symbol, leg.expiry)
         settle_spot = spot_cache[key]
         if settle_spot <= 0.0:
-            continue
+            continue  # no closing level is stored for that day: the leg stays open, not guessed
         if leg.option_type == "CE":
             settle_px = max(settle_spot - float(leg.strike or settle_spot), 0.0)
         elif leg.option_type == "PE":
@@ -350,7 +357,6 @@ async def _load_snapshot_and_quotes(
         lot_size=chain.lot_size,
         strike_step=chain.strike_step,
         futures_contract_id=chain.futures_contract_id,
-        data_quality=chain.data_quality,  # type: ignore[arg-type]
         day_open=summary.day_open,
         spot_change=summary.spot_change,
         spot_change_pct=summary.spot_change_pct,
@@ -393,7 +399,7 @@ async def get_available_dates(
             expiry_dates=[],
             min_date=None,
             max_date=None,
-            data_source="mock_fallback",
+            data_source="none",
         )
 
     expiry_dates: list[date] = []
@@ -454,7 +460,6 @@ async def jump_simulator(
         open_legs=req.open_legs,
         hist_provider=hist_provider,
         mock_provider=_replay_fallback(mock_provider),
-        fallback_spot=snap.spot,
     )
 
     return SimulatorStepResponse(
@@ -521,7 +526,6 @@ async def step_simulator(
         open_legs=req.open_legs,
         hist_provider=hist_provider,
         mock_provider=_replay_fallback(mock_provider),
-        fallback_spot=snap.spot,
         dry_run=req.dry_run,
     )
 

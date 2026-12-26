@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from app.core.contracts import ExchangeSegment
+from app.core.contracts import ExchangeSegment, build_future_contract_id
 
 IST = ZoneInfo("Asia/Kolkata")
 MARKET_OPEN_IST = time(9, 15)
@@ -226,6 +226,12 @@ def get_expiries(
             )
         )
     return result
+
+
+def future_contract_for(symbol: str, expiry: date) -> str:
+    """The future that trades beside this option expiry. Futures expire monthly, options weekly."""
+    monthly = next((e.expiry_date for e in get_expiries(symbol, expiry) if e.is_monthly), expiry)
+    return build_future_contract_id(get_instrument_spec(symbol, monthly).exchange, symbol, monthly)
 
 
 def expiry_settlement_datetime(expiry_date: date) -> datetime:

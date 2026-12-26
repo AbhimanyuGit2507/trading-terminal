@@ -6,6 +6,7 @@ import {
 } from "@/lib/api/client";
 import type { IndexSymbol, SimulatorStepResponse, SimulatorStepSize } from "@/lib/api/types";
 import { getIstDateStr, shiftIstDateStr } from "@/lib/format";
+import { legLabel } from "@/lib/orders/book";
 import { useMarketStore } from "./marketStore";
 import { getEffectiveLegs, useStrategyStore } from "./strategyStore";
 import { useUiStore } from "./uiStore";
@@ -27,6 +28,28 @@ function buildStepCacheKey(
   activeContracts: string[]
 ): string {
   return `${symbol}|${chainExpiry}|${curIso}|${step}|${activeContracts.join(",")}`;
+}
+
+/** Put one replay moment on screen. Prices of the moment before must not live on in it. */
+function showMoment(res: SimulatorStepResponse): void {
+  const market = useMarketStore.getState();
+  const strategy = useStrategyStore.getState();
+  market.setSnapshot(res.chain);
+  useMarketStore.setState({ activeLegQuotes: res.leg_quotes ?? {} });
+  if (res.settled_legs && res.settled_legs.length > 0) {
+    strategy.applySettledLegs(res.settled_legs, Number(res.realized_pnl_delta ?? 0));
+  }
+  const today = getIstDateStr(res.new_as_of);
+  const closed = Date.parse(res.new_as_of) >= Date.parse(`${today}T15:30:00+05:30`);
+  const stuck = useStrategyStore
+    .getState()
+    .legs.filter((l) => l.status === "OPEN" && (l.expiry < today || (closed && l.expiry === today)));
+  if (stuck.length > 0) {
+    strategy.setLastExecutionNotice(
+      `${stuck.map(legLabel).join(", ")} expired, but the closing price is not stored, so it can't be settled. Exit it at a price you enter, or remove it.`,
+      "err"
+    );
+  }
 }
 
 export function clearSimulatorPrefetchCache(): void {
@@ -233,13 +256,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
         open_legs: effectiveLegs,
       });
       if (seq !== _requestSeq || get().mode !== "simulator") return;
-      market.setSnapshot(res.chain);
-      if (res.leg_quotes) {
-        market.mergeActiveLegQuotes(res.leg_quotes);
-      }
-      if (res.settled_legs && res.settled_legs.length > 0) {
-        strategy.applySettledLegs(res.settled_legs, Number(res.realized_pnl_delta ?? 0));
-      }
+      showMoment(res);
       set({
         simDatetimeIso: res.new_as_of,
         dataSource: res.data_source,
@@ -308,13 +325,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
             });
       if (seq !== _requestSeq) return;
       _stepPrefetchCache.delete(cacheKey);
-      market.setSnapshot(res.chain);
-      if (res.leg_quotes) {
-        market.mergeActiveLegQuotes(res.leg_quotes);
-      }
-      if (res.settled_legs && res.settled_legs.length > 0) {
-        strategy.applySettledLegs(res.settled_legs, Number(res.realized_pnl_delta ?? 0));
-      }
+      showMoment(res);
       const shouldPause =
         Boolean(res.end_of_data) || (res.settled_legs?.length ?? 0) > 0;
       set((s) => ({

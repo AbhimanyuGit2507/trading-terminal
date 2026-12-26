@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     # Historical Parquet Cache & DhanHQ v2 Live Market Feed
     parquet_data_dir: str = str(_ROOT_DIR / "data" / "parquet")
     scrip_master_cache_path: str = str(_ROOT_DIR / "data" / "cache" / "dhan_scrip_master.csv")
+    # "mock" makes up prices for tests and local development. Production refuses it.
     market_data_source: Literal["auto", "dhan", "mock"] = "auto"
     dhan_client_id: str = ""
     dhan_access_token: str = ""
@@ -73,6 +74,12 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
         "https://tradefastly.vercel.app",
     ]
+
+    @model_validator(mode="after")
+    def _no_made_up_prices_in_production(self) -> "Settings":
+        if self.environment == "production" and self.market_data_source == "mock":
+            self.market_data_source = "auto"
+        return self
 
     @field_validator("cors_origins", mode="before")
     @classmethod

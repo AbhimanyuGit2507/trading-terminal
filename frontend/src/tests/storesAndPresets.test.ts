@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { OptionChainSnapshot } from "@/lib/api/types";
+import type { LegQuote, OptionChainSnapshot } from "@/lib/api/types";
 import { buildPresetLegs } from "@/lib/presets";
+import { priceNotice } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 
 function makeMockChain(expiry: string, basePrice = 150): OptionChainSnapshot {
-  const strikes = [24150, 24200, 24250, 24300, 24350, 24400, 24450, 24500, 24550, 24600, 24650];
+  const strikes = [24100, 24150, 24200, 24250, 24300, 24350, 24400, 24450, 24500, 24550, 24600, 24650];
   return {
     feed_status: "MOCK_FALLBACK",
-    data_quality: "REAL",
     symbol: "NIFTY",
     exchange: "NSE_FNO",
     expiry,
@@ -76,7 +76,6 @@ function makeMockChain(expiry: string, basePrice = 150): OptionChainSnapshot {
       pe_vega: 14,
       pe_oi: 1400000,
       pe_oi_change: 18000,
-      is_modelled: false,
     })),
   };
 }
@@ -104,6 +103,54 @@ describe("Presets and Multi-Expiry Zustand Store", () => {
     expect(calendar[1].expiry).toBe("2026-12-29");
     expect(calendar[1].side).toBe("BUY");
     expect(calendar[1].entry_price).toBe(390);
+  });
+
+  it("builds no preset at all when one of its strikes has no price", () => {
+    const chain = makeMockChain("2026-12-01", 150);
+    chain.rows = chain.rows.filter((r) => r.strike !== 24600);
+    expect(buildPresetLegs("iron_condor", chain)).toEqual([]);
+    expect(buildPresetLegs("short_strangle", chain).map((l) => l.strike)).toEqual([24450, 24250]);
+    chain.rows = chain.rows.map((r) => (r.strike === 24350 ? { ...r, pe_ltp: 0 } : r));
+    expect(buildPresetLegs("short_straddle", chain)).toEqual([]);
+    expect(buildPresetLegs("calendar_spread", chain, null)).toEqual([]);
+  });
+
+  it("drops what no longer has a price and never averages with a missing side", () => {
+    const market = useMarketStore.getState();
+    const chain = makeMockChain("2026-12-01", 150);
+    const atm = chain.rows.find((r) => r.strike === 24350)!;
+    const gone = chain.rows[0].ce_contract_id;
+    market.setSnapshot(chain);
+    useMarketStore.setState({
+      activeLegQuotes: Object.fromEntries(
+        [gone, atm.ce_contract_id, atm.pe_contract_id].map((id) => [id, { ltp: 150, is_live: true } as LegQuote])
+      ),
+    });
+    market.applyTickFrame({
+      type: "tick", feed_status: "LIVE_DHAN", symbol: "NIFTY", chain_expiry: "2026-12-01",
+      as_of: "2026-11-25T10:01:00+05:30", spot: 24365, futures_price: 0, forward_price: 24387, india_vix: 0,
+      atm_strike: 24350, chain_deltas: [{ ...atm, ce_ltp: 160, ce_iv: 14, pe_ltp: 0, pe_iv: 0 }], leg_quotes: {}, message: null,
+    });
+    const now = useMarketStore.getState();
+    expect(now.strikes).toEqual([24350]);
+    expect([now.atmIv, now.straddlePremium, now.futuresPrice, now.indiaVix]).toEqual([14, 0, 0, 0]);
+    expect(now.activeLegQuotes[atm.ce_contract_id]).toMatchObject({ ltp: 160, is_live: true });
+    expect(now.activeLegQuotes[atm.pe_contract_id]).toBeUndefined();
+    expect(now.activeLegQuotes[gone]).toMatchObject({ ltp: 150, is_live: false });
+    market.replaceLegQuotes([gone], {});
+    expect(useMarketStore.getState().activeLegQuotes[gone]).toBeUndefined();
+  });
+
+  it("says why there are no live prices, and stays quiet when there are", () => {
+    const at = { asOf: "2026-12-24T15:29:00+05:30", replay: false, symbol: "NIFTY" };
+    expect(priceNotice({ ...at, feed: "LIVE_DHAN", hasPrices: true })).toBeNull();
+    expect(priceNotice({ ...at, feed: "DISCONNECTED", hasPrices: false })).toMatchObject({
+      title: "No market prices right now.", action: "dhan", detail: "Dhan is not connected, so there are no live prices.",
+    });
+    expect(priceNotice({ ...at, feed: "TOKEN_EXPIRED", hasPrices: true })?.title).toContain("Not live");
+    expect(priceNotice({ ...at, feed: "LIVE_DHAN", hasPrices: false })?.action).toBeNull();
+    expect(priceNotice({ ...at, replay: true, feed: "DISCONNECTED", hasPrices: true })).toBeNull();
+    expect(priceNotice({ ...at, replay: true, feed: "DISCONNECTED", hasPrices: false })?.action).toBe("download");
   });
 
   it("preserves activeLegQuotes across non-viewed expiries on WS tick frames", () => {
@@ -135,7 +182,6 @@ describe("Presets and Multi-Expiry Zustand Store", () => {
     market.applyTickFrame({
       type: "tick",
       feed_status: "MOCK_FALLBACK",
-      data_quality: "REAL",
       symbol: "NIFTY",
       chain_expiry: "2026-12-01",
       as_of: "2026-11-25T10:01:00+05:30",

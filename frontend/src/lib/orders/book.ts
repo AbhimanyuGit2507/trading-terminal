@@ -7,6 +7,7 @@ import type {
   StrategyLeg,
   TradingMode,
 } from "@/lib/api/types";
+import { isPriced } from "@/lib/prices";
 
 /**
  * A leg is one of three things:
@@ -138,10 +139,9 @@ export function buildExitRequest(legs: StrategyLeg[], ctx: ExitContext): BatchOr
       lots: l.pending_lots ?? l.lots,
       lot_size: l.lot_size,
       product_type: l.product_type ?? ctx.productType,
-      // Without a price, the server uses the newest live quote instead of ours.
+      // Without a price, the server uses its newest quote, or refuses if there is none.
       limit_price:
-        typed ??
-        (ctx.mode === "SIMULATOR" ? (ctx.quotes[l.contract_id]?.ltp ?? l.entry_price) : null),
+        typed ?? (ctx.mode === "SIMULATOR" ? ctx.quotes[l.contract_id]?.ltp || null : null),
       entry_price: l.entry_price,
     })),
   };
@@ -323,6 +323,8 @@ export interface BookPnl {
   total: number;
   /** P&L the loss limit watches: only Dhan legs count once any leg is at Dhan. */
   guarded: number;
+  /** Counted legs that have no price now. Their profit or loss is unknown and not in the totals. */
+  unpriced: number;
 }
 
 export function bookPnl(
@@ -334,8 +336,14 @@ export function bookPnl(
   const atDhan = open.some((l) => isDhanMode(l.placed_mode));
   let unrealized = 0;
   let guarded = 0;
+  let unpriced = 0;
   for (const leg of open) {
-    const pnl = legPnl(leg, quotes[leg.contract_id]?.ltp ?? leg.entry_price);
+    const price = quotes[leg.contract_id]?.ltp;
+    if (!isPriced(price)) {
+      if (leg.enabled || leg.placed_mode) unpriced++;
+      continue;
+    }
+    const pnl = legPnl(leg, price);
     if (leg.enabled || leg.placed_mode) unrealized += pnl;
     if (atDhan ? isDhanMode(leg.placed_mode) : leg.enabled || leg.placed_mode) guarded += pnl;
   }
@@ -343,5 +351,17 @@ export function bookPnl(
     unrealized: round2(unrealized),
     total: round2(unrealized + realized),
     guarded: round2(guarded + realized),
+    unpriced,
   };
+}
+
+/** The loss limit and target need every leg's price: a missing one could hide a loss. */
+export function guardsAreBlind(legs: StrategyLeg[], quotes: Record<string, LegQuote>): boolean {
+  return legs.some((l) => {
+    if (l.status !== "OPEN" || !(l.enabled || l.placed_mode)) return false;
+    const quote = quotes[l.contract_id];
+    // Recorded or old prices must never close a position that was opened at live prices.
+    const needsLive = isDhanMode(l.placed_mode) || l.placed_mode === "PAPER_LIVE";
+    return !isPriced(quote?.ltp) || (needsLive && !quote?.is_live);
+  });
 }

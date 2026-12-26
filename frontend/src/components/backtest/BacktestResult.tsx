@@ -110,7 +110,7 @@ export function EquityChart({ points: pts }: { points: BacktestEquityPoint[] }) 
 
 function downloadCsv(result: BacktestRunResponse) {
   const header =
-    "Entry date,Entry time,Exit date,Exit time,Expiry,Spot entry,Spot exit,Gross P&L,Charges,Net P&L,Reason,Estimated prices,Legs";
+    "Entry date,Entry time,Exit date,Exit time,Expiry,Spot entry,Spot exit,Gross P&L,Charges,Net P&L,Reason,Price older than a minute,Legs";
   const rows = result.trades.map((t) =>
     [
       t.trade_date,
@@ -124,7 +124,7 @@ function downloadCsv(result: BacktestRunResponse) {
       t.charges,
       t.net_pnl,
       t.exit_reason,
-      t.estimated ? "yes" : "no",
+      t.old_price ? "yes" : "no",
       t.legs_summary,
     ]
       .map((v) => `"${String(v).replaceAll('"', '""')}"`)
@@ -200,12 +200,12 @@ export function BacktestResult({ result }: { result: BacktestRunResponse }) {
                         {t.exit_date && t.exit_date !== t.trade_date ? `${t.exit_date} ` : ""}
                         {t.exit_time}
                       </span>
-                      {t.estimated && (
+                      {t.old_price && (
                         <span
-                          title="Some prices in this trade were calculated, not recorded"
+                          title="Nobody traded this option in the exact minute, so the last real price before it was used"
                           className="ml-1 rounded bg-amber-500/15 px-1 font-sans text-[9px] text-amber-300"
                         >
-                          estimated
+                          earlier price
                         </span>
                       )}
                     </td>

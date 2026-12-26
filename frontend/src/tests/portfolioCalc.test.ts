@@ -102,7 +102,7 @@ describe("portfolioCalc", () => {
     expect(m.openLegs[1].ivPct).toBeCloseTo(13.8, 4);
     expect(m.realizedPnl).toBe(500);
     expect(m.totalPnl).toBe(3100);
-    expect(m.liveQuoteCount).toBe(2);
+    expect(m.pricedCount).toBe(2);
     expect(m.isActive).toBe(true);
     // Net Delta: (-65 * 0.52) + (-65 * -0.48) = -33.8 + 31.2 = -2.6
     expect(m.netDelta).toBeCloseTo(-2.6, 5);
@@ -110,7 +110,7 @@ describe("portfolioCalc", () => {
     expect(m.netTheta).toBeCloseTo(1495, 5);
   });
 
-  it("falls back to entry_price when quote is missing and aggregates included strategies only", () => {
+  it("leaves legs without a price out, counts them, and aggregates included strategies only", () => {
     const s1 = makeStrategy({ id: "s1", realized_pnl: "1000" });
     const s2 = makeStrategy({ id: "s2", legs: [], realized_pnl: "-250" });
 
@@ -118,12 +118,14 @@ describe("portfolioCalc", () => {
     const r2 = evaluateStrategyPortfolio(s2, {});
 
     expect(r1.unrealizedPnl).toBe(0);
-    expect(r1.liveQuoteCount).toBe(0);
+    expect(r1.pricedCount).toBe(0);
+    expect(r1.openLegs[0]).toMatchObject({ hasPrice: false, ltp: 0, ivPct: 0 });
     expect(r2.isActive).toBe(false);
 
     const allSummary = summarizePortfolio([r1, r2], null);
     expect(allSummary.totalStrategies).toBe(2);
     expect(allSummary.activeStrategies).toBe(1);
+    expect(allSummary.unpricedCount).toBe(2);
     expect(allSummary.totalPnl).toBe(750);
 
     const onlyS1 = summarizePortfolio([r1, r2], new Set(["s1"]));

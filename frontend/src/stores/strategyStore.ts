@@ -28,6 +28,8 @@ import {
   type BookChange,
   applyResult,
   bookPnl,
+  legLabel,
+  guardsAreBlind,
   buildExitRequest,
   getEffectiveLegs,
   holdsDhanWork,
@@ -40,6 +42,7 @@ import {
   round2,
   touchedExit,
 } from "@/lib/orders/book";
+import { isPriced, noPriceText } from "@/lib/prices";
 import { quoteIvToDecimal } from "@/lib/quant";
 import { useMarketStore } from "./marketStore";
 import { useRiskStore } from "./riskStore";
@@ -506,13 +509,7 @@ export const useStrategyStore = create<StrategyState>()(
       const cur = get();
       if (cur.isExecuting || cur.legs.length === 0) return;
       const quotes = useMarketStore.getState().activeLegQuotes;
-      // Modelled or stale prices must never close a position that was opened at live prices.
-      const blind = cur.legs.some(
-        (l) =>
-          (isDhanMode(l.placed_mode) || l.placed_mode === "PAPER_LIVE") &&
-          !quotes[l.contract_id]?.is_live
-      );
-      if (blind) return;
+      if (guardsAreBlind(cur.legs, quotes)) return;
       const pnl = bookPnl(
         getEffectiveLegs(cur.legs, cur.lotMultiplier),
         cur.realizedPnl,
@@ -617,6 +614,10 @@ export const useStrategyStore = create<StrategyState>()(
     },
 
     addLeg: (rawLeg) => {
+      if (!isPriced(rawLeg.entry_price)) {
+        get().setLastExecutionNotice(`${noPriceText(legLabel(rawLeg))} It was not added.`, "err");
+        return;
+      }
       const leg: StrategyLeg = { ...rawLeg, entry_time: rawLeg.entry_time ?? nowIso() };
       let shouldRefreshQuote = true;
       set((state) => {
@@ -901,7 +902,7 @@ export const useStrategyStore = create<StrategyState>()(
                 opts?.limitPrices?.[l.leg_id] ??
                 // Replay fills at the price on screen; live paper fills at the real bid or ask.
                 (mode === "SIMULATOR"
-                  ? (market.activeLegQuotes[l.contract_id]?.ltp ?? l.entry_price)
+                  ? market.activeLegQuotes[l.contract_id]?.ltp || null
                   : null);
               return {
                 leg_id: l.leg_id,

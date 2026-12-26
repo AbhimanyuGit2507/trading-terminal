@@ -63,8 +63,6 @@ def previous_trading_day(day: date) -> date:
 def chain_prices(chain: MockChainData) -> dict[tuple[float, str], float]:
     prices: dict[tuple[float, str], float] = {}
     for row in chain.rows:
-        if row.is_modelled:
-            continue
         if row.ce_ltp > 0:
             prices[(row.strike, "CE")] = row.ce_ltp
         if row.pe_ltp > 0:

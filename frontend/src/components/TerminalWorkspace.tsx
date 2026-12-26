@@ -25,6 +25,7 @@ import { PayoffPanel } from "@/components/payoff/PayoffPanel";
 import { PortfolioPanel } from "@/components/portfolio/PortfolioPanel";
 import { SimulatorBar } from "@/components/simulator/SimulatorBar";
 import { MarketContextStrip } from "@/components/topbar/MarketContextStrip";
+import { PriceStatus } from "@/components/topbar/PriceStatus";
 import { TopBar } from "@/components/topbar/TopBar";
 import { getDhanStatus, getInstruments } from "@/lib/api/client";
 import { installGlobalUiErrorHooks } from "@/lib/devLogger";
@@ -323,12 +324,13 @@ export function TerminalWorkspace() {
         <TopBar />
         <SimulatorBar />
         <MarketContextStrip />
+        <PriceStatus />
       </div>
 
       <main className="flex shrink-0 flex-col lg:min-h-0 lg:flex-1 lg:overflow-hidden">
         {error && (
           <div className="shrink-0 border-b border-rose-500/40 bg-rose-950/40 px-3 py-1 text-[11px] text-rose-200">
-            Backend connection error: {error}
+            Prices could not be loaded: {error}
           </div>
         )}
 

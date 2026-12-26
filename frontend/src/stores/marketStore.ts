@@ -3,7 +3,6 @@ import { subscribeWithSelector } from "zustand/middleware";
 import { getBatchQuotes, getMarketSchedule, getOptionChain } from "@/lib/api/client";
 import type { WsConnectionStatus } from "@/lib/api/wsClient";
 import type {
-  DataQuality,
   DhanStatusResponse,
   ExchangeSegment,
   ExpiryInfo,
@@ -16,6 +15,7 @@ import type {
   OptionChainSnapshot,
   WsTickFrame,
 } from "@/lib/api/types";
+import { isPriced } from "@/lib/prices";
 
 export interface MarketState {
   instruments: InstrumentSpec[];
@@ -51,8 +51,6 @@ export interface MarketState {
   /** Multi-expiry quote cache so Calendar/Diagonal legs stay live across expiry switches */
   activeLegQuotes: Record<string, LegQuote>;
   feedStatus: FeedStatus;
-  /** REAL, or how much of the chain is model-priced rather than traded. */
-  dataQuality: DataQuality;
   dhanStatus: DhanStatusResponse | null;
   marketSchedule: MarketScheduleResponse | null;
   wsStatus: WsConnectionStatus;
@@ -67,6 +65,8 @@ export interface MarketState {
   setSnapshot: (snapshot: OptionChainSnapshot) => void;
   applyTickFrame: (frame: WsTickFrame) => void;
   mergeActiveLegQuotes: (quotes: Record<string, LegQuote>) => void;
+  /** Take the server's answer for these contracts. One it left out has no price. */
+  replaceLegQuotes: (asked: string[], quotes: Record<string, LegQuote>) => void;
   loadChain: (symbol: IndexSymbol, expiry?: string, asOf?: string) => Promise<OptionChainSnapshot>;
   refreshActiveLegQuotes: (contractIds: string[], asOf?: string) => Promise<void>;
   /** Forget every leg price. Needed when moving between live prices and a replay. */
@@ -116,8 +116,38 @@ function rowQuote(
     vega: call ? row.ce_vega : row.pe_vega,
     forward_price: forward,
     updated_at: at,
-    // Real orders are only ever judged on live prices, never on modelled ones.
-    is_live: feed === "LIVE_DHAN" && !row.is_modelled,
+    // Real orders are only ever judged on live prices, never on recorded ones.
+    is_live: feed === "LIVE_DHAN",
+  };
+}
+
+/** Bring the known quotes in line with the chain on screen. An option without a price has no quote. */
+function syncQuotes(
+  quotes: Record<string, LegQuote>,
+  rows: OptionChainRow[],
+  expiry: string,
+  forward: number,
+  at: string,
+  feed: FeedStatus
+): void {
+  for (const row of rows) {
+    for (const type of ["CE", "PE"] as const) {
+      const id = type === "CE" ? row.ce_contract_id : row.pe_contract_id;
+      if (!quotes[id]) continue;
+      const quote = rowQuote(row, type, expiry, forward, at, feed);
+      if (isPriced(quote.ltp)) quotes[id] = quote;
+      else delete quotes[id];
+    }
+  }
+}
+
+/** Average volatility and combined price at the money, from the sides that have a price. */
+function atTheMoney(row: OptionChainRow): { atmIv: number; straddlePremium: number } {
+  const ivs = [row.ce_iv, row.pe_iv].filter(isPriced);
+  const both = isPriced(row.ce_ltp) && isPriced(row.pe_ltp);
+  return {
+    atmIv: ivs.length ? Math.round((ivs.reduce((a, b) => a + b, 0) / ivs.length) * 100) / 100 : 0,
+    straddlePremium: both ? Math.round((row.ce_ltp + row.pe_ltp) * 100) / 100 : 0,
   };
 }
 
@@ -157,8 +187,7 @@ export const useMarketStore = create<MarketState>()(
     rowsByStrike: {},
     maxOi: 1,
     activeLegQuotes: {},
-    feedStatus: "MOCK_FALLBACK",
-    dataQuality: "MODELLED",
+    feedStatus: "DISCONNECTED",
     dhanStatus: null,
     marketSchedule: null,
     wsStatus: "disconnected",
@@ -166,7 +195,16 @@ export const useMarketStore = create<MarketState>()(
     error: null,
 
     setInstruments: (instruments) => set({ instruments }),
-    setWsStatus: (wsStatus) => set({ wsStatus }),
+    setWsStatus: (wsStatus) =>
+      set((prev) => ({
+        wsStatus,
+        // Once the stream drops, the last prices are old: nothing may be closed automatically on them.
+        ...(wsStatus === "disconnected" && {
+          activeLegQuotes: Object.fromEntries(
+            Object.entries(prev.activeLegQuotes).map(([id, q]) => [id, q.is_live ? { ...q, is_live: false } : q])
+          ),
+        }),
+      })),
     setDhanStatus: (dhanStatus) => set({ dhanStatus, feedStatus: dhanStatus.mode }),
     setMarketSchedule: (marketSchedule) => set({ marketSchedule }),
     loadMarketSchedule: async () => {
@@ -183,14 +221,14 @@ export const useMarketStore = create<MarketState>()(
       set((prev) => {
         const nextQuotes = { ...prev.activeLegQuotes };
         // Also refresh any matching active contracts present in the viewed snapshot
-        for (const row of snapshot.rows) {
-          if (nextQuotes[row.ce_contract_id]) {
-            nextQuotes[row.ce_contract_id] = rowQuote(row, "CE", snapshot.expiry, snapshot.forward_price, snapshot.as_of, snapshot.feed_status ?? prev.feedStatus);
-          }
-          if (nextQuotes[row.pe_contract_id]) {
-            nextQuotes[row.pe_contract_id] = rowQuote(row, "PE", snapshot.expiry, snapshot.forward_price, snapshot.as_of, snapshot.feed_status ?? prev.feedStatus);
-          }
-        }
+        syncQuotes(
+          nextQuotes,
+          snapshot.rows,
+          snapshot.expiry,
+          snapshot.forward_price,
+          snapshot.as_of,
+          snapshot.feed_status ?? prev.feedStatus
+        );
         return {
           symbol: snapshot.symbol,
           exchange: snapshot.exchange,
@@ -198,7 +236,7 @@ export const useMarketStore = create<MarketState>()(
           expiries: snapshot.expiries,
           asOfIso: snapshot.as_of,
           spot: snapshot.spot,
-          dayOpen: snapshot.day_open ?? snapshot.spot,
+          dayOpen: snapshot.day_open ?? 0,
           spotChange: snapshot.spot_change ?? 0,
           spotChangePct: snapshot.spot_change_pct ?? 0,
           futuresPrice: snapshot.futures_price,
@@ -214,7 +252,7 @@ export const useMarketStore = create<MarketState>()(
           totalPutOi: snapshot.total_put_oi ?? 0,
           totalCallOiChange: snapshot.total_call_oi_change ?? 0,
           totalPutOiChange: snapshot.total_put_oi_change ?? 0,
-          maxPain: snapshot.max_pain ?? snapshot.atm_strike,
+          maxPain: snapshot.max_pain ?? 0,
           lotSize: snapshot.lot_size,
           strikeStep: snapshot.strike_step,
           futuresContractId: snapshot.futures_contract_id,
@@ -222,7 +260,6 @@ export const useMarketStore = create<MarketState>()(
           rowsByStrike,
           maxOi,
           feedStatus: snapshot.feed_status ?? prev.feedStatus,
-          dataQuality: snapshot.data_quality ?? "REAL",
           activeLegQuotes: nextQuotes,
           error: null,
         };
@@ -252,7 +289,6 @@ export const useMarketStore = create<MarketState>()(
         indiaVix: frame.india_vix ?? cur.indiaVix,
         atmStrike: nextAtm,
         feedStatus: frame.feed_status ?? cur.feedStatus,
-        dataQuality: frame.data_quality ?? cur.dataQuality,
       };
 
       let nextQuotes = { ...cur.activeLegQuotes };
@@ -260,14 +296,10 @@ export const useMarketStore = create<MarketState>()(
 
       if (
         frame.chain_deltas &&
-        frame.chain_deltas.length > 0 &&
         (!frame.chain_expiry || frame.chain_expiry === cur.selectedChainExpiry)
       ) {
-        const mergedByStrike = { ...cur.rowsByStrike };
-        for (const r of frame.chain_deltas) {
-          mergedByStrike[r.strike] = r;
-        }
-        const mergedRows = Object.values(mergedByStrike).sort((a, b) => a.strike - b.strike);
+        // A frame holds every strike that has a price. Keeping one it left out would show an old price.
+        const mergedRows = [...frame.chain_deltas].sort((a, b) => a.strike - b.strike);
         const { strikes, rowsByStrike, maxOi } = buildRowMap(mergedRows);
         updates.strikes = strikes;
         updates.rowsByStrike = rowsByStrike;
@@ -282,40 +314,27 @@ export const useMarketStore = create<MarketState>()(
           totalPutOi += row.pe_oi;
           totalCallOiChange += row.ce_oi_change;
           totalPutOiChange += row.pe_oi_change;
-          if (nextQuotes[row.ce_contract_id]) {
-            nextQuotes[row.ce_contract_id] = rowQuote(row, "CE", cur.selectedChainExpiry, nextFwd, tickTs, frame.feed_status ?? cur.feedStatus);
-          }
-          if (nextQuotes[row.pe_contract_id]) {
-            nextQuotes[row.pe_contract_id] = rowQuote(row, "PE", cur.selectedChainExpiry, nextFwd, tickTs, frame.feed_status ?? cur.feedStatus);
-          }
         }
+        syncQuotes(nextQuotes, mergedRows, cur.selectedChainExpiry, nextFwd, tickTs, frame.feed_status ?? cur.feedStatus);
         updates.totalCallOi = totalCallOi;
         updates.totalPutOi = totalPutOi;
         updates.totalCallOiChange = totalCallOiChange;
         updates.totalPutOiChange = totalPutOiChange;
-        updates.pcr = totalCallOi > 0 ? Math.round((totalPutOi / totalCallOi) * 100) / 100 : cur.pcr;
+        updates.pcr = totalCallOi > 0 ? Math.round((totalPutOi / totalCallOi) * 100) / 100 : 0;
 
         const atmRow = rowsByStrike[nextAtm];
-        if (atmRow) {
-          updates.atmIv = Math.round(((atmRow.ce_iv + atmRow.pe_iv) / 2) * 100) / 100;
-          updates.straddlePremium = Math.round((atmRow.ce_ltp + atmRow.pe_ltp) * 100) / 100;
-        }
+        Object.assign(updates, atmRow ? atTheMoney(atmRow) : { atmIv: 0, straddlePremium: 0 });
       }
 
-      if (cur.futuresContractId && nextQuotes[cur.futuresContractId] && nextFut > 0) {
-        nextQuotes[cur.futuresContractId] = {
-          ...nextQuotes[cur.futuresContractId],
-          ltp: nextFut,
-          bid: nextFut,
-          ask: nextFut,
-          forward_price: nextFwd,
-          updated_at: tickTs,
-        };
+      // The frame prices every leg that has a price. The others keep their last one, but it is old now.
+      const legQuotes = frame.leg_quotes ?? {};
+      const onScreen = new Set(
+        (frame.chain_deltas ?? []).flatMap((r) => [r.ce_contract_id, r.pe_contract_id])
+      );
+      for (const [id, quote] of Object.entries(nextQuotes)) {
+        if (quote.is_live && !legQuotes[id] && !onScreen.has(id)) nextQuotes[id] = { ...quote, is_live: false };
       }
-
-      if (frame.leg_quotes && Object.keys(frame.leg_quotes).length > 0) {
-        nextQuotes = { ...nextQuotes, ...frame.leg_quotes };
-      }
+      nextQuotes = { ...nextQuotes, ...legQuotes };
       updates.activeLegQuotes = nextQuotes;
 
       set(updates);
@@ -325,6 +344,13 @@ export const useMarketStore = create<MarketState>()(
       set((prev) => ({
         activeLegQuotes: { ...prev.activeLegQuotes, ...quotes },
       })),
+
+    replaceLegQuotes: (asked, quotes) =>
+      set((prev) => {
+        const next = { ...prev.activeLegQuotes, ...quotes };
+        for (const id of asked) if (!quotes[id]) delete next[id];
+        return { activeLegQuotes: next };
+      }),
 
     loadChain: async (symbol, expiry, asOf) => {
       const reqId = ++activeChainReqId;
@@ -358,7 +384,7 @@ export const useMarketStore = create<MarketState>()(
         const quotes = await getBatchQuotes(contractIds, asOf);
         // Too late: the screen has moved between live and replay, or to another replay minute.
         if (epoch !== quoteEpoch || (asOf && asOf !== get().asOfIso)) return;
-        get().mergeActiveLegQuotes(quotes);
+        get().replaceLegQuotes(contractIds, quotes);
       } catch {
         // Non-fatal: activeLegQuotes retains last known quotes if backend is offline
       }
@@ -369,7 +395,6 @@ export const useMarketStore = create<MarketState>()(
       if (!s.selectedChainExpiry || s.strikes.length === 0) return null;
       return {
         feed_status: s.feedStatus,
-        data_quality: s.dataQuality,
         symbol: s.symbol,
         exchange: s.exchange,
         expiry: s.selectedChainExpiry,

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formatSignedInr } from "@/lib/format";
 import { isDhanMode, isRealMoney, legLabel } from "@/lib/orders/book";
+import { isPriced } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -21,7 +22,7 @@ export function PartialExitDialog() {
   const leg =
     getEffectiveLegs(legs, lotMultiplier).find((l) => l.leg_id === partialExitLegId) ?? null;
   const effectiveOpenLots = leg?.lots ?? 0;
-  const liveLtp = leg ? (activeLegQuotes[leg.contract_id]?.ltp ?? leg.entry_price) : 0;
+  const liveLtp = leg ? (activeLegQuotes[leg.contract_id]?.ltp ?? 0) : 0;
 
   const [lotsToExit, setLotsToExit] = useState(1);
   const [exitPrice, setExitPrice] = useState("");
@@ -87,7 +88,7 @@ export function PartialExitDialog() {
   const parsedPx = atMarket ? liveLtp : Number(exitPrice);
   const priceValid = atMarket || (Number.isFinite(parsedPx) && parsedPx >= 0.05);
   const estPnl =
-    leg && priceValid
+    leg && priceValid && isPriced(parsedPx)
       ? (leg.side === "BUY" ? parsedPx - leg.entry_price : leg.entry_price - parsedPx) *
         lotsToExit *
         leg.lot_size
@@ -155,7 +156,7 @@ export function PartialExitDialog() {
                 type="number"
                 step="0.05"
                 min="0.05"
-                placeholder={`Now: ${liveLtp.toFixed(2)}`}
+                placeholder={isPriced(liveLtp) ? `Now: ${liveLtp.toFixed(2)}` : "No price now"}
                 value={exitPrice}
                 onChange={(e) => setExitPrice(e.target.value)}
                 className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -164,7 +165,10 @@ export function PartialExitDialog() {
           </div>
 
           <p className="text-[11px] text-slate-400">
-            Leave the price empty to exit at the current price. If you type one,{" "}
+            {isPriced(liveLtp)
+              ? "Leave the price empty to exit at the current price."
+              : "There is no current price for this option on screen. Without one, the exit works only if the server has a price."}{" "}
+            If you type one,{" "}
             {isDhanMode(leg.placed_mode)
               ? "Dhan exits only at that price or better, so it may stay open."
               : "the paper exit is booked at exactly that price."}

@@ -4,7 +4,7 @@ What the results assume, on purpose on the pessimistic side:
 - Entries happen at the close of the entry minute; stops and targets use each minute's high and low.
 - If a stop and a target are both touched in the same minute, the stop is taken.
 - A day where any leg can't be priced is skipped and counted, never traded with a leg missing.
-- Days with only modelled prices are skipped unless asked for.
+- Only recorded prices are used. A trade whose exit was not recorded is left out and counted.
 - An entry that waits for a price fills at that price, or at the open if the price gapped past it.
 - An index breakout needs a minute to close outside the range. History holds one index price a minute.
 
@@ -34,7 +34,7 @@ from app.core.calendar import (
     shift_to_previous_trading_day,
     time_to_expiry_years,
 )
-from app.quant.black76 import greeks_black76_scalar, implied_volatility_black76
+from app.quant.black76 import greeks_black76_scalar
 from app.quant.charges import estimate_leg_charges
 from app.quant.margin import estimate_portfolio_margin
 from app.quant.payoff import PayoffLeg
@@ -47,12 +47,13 @@ from app.schemas.domain import (
     BreakoutRule,
 )
 from app.services.eod_history import load_index_closes
-from app.services.historical_ingestor import source_sql, with_source_column
+from app.services.historical_ingestor import recorded_bars, recorded_days_sql
 
 _OPEN_MIN = 9 * 60 + 15
 _CLOSE_MIN = 15 * 60 + 30
 _LAST_BARS_MIN = 15 * 60 + 25  # a stored day must reach this far to know its close
 _ENTRY_GRACE_MIN = 5  # accept the first bar up to this long after the entry time
+_MAX_PRICE_AGE = timedelta(minutes=15)  # an older last trade is no price to close at
 
 
 @dataclass(slots=True)
@@ -73,7 +74,7 @@ class Position:
     cost: float  # screen price at entry, before slippage
     last_price: float
     last_iv: float
-    iv_unsolved: tuple[datetime, float] | None = None  # when and at which future last_price was seen
+    last_seen: datetime | None = None  # when last_price was recorded
     reentries_left: int = 0
     entry_ts: datetime | None = None  # None: still waiting for its trigger price
     trigger: float = 0.0
@@ -118,7 +119,7 @@ class OpenTrade:
     last_spot: float
     locked: bool = False
     peak: float = 0.0
-    estimated: bool = False
+    old_price: bool = False  # paper trades: closed at an earlier price
     exit_reason: str | None = None
     direction: Literal["UP", "DOWN"] | None = None  # the side of an index breakout
     index_stop: float | None = None
@@ -155,7 +156,8 @@ class StoredDay:
 
     con: duckdb.DuckDBPyConnection
     day: date
-    recorded: dict[date, bool]
+    recorded: set[date]  # expiries with prices
+    # Index level, and the level Greeks and margin are worked out from. Neither prices a trade.
     index: dict[datetime, tuple[float, float]] = field(default_factory=dict)
     _bars: dict[tuple[date, float, str], dict[datetime, Bar]] = field(default_factory=dict)
     _chains: dict[tuple[datetime, date], list[tuple[float, str, float, float]]] = field(default_factory=dict)
@@ -269,35 +271,20 @@ def iter_days(
     for path in _month_files(sym_dir, start, end):
         with duckdb.connect(":memory:") as con:
             con.execute("SET memory_limit='96MB'; SET threads=1;")
-            source = with_source_column(con, path)
             days = con.execute(
-                f"SELECT DISTINCT CAST(timestamp_ist AS DATE) AS d FROM {source} "
-                "WHERE d BETWEEN ? AND ? ORDER BY d",
+                f"SELECT day FROM ({recorded_days_sql(con, path)}) WHERE day BETWEEN ? AND ? ORDER BY day",
                 [start, end],
             ).fetchall()
             for (day,) in days:
                 if not wanted(day):
                     continue
                 begin = datetime(day.year, day.month, day.day)
+                bars = recorded_bars(con, path, "timestamp_ist >= ? AND timestamp_ist < ?")
                 con.execute(
-                    f"""
-                    CREATE OR REPLACE TEMP TABLE day AS
-                    SELECT * FROM (
-                        SELECT * REPLACE ({source_sql()} AS source) FROM (
-                            SELECT * FROM {source}
-                            WHERE timestamp_ist >= ? AND timestamp_ist < ?
-                        )
-                    )
-                    QUALIFY source = 'dhan'
-                        OR NOT bool_or(source = 'dhan') OVER (PARTITION BY expiry)
-                    """,
+                    f"CREATE OR REPLACE TEMP TABLE day AS SELECT * FROM {bars}",
                     [begin, begin + timedelta(days=1)],
                 )
-                recorded = dict(
-                    con.execute(
-                        "SELECT expiry, bool_and(source = 'dhan') FROM day GROUP BY expiry"
-                    ).fetchall()
-                )
+                recorded = {r[0] for r in con.execute("SELECT DISTINCT expiry FROM day").fetchall()}
                 index = {
                     r[0]: (r[1], r[2])
                     for r in con.execute(
@@ -335,6 +322,7 @@ class StrategyEngine:
         self.skipped: Counter[str] = Counter()
         self.days_tested = 0
         self.never_triggered = 0
+        self.unpriced = 0  # trades left out because no price was recorded at their exit
         self.no_breakout = 0
         self.watch: Watch | None = None
         # Rules on the whole trade use each minute's closing prices. Live trading also looks in
@@ -418,15 +406,12 @@ class StrategyEngine:
 
     def plan_day(self, day: StoredDay) -> Watch | None:
         """Whether to look for an entry today."""
-        req = self.req
         expiry = self.entry_expiry(day.day)
         if expiry is None:
             return None
         self._check_filters(day)
         if expiry not in day.recorded:
             raise DaySkipped("No prices stored for that expiry")
-        if not day.recorded[expiry] and not req.allow_modelled:
-            raise DaySkipped("Only estimated prices stored")
         return Watch(day.day, expiry, self.entry_min)
 
     def _look_for_entry(self, day: StoredDay, ts: datetime, watch: Watch) -> None:
@@ -528,7 +513,6 @@ class StrategyEngine:
             capital=capital,
             last_ts=ts,
             last_spot=spot,
-            estimated=not day.recorded[expiry],
             direction=side,
         )
         self.open.append(trade)
@@ -712,14 +696,10 @@ class StrategyEngine:
                 # Only the close is known to come after the entry within this minute.
                 bar = Bar(bar.close, bar.close, bar.close, bar.close, bar.iv)
             if bar is None:
-                self._estimate(trade, pos, ts, fut)
-                bar = Bar(pos.last_price, pos.last_price, pos.last_price, pos.last_price, 0.0)
-            else:
-                pos.last_price = bar.close
-                if bar.iv > 0.01:
-                    pos.last_iv, pos.iv_unsolved = bar.iv, None
-                else:
-                    pos.iv_unsolved = (ts, fut)  # worked out only if it is needed
+                continue  # no trade this minute: the last price stands
+            pos.last_price, pos.last_seen = bar.close, ts
+            if bar.iv > 0.01:
+                pos.last_iv = bar.iv
             if self._check_leg(pos, bar):
                 stopped.append(pos)
         if stopped and self.req.move_sl_to_cost:
@@ -810,28 +790,23 @@ class StrategyEngine:
         pos.exit_price = self._price(pos, price, side)
         pos.exit_reason = reason
 
-    @staticmethod
-    def _iv(pos: Position, expiry: date, ts: datetime, fut: float) -> float:
-        t = max(time_to_expiry_years(ts.replace(tzinfo=IST), expiry), 1e-5)
-        iv = implied_volatility_black76(pos.last_price, fut, pos.strike, t, pos.rule.option_type, r=0.0)
-        return iv if iv > 0.01 else pos.last_iv
-
-    @staticmethod
-    def _estimate(trade: OpenTrade, pos: Position, ts: datetime, fut: float) -> None:
-        """The strike moved out of the recorded range: price it from its last known IV."""
-        t = max(time_to_expiry_years(ts.replace(tzinfo=IST), trade.expiry), 0.0)
-        if pos.iv_unsolved is not None:
-            pos.last_iv, pos.iv_unsolved = StrategyEngine._iv(pos, trade.expiry, *pos.iv_unsolved), None
-        iv = pos.last_iv if pos.last_iv > 0.01 else 0.14
-        price = greeks_black76_scalar(fut, pos.strike, t, iv, pos.rule.option_type, r=0.0).price
-        pos.last_price = round(max(0.05, price), 2)
-        trade.estimated = True
+    def _unpriced(self, trade: OpenTrade) -> bool:
+        """An open leg's last recorded price is too old to close it at."""
+        return any(
+            p.entry_ts is not None
+            and p.exit_price is None
+            and trade.last_ts - (p.last_seen or p.entry_ts) > _MAX_PRICE_AGE
+            for p in trade.positions
+        )
 
     def finish(self, trade: OpenTrade, reason: str) -> None:
         self.open.remove(trade)
         filled = [p for p in trade.positions if p.entry_ts is not None]
         if not filled:
             self.never_triggered += 1
+            return
+        if self._unpriced(trade):
+            self.unpriced += 1
             return
         first_entry = min(p.entry_ts for p in filled if p.entry_ts is not None)
         spec = get_instrument_spec(self.req.symbol, trade.expiry)
@@ -873,7 +848,7 @@ class StrategyEngine:
                     net_pnl=round(gross - charges, 2),
                     exit_reason=reason,
                     legs_summary=" | ".join(parts),
-                    estimated=trade.estimated,
+                    old_price=trade.old_price,
                 ),
             )
         )
@@ -908,12 +883,11 @@ class StrategyEngine:
         wins = [t.net_pnl for t in trades if t.net_pnl > 0]
         losses = [t.net_pnl for t in trades if t.net_pnl <= 0]
         capital = round(max(self.capitals, default=0.0), 2)
-        estimated = sum(t.estimated for t in trades)
         warnings: list[str] = []
-        if estimated:
+        if self.unpriced:
             warnings.append(
-                f"{estimated} of {len(trades)} trades used some estimated prices, because the "
-                "strike had no recorded trade at that time."
+                f"{self.unpriced} trade(s) are left out because a strike had no recorded price at the exit. "
+                "This happens after big moves, so the real result could be worse than shown."
             )
         if self.skipped:
             warnings.append(f"{sum(self.skipped.values())} day(s) were skipped for missing data.")

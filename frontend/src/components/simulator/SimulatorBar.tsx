@@ -28,7 +28,6 @@ export function SimulatorBar() {
   const simDatetimeIso = useSimulatorStore((s) => s.simDatetimeIso);
   const availableDates = useSimulatorStore((s) => s.availableDates);
   const expiryDates = useSimulatorStore((s) => s.expiryDates);
-  const dataSource = useSimulatorStore((s) => s.dataSource);
   const isPlaying = useSimulatorStore((s) => s.isPlaying);
   const playbackSpeed = useSimulatorStore((s) => s.playbackSpeed);
   const autoStepSize = useSimulatorStore((s) => s.autoStepSize);
@@ -40,7 +39,7 @@ export function SimulatorBar() {
   const setPlaybackSpeed = useSimulatorStore((s) => s.setPlaybackSpeed);
   const setAutoStepSize = useSimulatorStore((s) => s.setAutoStepSize);
   const asOfIso = useMarketStore((s) => s.asOfIso);
-  const dataQuality = useMarketStore((s) => s.dataQuality);
+  const hasPrices = useMarketStore((s) => s.strikes.length > 0);
   const simError = useSimulatorStore((s) => s.error);
 
   const [dateMenuOpen, setDateMenuOpen] = useState(false);
@@ -91,20 +90,9 @@ export function SimulatorBar() {
   const currentHourPart = displayIso && displayIso.length >= 16 ? displayIso.slice(11, 13) : "09";
   const currentMinPart = displayIso && displayIso.length >= 16 ? displayIso.slice(14, 16) : "20";
   const expirySet = new Set(expiryDates);
-  const quality =
-    dataSource !== "parquet"
-      ? { label: "Made-up prices", title: "No market data is stored for this day. These prices are simulated." }
-      : dataQuality === "REAL"
-        ? { label: "Real prices", title: "1-minute prices recorded from the market" }
-        : dataQuality === "PARTIAL"
-          ? {
-              label: "Partly estimated",
-              title: "Some strikes have no recorded price here, so they are calculated from the index",
-            }
-          : {
-              label: "Estimated prices",
-              title: "The index is real, but option prices for this expiry are calculated",
-            };
+  const quality = hasPrices
+    ? { label: "Real prices", title: "1-minute prices recorded from the market. Strikes nobody traded are left out." }
+    : { label: "No prices stored", title: "Nothing is stored for this moment and expiry" };
 
   const jumpParts = (d: string, hh: string, mm: string) => {
     void jumpToDateTime(`${d}T${hh}:${mm}:00+05:30`);
@@ -354,7 +342,7 @@ export function SimulatorBar() {
 
           <span
             className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-              dataSource === "parquet" && dataQuality === "REAL"
+              hasPrices
                 ? "bg-emerald-500/15 text-emerald-300"
                 : "bg-amber-500/15 text-amber-300"
             }`}

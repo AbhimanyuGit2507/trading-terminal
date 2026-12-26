@@ -9,12 +9,13 @@ from datetime import date, datetime
 import numpy as np
 
 from app.core.calendar import (
+    future_contract_for,
     get_instrument_spec,
     round_to_tick,
     time_to_expiry_years,
     to_ist,
 )
-from app.core.contracts import build_future_contract_id, build_option_contract_id
+from app.core.contracts import build_option_contract_id
 from app.quant.black76 import compute_synthetic_forward, greeks_black76_vectorized
 
 DEFAULT_SPOTS: dict[str, float] = {
@@ -52,7 +53,6 @@ class MockOptionRow:
     pe_vega: float
     pe_oi: int
     pe_oi_change: int
-    is_modelled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +71,6 @@ class MockChainData:
     futures_contract_id: str
     rows: list[MockOptionRow]
     day_open: float = 0.0
-    data_quality: str = "REAL"
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +100,7 @@ def compute_chain_analytics(
     day_open: float | None = None,
 ) -> ChainAnalyticsSummary:
     """Compute StockMock header metrics (Day Open delta, ATM IV, Straddle Prem, PCR, Max Pain)."""
-    open_val = day_open if day_open and day_open > 0 else spot
+    open_val = day_open if day_open and day_open > 0 and spot > 0 else 0.0  # 0: not known
     spot_chg = round(spot - open_val, 2) if open_val > 0 else 0.0
     spot_chg_pct = round((spot_chg / open_val) * 100.0, 2) if open_val > 0 else 0.0
 
@@ -123,12 +122,14 @@ def compute_chain_analytics(
             total_put_oi=0,
             total_call_oi_change=0,
             total_put_oi_change=0,
-            max_pain=atm_strike,
+            max_pain=0.0,
         )
 
     atm_row = min(rows, key=lambda r: abs(float(r.strike) - atm_strike))  # type: ignore[attr-defined]
-    atm_iv = round((float(atm_row.ce_iv) + float(atm_row.pe_iv)) / 2.0, 2)  # type: ignore[attr-defined]
-    straddle_prem = round(float(atm_row.ce_ltp) + float(atm_row.pe_ltp), 2)  # type: ignore[attr-defined]
+    ivs = [iv for iv in (float(atm_row.ce_iv), float(atm_row.pe_iv)) if iv > 0]  # type: ignore[attr-defined]
+    atm_iv = round(sum(ivs) / len(ivs), 2) if ivs else 0.0
+    ce_px, pe_px = float(atm_row.ce_ltp), float(atm_row.pe_ltp)  # type: ignore[attr-defined]
+    straddle_prem = round(ce_px + pe_px, 2) if ce_px > 0 and pe_px > 0 else 0.0
 
     tot_ce_oi = sum(int(r.ce_oi) for r in rows)  # type: ignore[attr-defined]
     tot_pe_oi = sum(int(r.pe_oi) for r in rows)  # type: ignore[attr-defined]
@@ -137,7 +138,7 @@ def compute_chain_analytics(
     pcr = round(tot_pe_oi / tot_ce_oi, 2) if tot_ce_oi > 0 else 0.0
 
     # Max Pain calculation across candidate strikes
-    best_strike = float(atm_row.strike)  # type: ignore[attr-defined]
+    best_strike = 0.0  # unknown without open interest
     if tot_ce_oi + tot_pe_oi > 0:
         min_pain = float("inf")
         strikes_ois = [
@@ -291,8 +292,7 @@ def generate_mock_option_chain(
         atm_strike=syn_atm,
         lot_size=spec.lot_size,
         strike_step=spec.strike_step,
-        futures_contract_id=build_future_contract_id(spec.exchange, sym, expiry),
+        futures_contract_id=future_contract_for(sym, expiry),
         rows=rows,
         day_open=round(spot, 2),
-        data_quality="MODELLED",
     )

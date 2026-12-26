@@ -9,21 +9,20 @@ import math
 import struct
 import time
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from datetime import time as clock_time
 from typing import TYPE_CHECKING, Any
 
 import httpx
-import numpy as np
 import websockets
 
 from app.core.calendar import (
     IST,
     ExpiryInfo,
     InstrumentSpec,
+    future_contract_for,
     get_instrument_spec,
-    round_to_tick,
     time_to_expiry_years,
     to_ist,
 )
@@ -32,19 +31,14 @@ from app.core.calendar import (
 )
 from app.core.config import get_settings
 from app.core.contracts import (
-    build_future_contract_id,
     build_option_contract_id,
     build_spot_contract_id,
     parse_contract_id,
 )
 from app.core.network import create_dhan_httpx_client, get_egress_proxy_url
-from app.quant.black76 import (
-    compute_synthetic_forward,
-    greeks_black76_scalar,
-    greeks_black76_vectorized,
-    implied_volatility_black76,
-)
-from app.quant.mock_chain import DEFAULT_VIX, MockChainData, MockOptionRow
+from app.quant.black76 import greeks_black76_scalar, implied_volatility_black76
+from app.quant.mock_chain import MockChainData, MockOptionRow
+from app.quant.option_rows import Side, SideQuote, chain_quotes, forward_from_prices, option_row
 from app.schemas.domain import (
     FeedStatus,
     IndexSymbol,
@@ -91,6 +85,7 @@ _WS_TOO_MANY = 805
 _WS_TOO_MANY_BACKOFF_S = 60.0
 # A REST snapshot older than this must not be used to price a live order.
 _LIVE_SNAPSHOT_MAX_AGE_S = 15.0
+_VIX_CID = "IDX_I:INDIAVIX:SPOT"
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +194,27 @@ def decode_dhan_binary_packet(packet: bytes) -> DecodedDhanPacket | None:
         )
 
     return None
+
+
+def _strikes_around(spot: float, spec: InstrumentSpec) -> list[float]:
+    atm = float(round(spot / spec.strike_step) * spec.strike_step)
+    return [atm + i * spec.strike_step for i in range(-20, 21)]
+
+
+def _rest_side(node: Any) -> SideQuote | None:
+    """One side of a strike in Dhan's option chain. Dhan sends 0 for what it does not have."""
+    if not isinstance(node, dict):
+        return None
+    oi = int(node.get("oi") or 0)
+    return SideQuote(
+        ltp=float(node.get("last_price") or 0.0),
+        bid=float(node.get("top_bid_price") or 0.0),
+        ask=float(node.get("top_ask_price") or 0.0),
+        iv=float(node.get("implied_volatility") or 0.0) / 100.0,
+        oi=oi,
+        oi_change=oi - int(node.get("previous_oi") or oi),
+        greeks=node.get("greeks") or None,
+    )
 
 
 @dataclass
@@ -399,8 +415,8 @@ class DhanLiveMarketProvider:
             return fallback
 
         ltp = _finite_pos(pkt.ltp, prev.ltp if prev else 0.0)
-        bid = _finite_pos(pkt.best_bid, prev.bid if prev else ltp)
-        ask = _finite_pos(pkt.best_ask, prev.ask if prev else ltp)
+        bid = _finite_pos(pkt.best_bid, prev.bid if prev else 0.0)
+        ask = _finite_pos(pkt.best_ask, prev.ask if prev else 0.0)
         oi = int(pkt.oi) if pkt.oi is not None else (prev.oi if prev else 0)
         vol = int(pkt.volume) if pkt.volume is not None else (prev.volume if prev else 0)
         self.ticks[cid] = LiveQuoteCacheEntry(
@@ -457,8 +473,8 @@ class DhanLiveMarketProvider:
         spec = get_instrument_spec(symbol, expiry)
         desired: set[str] = {
             build_spot_contract_id(symbol),
-            "IDX_I:INDIAVIX:SPOT",
-            build_future_contract_id(spec.exchange, symbol, expiry),
+            _VIX_CID,
+            future_contract_for(symbol, expiry),
         }
         for k in strikes:
             desired.add(build_option_contract_id(spec.exchange, symbol, expiry, k, "CE"))
@@ -470,7 +486,8 @@ class DhanLiveMarketProvider:
         if changed and self._ws is not None and self._connected_ws:
             asyncio.create_task(self._send_subscription_diff(self._ws, desired))
 
-    async def _fetch_day_open_rest(self, symbol: str, today: date, spot_fallback: float) -> float:
+    async def _fetch_day_open_rest(self, symbol: str, today: date) -> float:
+        """Today's opening level of the index, or 0 while it is not known."""
         cached = self._day_open_cache.get((symbol, today))
         now_mono = time.monotonic()
         if cached and now_mono - cached[0] < 60.0:
@@ -478,7 +495,7 @@ class DhanLiveMarketProvider:
         headers = self._dhan_headers()
         scrip_id = _UNDERLYING_SCRIP_ID.get(symbol)
         if not headers or not scrip_id:
-            return spot_fallback
+            return 0.0
         try:
             resp = await self._post_dhan(
                 DHAN_INTRADAY_CHART_URL,
@@ -501,7 +518,7 @@ class DhanLiveMarketProvider:
                     return val
         except (httpx.HTTPError, ValueError):
             pass
-        return spot_fallback
+        return 0.0
 
     async def _fetch_rest_option_chain(
         self, sym: str, chosen_expiry: date, now_ist: datetime
@@ -559,22 +576,6 @@ class DhanLiveMarketProvider:
             if not isinstance(oc_map, dict) or not oc_map or spot_val <= 0:
                 return None
 
-            spec = get_instrument_spec(sym, chosen_expiry)
-            t_years = max(time_to_expiry_years(now_ist, chosen_expiry), 1.0 / (365.0 * 24.0))
-            vix_cid = "IDX_I:INDIAVIX:SPOT"
-            vix_val = (
-                self.ticks[vix_cid].ltp
-                if vix_cid in self.ticks and self.ticks[vix_cid].ltp > 0
-                else DEFAULT_VIX
-            )
-            fut_cid = build_future_contract_id(spec.exchange, sym, chosen_expiry)
-            fut_tick = self.ticks.get(fut_cid)
-            fut_val = (
-                fut_tick.ltp
-                if fut_tick is not None and fut_tick.ltp > 0
-                else round_to_tick(spot_val * math.exp(0.065 * t_years), spec.tick_size)
-            )
-
             # Sort numeric strikes from Dhan /v2/optionchain and keep ATM ± 30 window
             parsed_entries: list[tuple[float, dict[str, Any]]] = []
             for k_str, node in oc_map.items():
@@ -591,87 +592,16 @@ class DhanLiveMarketProvider:
             atm_idx = min(range(len(parsed_entries)), key=lambda i: abs(parsed_entries[i][0] - spot_val))
             window = parsed_entries[max(0, atm_idx - 30) : min(len(parsed_entries), atm_idx + 31)]
 
-            strikes = np.array([item[0] for item in window], dtype=np.float64)
-            ce_ltps = np.array([float((item[1].get("ce") or {}).get("last_price") or 0.0) for item in window])
-            pe_ltps = np.array([float((item[1].get("pe") or {}).get("last_price") or 0.0) for item in window])
-            fwd_price, syn_atm = compute_synthetic_forward(
-                strikes=strikes,
-                call_ltps=ce_ltps,
-                put_ltps=pe_ltps,
-                spot_fallback=fut_val,
-                r=0.0,
-                t_years=t_years,
-            )
-
-            rows: list[MockOptionRow] = []
-            for idx, (k_val, node) in enumerate(window):
-                ce = node.get("ce") or {}
-                pe = node.get("pe") or {}
-                ce_g_raw = ce.get("greeks") or {}
-                pe_g_raw = pe.get("greeks") or {}
-
-                ce_ltp = float(ce_ltps[idx])
-                pe_ltp = float(pe_ltps[idx])
-                ce_iv_raw = float(ce.get("implied_volatility") or 0.0)
-                pe_iv_raw = float(pe.get("implied_volatility") or 0.0)
-                ce_iv_dec = ce_iv_raw / 100.0 if ce_iv_raw > 0 else implied_volatility_black76(
-                    ce_ltp, fwd_price, k_val, t_years, "CE", 0.0
-                )
-                pe_iv_dec = pe_iv_raw / 100.0 if pe_iv_raw > 0 else implied_volatility_black76(
-                    pe_ltp, fwd_price, k_val, t_years, "PE", 0.0
-                )
-                ce_calc = greeks_black76_scalar(fwd_price, k_val, t_years, max(ce_iv_dec, 0.05), "CE", r=0.0)
-                pe_calc = greeks_black76_scalar(fwd_price, k_val, t_years, max(pe_iv_dec, 0.05), "PE", r=0.0)
-
-                ce_oi = int(ce.get("oi") or 0)
-                ce_prev_oi = int(ce.get("previous_oi") or ce_oi)
-                pe_oi = int(pe.get("oi") or 0)
-                pe_prev_oi = int(pe.get("previous_oi") or pe_oi)
-
-                rows.append(
-                    MockOptionRow(
-                        strike=k_val,
-                        ce_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k_val, "CE"),
-                        pe_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k_val, "PE"),
-                        ce_ltp=round(ce_ltp, 2),
-                        ce_bid=round(float(ce.get("top_bid_price") or ce_ltp), 2),
-                        ce_ask=round(float(ce.get("top_ask_price") or ce_ltp), 2),
-                        ce_iv=round(ce_iv_dec * 100.0, 2),
-                        ce_delta=round(float(ce_g_raw.get("delta") or ce_calc.delta), 4),
-                        ce_gamma=round(float(ce_g_raw.get("gamma") or ce_calc.gamma), 6),
-                        ce_theta=round(float(ce_g_raw.get("theta") or ce_calc.theta), 2),
-                        ce_vega=round(float(ce_g_raw.get("vega") or ce_calc.vega), 2),
-                        ce_oi=ce_oi,
-                        ce_oi_change=ce_oi - ce_prev_oi,
-                        pe_ltp=round(pe_ltp, 2),
-                        pe_bid=round(float(pe.get("top_bid_price") or pe_ltp), 2),
-                        pe_ask=round(float(pe.get("top_ask_price") or pe_ltp), 2),
-                        pe_iv=round(pe_iv_dec * 100.0, 2),
-                        pe_delta=round(float(pe_g_raw.get("delta") or pe_calc.delta), 4),
-                        pe_gamma=round(float(pe_g_raw.get("gamma") or pe_calc.gamma), 6),
-                        pe_theta=round(float(pe_g_raw.get("theta") or pe_calc.theta), 2),
-                        pe_vega=round(float(pe_g_raw.get("vega") or pe_calc.vega), 2),
-                        pe_oi=pe_oi,
-                        pe_oi_change=pe_oi - pe_prev_oi,
-                    )
-                )
-
-            day_open = await self._fetch_day_open_rest(sym, now_ist.date(), spot_val)
-            chain_obj = MockChainData(
-                symbol=sym,
-                exchange=spec.exchange,
-                expiry=chosen_expiry,
-                as_of=now_ist,
-                spot=round(spot_val, 2),
-                futures_price=round(fut_val, 2),
-                forward_price=round(fwd_price, 2),
-                india_vix=round(vix_val, 2),
-                atm_strike=syn_atm,
-                lot_size=spec.lot_size,
-                strike_step=spec.strike_step,
-                futures_contract_id=fut_cid,
-                rows=rows,
-                day_open=day_open,
+            calls = {k: _rest_side(node.get("ce")) for k, node in window}
+            puts = {k: _rest_side(node.get("pe")) for k, node in window}
+            chain_obj = self._chain_from_quotes(
+                sym,
+                chosen_expiry,
+                now_ist,
+                spot_val,
+                calls,
+                puts,
+                day_open=await self._fetch_day_open_rest(sym, now_ist.date()),
             )
             self._rest_chain_cache[cache_key] = (now_mono, chain_obj)
             return chain_obj
@@ -742,8 +672,8 @@ class DhanLiveMarketProvider:
         """The close of the newest stored day, which stands in for live prices while Dhan is off."""
         if self.parquet_provider is None:
             return None
-        days = await asyncio.to_thread(self.parquet_provider.get_available_dates, symbol)
-        return datetime.combine(days[-1], clock_time(15, 29, 59, 999999), tzinfo=IST) if days else None
+        day = await asyncio.to_thread(self.parquet_provider.latest_date, symbol)
+        return datetime.combine(day, clock_time(15, 29, 59, 999999), tzinfo=IST) if day else None
 
     async def get_option_chain(
         self, symbol: str, expiry: date | None = None, as_of: datetime | None = None
@@ -758,7 +688,7 @@ class DhanLiveMarketProvider:
         chosen_expiry = expiry or expiries[0].expiry_date
         spec = get_instrument_spec(sym, chosen_expiry)
 
-        # 1. Offline mode (no live Dhan data): use real ingested Parquet -> else explicit test mock -> else honest empty DISCONNECTED
+        # 1. No live Dhan data: the last recorded day, else (tests only) the mock, else an empty chain
         if not self.token_manager.market_data_ready():
             latest_dt = await self._last_stored_moment(sym)
             if self.parquet_provider is not None and latest_dt is not None:
@@ -769,196 +699,104 @@ class DhanLiveMarketProvider:
             if self.mock_fallback is not None:
                 return await self.mock_fallback.get_option_chain(sym, expiry=expiry, as_of=as_of)
 
-            return (
-                MockChainData(
-                    symbol=sym,
-                    exchange=spec.exchange,
-                    expiry=chosen_expiry,
-                    as_of=now_ist,
-                    spot=0.0,
-                    futures_price=0.0,
-                    forward_price=0.0,
-                    india_vix=0.0,
-                    atm_strike=0.0,
-                    lot_size=spec.lot_size,
-                    strike_step=spec.strike_step,
-                    futures_contract_id=build_future_contract_id(spec.exchange, sym, chosen_expiry),
-                    rows=[],
-                    day_open=0.0,
-                ),
-                expiries,
-            )
+            return self._no_prices(sym, chosen_expiry, now_ist), expiries
 
         # 2. Live DhanHQ credentials active: fetch real REST Option Chain + overlay live WS ticks!
-        spot_cid = build_spot_contract_id(sym)
-        fut_cid = build_future_contract_id(spec.exchange, sym, chosen_expiry)
-        vix_cid = "IDX_I:INDIAVIX:SPOT"
-        spot_tick = self.ticks.get(spot_cid)
+        spot_tick = self.ticks.get(build_spot_contract_id(sym))
 
         rest_chain = await self._fetch_rest_option_chain(sym, chosen_expiry, now_ist)
         if rest_chain is not None and (spot_tick is None or spot_tick.ltp <= 0):
-            self._update_desired_subscriptions(
-                sym, chosen_expiry, [r.strike for r in rest_chain.rows], []
-            )
             return rest_chain, expiries
 
         if spot_tick is None or spot_tick.ltp <= 0:
             if self.mock_fallback is not None:
-                base_chain, base_expiries = await self.mock_fallback.get_option_chain(
-                    sym, expiry=chosen_expiry, as_of=now_ist
-                )
-                self._update_desired_subscriptions(
-                    sym, chosen_expiry, [r.strike for r in base_chain.rows], []
-                )
-                return base_chain, base_expiries
-            return (
-                MockChainData(
-                    symbol=sym,
-                    exchange=spec.exchange,
-                    expiry=chosen_expiry,
-                    as_of=now_ist,
-                    spot=0.0,
-                    futures_price=0.0,
-                    forward_price=0.0,
-                    india_vix=0.0,
-                    atm_strike=0.0,
-                    lot_size=spec.lot_size,
-                    strike_step=spec.strike_step,
-                    futures_contract_id=fut_cid,
-                    rows=[],
-                    day_open=0.0,
-                ),
-                expiries,
-            )
+                return await self.mock_fallback.get_option_chain(sym, expiry=chosen_expiry, as_of=now_ist)
+            return self._no_prices(sym, chosen_expiry, now_ist), expiries
 
-        # Live WS ticks active -> build live chain from WS cache + Black-76 Greeks/IV
+        # Live ticks lead; Dhan's option chain covers the strikes that have not ticked yet.
         spot_val = spot_tick.ltp
-        vix_val = self.ticks[vix_cid].ltp if vix_cid in self.ticks and self.ticks[vix_cid].ltp > 0 else DEFAULT_VIX
-        t_years = max(time_to_expiry_years(now_ist, chosen_expiry), 1.0 / (365.0 * 24.0))
-        fut_tick = self.ticks.get(fut_cid)
-        fut_val = (
-            fut_tick.ltp
-            if fut_tick is not None and fut_tick.ltp > 0
-            else (rest_chain.futures_price if rest_chain else round_to_tick(spot_val * math.exp(0.065 * t_years), spec.tick_size))
-        )
-
-        atm_strike = float(round(spot_val / spec.strike_step) * spec.strike_step)
-        strikes = [atm_strike + i * spec.strike_step for i in range(-20, 21)]
-        self._update_desired_subscriptions(sym, chosen_expiry, strikes, [])
-
+        strikes = _strikes_around(spot_val, spec)
         rest_by_k = {r.strike: r for r in rest_chain.rows} if rest_chain else {}
-        ce_ltps = np.zeros(len(strikes), dtype=np.float64)
-        pe_ltps = np.zeros(len(strikes), dtype=np.float64)
-        ce_bids = np.zeros(len(strikes), dtype=np.float64)
-        ce_asks = np.zeros(len(strikes), dtype=np.float64)
-        pe_bids = np.zeros(len(strikes), dtype=np.float64)
-        pe_asks = np.zeros(len(strikes), dtype=np.float64)
-        ce_ois = np.zeros(len(strikes), dtype=np.int64)
-        pe_ois = np.zeros(len(strikes), dtype=np.int64)
-        ce_oi_chgs = np.zeros(len(strikes), dtype=np.int64)
-        pe_oi_chgs = np.zeros(len(strikes), dtype=np.int64)
-
-        default_iv = max(vix_val / 100.0, 0.08)
-        modelled: set[float] = set()  # strikes with no live tick and no REST price
-        for i, k in enumerate(strikes):
-            ce_cid = build_option_contract_id(spec.exchange, sym, chosen_expiry, k, "CE")
-            pe_cid = build_option_contract_id(spec.exchange, sym, chosen_expiry, k, "PE")
-            ce_t = self.ticks.get(ce_cid)
-            pe_t = self.ticks.get(pe_cid)
-            rr = rest_by_k.get(float(k))
-
-            if ce_t and ce_t.ltp > 0:
-                ce_ltps[i], ce_bids[i], ce_asks[i], ce_ois[i] = ce_t.ltp, ce_t.bid, ce_t.ask, ce_t.oi or (rr.ce_oi if rr else 0)
-                ce_oi_chgs[i] = rr.ce_oi_change if rr else 0
-            elif rr is not None:
-                ce_ltps[i], ce_bids[i], ce_asks[i], ce_ois[i], ce_oi_chgs[i] = rr.ce_ltp, rr.ce_bid, rr.ce_ask, rr.ce_oi, rr.ce_oi_change
-            else:
-                modelled.add(float(k))
-                g = greeks_black76_scalar(fut_val, k, t_years, default_iv, "CE", r=0.0)
-                px = round_to_tick(g.price, spec.tick_size)
-                ce_ltps[i] = ce_bids[i] = ce_asks[i] = px
-
-            if pe_t and pe_t.ltp > 0:
-                pe_ltps[i], pe_bids[i], pe_asks[i], pe_ois[i] = pe_t.ltp, pe_t.bid, pe_t.ask, pe_t.oi or (rr.pe_oi if rr else 0)
-                pe_oi_chgs[i] = rr.pe_oi_change if rr else 0
-            elif rr is not None:
-                pe_ltps[i], pe_bids[i], pe_asks[i], pe_ois[i], pe_oi_chgs[i] = rr.pe_ltp, rr.pe_bid, rr.pe_ask, rr.pe_oi, rr.pe_oi_change
-            else:
-                modelled.add(float(k))
-                g = greeks_black76_scalar(fut_val, k, t_years, default_iv, "PE", r=0.0)
-                px = round_to_tick(g.price, spec.tick_size)
-                pe_ltps[i] = pe_bids[i] = pe_asks[i] = px
-
-        strikes_arr = np.asarray(strikes, dtype=np.float64)
-        fwd_price, syn_atm = compute_synthetic_forward(
-            strikes_arr, ce_ltps, pe_ltps, fut_val, r=0.0, t_years=t_years
-        )
-        ce_ivs = np.array(
-            [implied_volatility_black76(float(ce_ltps[i]), fwd_price, float(k), t_years, "CE", r=0.0) for i, k in enumerate(strikes)],
-            dtype=np.float64,
-        )
-        pe_ivs = np.array(
-            [implied_volatility_black76(float(pe_ltps[i]), fwd_price, float(k), t_years, "PE", r=0.0) for i, k in enumerate(strikes)],
-            dtype=np.float64,
-        )
-        ce_g = greeks_black76_vectorized(fwd_price, strikes_arr, t_years, ce_ivs, True, r=0.0)
-        pe_g = greeks_black76_vectorized(fwd_price, strikes_arr, t_years, pe_ivs, False, r=0.0)
-
-        rows: list[MockOptionRow] = []
-        for i, k in enumerate(strikes):
-            rows.append(
-                MockOptionRow(
-                    strike=float(k),
-                    ce_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k, "CE"),
-                    pe_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k, "PE"),
-                    ce_ltp=float(ce_ltps[i]),
-                    ce_bid=float(ce_bids[i]),
-                    ce_ask=float(ce_asks[i]),
-                    ce_iv=round(float(ce_ivs[i]) * 100.0, 2),
-                    ce_delta=round(float(ce_g["delta"][i]), 4),
-                    ce_gamma=round(float(ce_g["gamma"][i]), 6),
-                    ce_theta=round(float(ce_g["theta"][i]), 2),
-                    ce_vega=round(float(ce_g["vega"][i]), 2),
-                    ce_oi=int(ce_ois[i]),
-                    ce_oi_change=int(ce_oi_chgs[i]),
-                    pe_ltp=float(pe_ltps[i]),
-                    pe_bid=float(pe_bids[i]),
-                    pe_ask=float(pe_asks[i]),
-                    pe_iv=round(float(pe_ivs[i]) * 100.0, 2),
-                    pe_delta=round(float(pe_g["delta"][i]), 4),
-                    pe_gamma=round(float(pe_g["gamma"][i]), 6),
-                    pe_theta=round(float(pe_g["theta"][i]), 2),
-                    pe_vega=round(float(pe_g["vega"][i]), 2),
-                    pe_oi=int(pe_ois[i]),
-                    pe_oi_change=int(pe_oi_chgs[i]),
-                    is_modelled=float(k) in modelled,
-                )
-            )
-
-        day_open = await self._fetch_day_open_rest(sym, now_ist.date(), rest_chain.day_open if rest_chain else spot_val)
+        calls = {k: self._best_known(spec, sym, chosen_expiry, k, "CE", rest_by_k.get(k)) for k in strikes}
+        puts = {k: self._best_known(spec, sym, chosen_expiry, k, "PE", rest_by_k.get(k)) for k in strikes}
+        day_open = await self._fetch_day_open_rest(sym, now_ist.date())
         return (
-            MockChainData(
-                symbol=sym,
-                exchange=spec.exchange,
-                expiry=chosen_expiry,
-                as_of=now_ist,
-                spot=round(spot_val, 2),
-                futures_price=round(fut_val, 2),
-                forward_price=round(fwd_price, 2),
-                india_vix=round(vix_val, 2),
-                atm_strike=syn_atm,
-                lot_size=spec.lot_size,
-                strike_step=spec.strike_step,
-                futures_contract_id=fut_cid,
-                rows=rows,
-                day_open=day_open,
-                data_quality="PARTIAL" if modelled else "REAL",
-            ),
+            self._chain_from_quotes(sym, chosen_expiry, now_ist, spot_val, calls, puts, day_open),
             expiries,
         )
 
+    def _best_known(
+        self, spec: InstrumentSpec, sym: str, expiry: date, strike: float, opt: Side, rest: MockOptionRow | None
+    ) -> SideQuote | None:
+        """The newest price Dhan sent for this option, or None if it sent none."""
+        tick = self.ticks.get(build_option_contract_id(spec.exchange, sym, expiry, strike, opt))
+        side = opt.lower()
+        oi = int(getattr(rest, f"{side}_oi", 0))
+        oi_change = int(getattr(rest, f"{side}_oi_change", 0))
+        if tick is not None and tick.ltp > 0:
+            return SideQuote(ltp=tick.ltp, bid=tick.bid, ask=tick.ask, oi=tick.oi or oi, oi_change=oi_change)
+        if rest is None:
+            return None
+        return SideQuote(
+            ltp=getattr(rest, f"{side}_ltp"),
+            bid=getattr(rest, f"{side}_bid"),
+            ask=getattr(rest, f"{side}_ask"),
+            oi=oi,
+            oi_change=oi_change,
+        )
+
+    def _live_price(self, contract_id: str) -> float:
+        tick = self.ticks.get(contract_id)
+        return tick.ltp if tick is not None and tick.ltp > 0 else 0.0
+
+    def _chain_from_quotes(
+        self,
+        sym: str,
+        expiry: date,
+        as_of: datetime,
+        spot: float,
+        calls: dict[float, SideQuote | None],
+        puts: dict[float, SideQuote | None],
+        day_open: float,
+    ) -> MockChainData:
+        """A chain of exactly what Dhan sent. Strikes without any price are left out."""
+        spec = get_instrument_spec(sym, expiry)
+        t_years = max(time_to_expiry_years(as_of, expiry), 1.0 / (365.0 * 24.0))
+        call_px = {k: q.ltp for k, q in calls.items() if q is not None and q.ltp > 0}
+        put_px = {k: q.ltp for k, q in puts.items() if q is not None and q.ltp > 0}
+        priced = sorted(call_px.keys() | put_px.keys())
+        future_id = future_contract_for(sym, expiry)
+        synthetic = forward_from_prices(call_px, put_px)
+        return MockChainData(
+            symbol=sym,
+            exchange=spec.exchange,
+            expiry=expiry,
+            as_of=as_of,
+            spot=round(spot, 2),
+            futures_price=round(self._live_price(future_id), 2),
+            forward_price=round(synthetic[0], 2) if synthetic else 0.0,
+            india_vix=round(self._live_price(_VIX_CID), 2),
+            atm_strike=synthetic[1] if synthetic else min(priced, key=lambda k: abs(k - spot), default=0.0),
+            lot_size=spec.lot_size,
+            strike_step=spec.strike_step,
+            futures_contract_id=future_id,
+            rows=[
+                option_row(
+                    spec, sym, expiry, k, calls.get(k), puts.get(k), synthetic[0] if synthetic else spot, t_years
+                )
+                for k in priced
+            ],
+            day_open=day_open,
+        )
+
+    def _no_prices(self, sym: str, expiry: date, as_of: datetime) -> MockChainData:
+        """Nothing to show: every price is 0, which the screens present as "not available"."""
+        return replace(
+            self._chain_from_quotes(sym, expiry, as_of, 0.0, {}, {}, 0.0), futures_price=0.0, india_vix=0.0
+        )
+
     async def live_option_chain(self, symbol: str, expiry: date) -> MockChainData | None:
-        """Dhan's own current prices, or None. Never stored, modelled or test prices."""
+        """Dhan's own current prices, or None. Never stored or test prices."""
         if not self.token_manager.market_data_ready():
             return None
         now = datetime.now(IST)
@@ -968,8 +806,7 @@ class DhanLiveMarketProvider:
         return chain
 
     def live_vix(self) -> float | None:
-        tick = self.ticks.get("IDX_I:INDIAVIX:SPOT")
-        return tick.ltp if tick is not None and tick.ltp > 0 else None
+        return self._live_price(_VIX_CID) or None
 
     async def get_contract_quotes(
         self, contract_ids: list[str], as_of: datetime | None = None
@@ -1004,52 +841,15 @@ class DhanLiveMarketProvider:
             grouped: dict[tuple[str, date], list[str]] = {}
             for cid in contract_ids:
                 parsed = parse_contract_id(cid)
-                if parsed.expiry is None or parsed.kind == "SPOT":
+                if parsed.expiry is None or parsed.kind not in ("CE", "PE"):
                     continue
                 grouped.setdefault((parsed.symbol, parsed.expiry), []).append(cid)
             for (sym, exp_date), cids in grouped.items():
                 chain, _ = await self.get_option_chain(sym, expiry=exp_date, as_of=now_ist)
-                by_strike = {r.strike: r for r in chain.rows}
+                if chain.expiry != exp_date:
+                    continue
                 fresh = (now_real - chain.as_of).total_seconds() <= _LIVE_SNAPSHOT_MAX_AGE_S
-                for cid in cids:
-                    p = parse_contract_id(cid)
-                    if p.kind == "FUT":
-                        quotes[cid] = LegQuoteSchema(
-                            contract_id=cid,
-                            expiry=exp_date,
-                            strike=None,
-                            option_type="FUT",
-                            ltp=chain.futures_price,
-                            bid=chain.futures_price,
-                            ask=chain.futures_price,
-                            iv=0.0,
-                            delta=1.0,
-                            gamma=0.0,
-                            theta=0.0,
-                            vega=0.0,
-                            forward_price=chain.forward_price,
-                            updated_at=now_ist,
-                        )
-                    elif p.strike is not None and p.strike in by_strike:
-                        r = by_strike[p.strike]
-                        is_ce = p.kind == "CE"
-                        quotes[cid] = LegQuoteSchema(
-                            contract_id=cid,
-                            expiry=exp_date,
-                            strike=r.strike,
-                            option_type="CE" if is_ce else "PE",
-                            ltp=r.ce_ltp if is_ce else r.pe_ltp,
-                            bid=r.ce_bid if is_ce else r.pe_bid,
-                            ask=r.ce_ask if is_ce else r.pe_ask,
-                            iv=r.ce_iv if is_ce else r.pe_iv,
-                            delta=r.ce_delta if is_ce else r.pe_delta,
-                            gamma=r.ce_gamma if is_ce else r.pe_gamma,
-                            theta=r.ce_theta if is_ce else r.pe_theta,
-                            vega=r.ce_vega if is_ce else r.pe_vega,
-                            forward_price=chain.forward_price,
-                            updated_at=chain.as_of,
-                            is_live=fresh and not r.is_modelled,
-                        )
+                quotes |= chain_quotes(chain, cids, chain.as_of, is_live=fresh)
 
         # Overlay live Dhan WS ticks wherever present
         for cid in contract_ids:
@@ -1059,42 +859,51 @@ class DhanLiveMarketProvider:
             parsed = parse_contract_id(cid)
             if parsed.expiry is None or parsed.kind == "SPOT":
                 continue
-            base_q = quotes.get(cid)
-            if base_q is None:
-                continue
             if parsed.kind == "FUT":
-                quotes[cid] = base_q.model_copy(
-                    update={
-                        "ltp": tick.ltp,
-                        "bid": tick.bid,
-                        "ask": tick.ask,
-                        "updated_at": tick.updated_at or now_ist,
-                        "is_live": self._connected_ws,
-                    }
+                quotes[cid] = LegQuoteSchema(
+                    contract_id=cid,
+                    expiry=parsed.expiry,
+                    strike=None,
+                    option_type="FUT",
+                    ltp=tick.ltp,
+                    bid=tick.bid,
+                    ask=tick.ask,
+                    iv=0.0,
+                    delta=1.0,
+                    gamma=0.0,
+                    theta=0.0,
+                    vega=0.0,
+                    forward_price=tick.ltp,
+                    updated_at=tick.updated_at or now_ist,
+                    is_live=self._connected_ws,
                 )
-            else:
-                t_years = max(time_to_expiry_years(now_ist, parsed.expiry), 1.0 / (365.0 * 24.0))
-                fwd = base_q.forward_price or tick.ltp
-                iv_dec = implied_volatility_black76(
-                    tick.ltp, fwd, float(parsed.strike or fwd), t_years, parsed.kind, r=0.0
-                )
-                g = greeks_black76_scalar(
-                    fwd, float(parsed.strike or fwd), t_years, iv_dec, parsed.kind, r=0.0
-                )
-                quotes[cid] = base_q.model_copy(
-                    update={
-                        "ltp": tick.ltp,
-                        "bid": tick.bid,
-                        "ask": tick.ask,
-                        "iv": round(iv_dec * 100.0, 2),
-                        "delta": round(g.delta, 4),
-                        "gamma": round(g.gamma, 6),
-                        "theta": round(g.theta, 2),
-                        "vega": round(g.vega, 2),
-                        "updated_at": tick.updated_at or now_ist,
-                        "is_live": self._connected_ws,
-                    }
-                )
+                continue
+            base_q = quotes.get(cid)
+            forward = (base_q.forward_price if base_q else 0.0) or self._live_price(
+                build_spot_contract_id(parsed.symbol)
+            )
+            if forward <= 0 or parsed.strike is None:
+                continue
+            t_years = max(time_to_expiry_years(now_ist, parsed.expiry), 1.0 / (365.0 * 24.0))
+            iv = implied_volatility_black76(tick.ltp, forward, parsed.strike, t_years, parsed.kind, r=0.0)
+            g = greeks_black76_scalar(forward, parsed.strike, t_years, iv, parsed.kind, r=0.0)
+            quotes[cid] = LegQuoteSchema(
+                contract_id=cid,
+                expiry=parsed.expiry,
+                strike=parsed.strike,
+                option_type=parsed.kind,
+                ltp=tick.ltp,
+                bid=tick.bid,
+                ask=tick.ask,
+                iv=round(iv * 100.0, 2),
+                delta=round(g.delta, 4),
+                gamma=round(g.gamma, 6),
+                theta=round(g.theta, 2),
+                vega=round(g.vega, 2),
+                forward_price=forward,
+                updated_at=tick.updated_at or now_ist,
+                is_live=self._connected_ws,
+            )
         return quotes
 
     async def build_tick_frame(
@@ -1109,8 +918,11 @@ class DhanLiveMarketProvider:
         now_ist, _ = resolve_effective_as_of(as_of)
         chain, _ = await self.get_option_chain(symbol, expiry=chain_expiry, as_of=now_ist)
         if self.token_manager.market_data_ready() and chain.rows:
+            # The one place that decides what to stream. Doing it for every chain that is read would
+            # drop the open legs' own prices each time, and get them back only a moment later.
+            near = _strikes_around(chain.spot, get_instrument_spec(symbol, chain.expiry))
             self._update_desired_subscriptions(
-                symbol, chain.expiry, [r.strike for r in chain.rows], active_contracts
+                symbol, chain.expiry, sorted({*near, *(r.strike for r in chain.rows)}), active_contracts
             )
         leg_quotes = (
             await self.get_contract_quotes(active_contracts, as_of=now_ist)
@@ -1133,5 +945,4 @@ class DhanLiveMarketProvider:
                 for r in chain.rows
             ],
             leg_quotes=leg_quotes,
-            data_quality=chain.data_quality,  # type: ignore[arg-type]
         )

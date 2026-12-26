@@ -21,7 +21,7 @@ function result(pnls: number[], worse: number | null = 1): BacktestRunResponse {
   return {
     total_pnl: pnls.reduce((a, b) => a + b, 0),
     worse_fills_pnl: worse,
-    trades: pnls.map((net_pnl) => ({ net_pnl, estimated: false })),
+    trades: pnls.map((net_pnl) => ({ net_pnl, old_price: false })),
   } as BacktestRunResponse;
 }
 const steady = Array.from({ length: 60 }, (_, i) => (i % 3 === 0 ? -100 : 100));

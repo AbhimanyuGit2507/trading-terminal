@@ -1,9 +1,11 @@
-"""ParquetHistoricalProvider: stateless :memory: DuckDB reader over Hive-partitioned Parquet."""
+"""ParquetHistoricalProvider: stateless :memory: DuckDB reader over Hive-partitioned Parquet.
+
+It only ever returns prices the exchange recorded. What was not recorded is left out.
+"""
 
 from __future__ import annotations
 
 import asyncio
-import math
 from bisect import bisect_right
 from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
@@ -11,49 +13,32 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
-import numpy as np
 
 from app.core.calendar import (
     IST,
     ExpiryInfo,
     InstrumentSpec,
+    future_contract_for,
     get_instrument_spec,
-    round_to_tick,
     time_to_expiry_years,
     to_ist,
 )
 from app.core.calendar import (
     get_expiries as calendar_get_expiries,
 )
-from app.core.contracts import (
-    build_future_contract_id,
-    build_option_contract_id,
-    parse_contract_id,
-)
-from app.quant.black76 import (
-    compute_synthetic_forward,
-    greeks_black76_scalar,
-    greeks_black76_vectorized,
-    implied_volatility_black76,
-)
-from app.quant.mock_chain import DEFAULT_VIX, MockChainData, MockOptionRow, svi_skew_iv
+from app.core.contracts import parse_contract_id
+from app.quant.mock_chain import MockChainData
+from app.quant.option_rows import SideQuote, chain_quotes, forward_from_prices, option_row
 from app.schemas.domain import IndexSymbol, LegQuoteSchema, OptionChainRowSchema, WsTickFrameSchema
-from app.services.historical_ingestor import source_sql, with_source_column
-
-# Strikes shown on each side of ATM even when Dhan recorded fewer (it keeps only ATM+-3 for
-# expiries beyond the nearest).
-_MIN_STRIKES = 10
+from app.services.historical_ingestor import recorded_bars, recorded_days_sql
 
 
 @dataclass(slots=True)
 class _CachedDayBars:
     mtime_ns: int
     timestamps: list[datetime]
-    spot_fut_by_ts: dict[datetime, tuple[float, float]]
+    spot_by_ts: dict[datetime, float]
     expiries_present: list[date]
-    # Recorded by the exchange (True) or estimated by a model (False)
-    recorded_by_expiry: dict[date, bool]
-    futures_by_exp_ts: dict[date, dict[datetime, float]]
     # expiry -> sorted list of (ts, strike, option_type, close, oi, iv)
     bars_by_exp_ts: dict[date, dict[datetime, list[tuple[float, str, float, int, float]]]]
 
@@ -69,7 +54,7 @@ class ParquetHistoricalProvider:
         self.parquet_dir = Path(parquet_dir)
         self.forward_fill_minutes = forward_fill_minutes
         self._day_cache: OrderedDict[tuple[str, date], _CachedDayBars] = OrderedDict()
-        self._avail_dates_cache: dict[str, tuple[tuple[tuple[str, int], ...], list[date]]] = {}
+        self._days_by_file: dict[Path, tuple[int, list[date]]] = {}
 
     def _partition_path(self, symbol: str, d: date) -> Path:
         return (
@@ -79,9 +64,6 @@ class ParquetHistoricalProvider:
             / f"month={d.month:02d}"
             / "data.parquet"
         )
-
-    def _symbol_glob(self, symbol: str) -> str:
-        return str(self.parquet_dir / f"symbol={symbol.upper()}" / "year=*" / "month=*" / "data.parquet")
 
     def _load_day_cached(self, sym: str, bar_date: date) -> _CachedDayBars:
         part_path = self._partition_path(sym, bar_date)
@@ -99,45 +81,30 @@ class ParquetHistoricalProvider:
         session_last = datetime(bar_date.year, bar_date.month, bar_date.day, 15, 29, 0)
         with duckdb.connect(":memory:") as con:
             con.execute("SET memory_limit='96MB'; SET threads=1;")
-            # Where a day has recorded bars for an expiry, ignore modelled leftovers for it.
             rows = con.execute(
                 f"""
-                WITH day AS (
-                    SELECT * FROM {with_source_column(con, part_path)}
-                    WHERE timestamp_ist >= ? AND timestamp_ist <= ?
-                ), labelled AS (
-                    SELECT * REPLACE ({source_sql()} AS source) FROM day
-                )
-                SELECT timestamp_ist, expiry, strike, option_type, close, oi, iv, spot_close,
-                       futures_close, source
-                FROM labelled
-                QUALIFY source = 'dhan' OR NOT bool_or(source = 'dhan') OVER (PARTITION BY expiry)
+                SELECT timestamp_ist, expiry, strike, option_type, close, oi, iv, spot_close
+                FROM {recorded_bars(con, part_path, "timestamp_ist >= ? AND timestamp_ist <= ?")}
                 ORDER BY timestamp_ist ASC
                 """,
                 [session_open, session_last],
             ).fetchall()
 
-        spot_fut_by_ts: dict[datetime, tuple[float, float]] = {}
-        futures_by_exp_ts: dict[date, dict[datetime, float]] = defaultdict(dict)
-        recorded: dict[date, bool] = {}
+        spot_by_ts: dict[datetime, float] = {}
         bars_by_exp_ts: dict[date, dict[datetime, list[tuple[float, str, float, int, float]]]] = defaultdict(
             lambda: defaultdict(list)
         )
-        for ts, exp_d, k_raw, opt_type, close_px, oi_val, iv_raw, spot_c, fut_c, src in rows:
-            spot_fut_by_ts[ts] = (float(spot_c), float(fut_c))
-            futures_by_exp_ts[exp_d][ts] = float(fut_c)
-            recorded[exp_d] = src == "dhan"
+        for ts, exp_d, k_raw, opt_type, close_px, oi_val, iv_raw, spot_c in rows:
+            spot_by_ts[ts] = float(spot_c)
             bars_by_exp_ts[exp_d][ts].append(
                 (float(k_raw), str(opt_type), float(close_px), int(oi_val), float(iv_raw))
             )
 
         day_obj = _CachedDayBars(
             mtime_ns=mtime_ns,
-            timestamps=sorted(spot_fut_by_ts.keys()),
-            spot_fut_by_ts=spot_fut_by_ts,
-            expiries_present=sorted(d for d in recorded if d >= bar_date),
-            recorded_by_expiry=recorded,
-            futures_by_exp_ts=dict(futures_by_exp_ts),
+            timestamps=sorted(spot_by_ts),
+            spot_by_ts=spot_by_ts,
+            expiries_present=sorted(d for d in bars_by_exp_ts if d >= bar_date),
             bars_by_exp_ts=dict(bars_by_exp_ts),
         )
         self._day_cache[key] = day_obj
@@ -146,59 +113,37 @@ class ParquetHistoricalProvider:
             self._day_cache.popitem(last=False)
         return day_obj
 
-    def get_available_dates(self, symbol: str) -> list[date]:
-        sym = symbol.upper()
-        sym_dir = self.parquet_dir / f"symbol={sym}"
-        if not sym_dir.exists():
-            return []
-        files = sorted(sym_dir.rglob("data.parquet"))
-        if not files:
-            return []
-        sig = tuple((str(f), f.stat().st_mtime_ns) for f in files)
-        cached = self._avail_dates_cache.get(sym)
-        if cached is not None and cached[0] == sig:
+    def _files(self, symbol: str) -> list[Path]:
+        return sorted((self.parquet_dir / f"symbol={symbol.upper()}").rglob("data.parquet"))
+
+    def _recorded_days(self, path: Path) -> list[date]:
+        """Days with recorded prices in one monthly file, read again only when the file changes."""
+        mtime_ns = path.stat().st_mtime_ns
+        cached = self._days_by_file.get(path)
+        if cached is not None and cached[0] == mtime_ns:
             return cached[1]
-        glob_sql = self._symbol_glob(symbol).replace("'", "''")
         with duckdb.connect(":memory:") as con:
             con.execute("SET memory_limit='96MB'; SET threads=1;")
-            rows = con.execute(
-                f"""
-                SELECT DISTINCT CAST(timestamp_ist AS DATE) AS d
-                FROM read_parquet('{glob_sql}', hive_partitioning=true)
-                ORDER BY d ASC
-                """
-            ).fetchall()
-        dates = [r[0] for r in rows]
-        self._avail_dates_cache[sym] = (sig, dates)
-        return dates
+            days = sorted(row[0] for row in con.execute(recorded_days_sql(con, path)).fetchall())
+        self._days_by_file[path] = (mtime_ns, days)
+        return days
 
-    def recorded_dates(self, symbol: str, since: date) -> set[date]:
-        """Trading days that hold prices recorded by the exchange (not modelled ones)."""
-        found: set[date] = set()
-        for path in sorted((self.parquet_dir / f"symbol={symbol.upper()}").rglob("data.parquet")):
-            with duckdb.connect(":memory:") as con:
-                con.execute("SET memory_limit='96MB'; SET threads=1;")
-                rows = con.execute(
-                    f"""
-                    SELECT DISTINCT CAST(timestamp_ist AS DATE) FROM (
-                        SELECT timestamp_ist, {source_sql()} AS src
-                        FROM {with_source_column(con, path)}
-                        WHERE timestamp_ist >= ?
-                    ) WHERE src = 'dhan'
-                    """,
-                    [datetime.combine(since, datetime.min.time())],
-                ).fetchall()
-            found.update(row[0] for row in rows)
-        return found
+    def get_available_dates(self, symbol: str) -> list[date]:
+        """Trading days that hold prices recorded by the exchange."""
+        return sorted({d for path in self._files(symbol) for d in self._recorded_days(path)})
+
+    def latest_date(self, symbol: str) -> date | None:
+        """The newest recorded day. Reads only the newest file, however long the history is."""
+        return next((days[-1] for path in reversed(self._files(symbol)) if (days := self._recorded_days(path))), None)
 
     def index_close(self, symbol: str, d: date) -> float | None:
-        """Index settlement estimate: exchanges average the last half hour, not the last tick."""
+        """Settlement level: exchanges average the last half hour, so the recorded minutes are too."""
         try:
             day = self._load_day_cached(symbol.upper(), d)
         except FileNotFoundError:
             return None
         cutoff = datetime(d.year, d.month, d.day, 15, 0)
-        closing = [px for ts, (px, _) in day.spot_fut_by_ts.items() if ts >= cutoff and px > 0]
+        closing = [px for ts, px in day.spot_by_ts.items() if ts >= cutoff and px > 0]
         return round(sum(closing) / len(closing), 2) if closing else None
 
     def has_data_for_date(self, symbol: str, d: date) -> bool:
@@ -267,8 +212,6 @@ class ParquetHistoricalProvider:
             raise ValueError(f"No active expiries found for {sym} on {bar_date.isoformat()}")
         if expiry is not None and expiry < bar_date:
             expiry = None  # the clock has moved past it: continue with the nearest live expiry
-        chosen_expiry = expiry or expiries[0].expiry_date
-
         # Clamp bar timestamp inside trading session [09:15, 15:29] for intra-session lookup
         session_open = datetime(bar_date.year, bar_date.month, bar_date.day, 9, 15, 0)
         session_last = datetime(bar_date.year, bar_date.month, bar_date.day, 15, 29, 0)
@@ -281,8 +224,9 @@ class ParquetHistoricalProvider:
         if idx < 0:
             raise FileNotFoundError(f"No Parquet bars for {sym} on {bar_date.isoformat()}")
 
-        bar_ts = day_bars.timestamps[idx]
-        spot_val = day_bars.spot_fut_by_ts[bar_ts][0]
+        spot_val = day_bars.spot_by_ts[day_bars.timestamps[idx]]
+        # An expiry picked by the user stays picked, even if nothing was recorded for it.
+        chosen_expiry = expiry or (day_bars.expiries_present or [expiries[0].expiry_date])[0]
         exp_ts_map = day_bars.bars_by_exp_ts.get(chosen_expiry, {})
 
         latest_by_key: dict[tuple[float, str], tuple[float, int, float]] = {}
@@ -304,145 +248,28 @@ class ParquetHistoricalProvider:
 
         spec = get_instrument_spec(sym, chosen_expiry)
         t_years = time_to_expiry_years(now_ist, chosen_expiry)
-        t_eff = max(t_years, 1.0 / (365.0 * 24.0))
-
-        # No futures prices are recorded, so this is the fair value for the chosen expiry.
-        fut_val = day_bars.futures_by_exp_ts.get(chosen_expiry, {}).get(bar_ts) or (
-            spot_val * math.exp(0.065 * t_eff)
-        )
-
-        # Organize printed bars by strike
-        ce_map: dict[float, tuple[float, int, float]] = {}
-        pe_map: dict[float, tuple[float, int, float]] = {}
-        strike_set: set[float] = set()
-        for (k_f, opt_type), tup in latest_by_key.items():
-            strike_set.add(k_f)
-            if opt_type == "CE":
-                ce_map[k_f] = tup
-            elif opt_type == "PE":
-                pe_map[k_f] = tup
-
-        # Always offer a usable strike range. Strikes nobody recorded are filled in with a
-        # Black-76 estimate and flagged, instead of silently showing another expiry.
-        atm_k = round(spot_val / spec.strike_step) * spec.strike_step
-        strike_set.update(
-            float(atm_k + i * spec.strike_step) for i in range(-_MIN_STRIKES, _MIN_STRIKES + 1)
-        )
-        is_recorded = day_bars.recorded_by_expiry.get(chosen_expiry, False)
-        strikes_sorted = sorted(strike_set)
-        # Compute Synthetic Forward from strikes that have both CE and PE quotes
-        both_k = [k for k in strikes_sorted if k in ce_map and k in pe_map]
-        if both_k:
-            fwd_price, syn_atm = compute_synthetic_forward(
-                strikes=both_k,
-                call_ltps=[ce_map[k][0] for k in both_k],
-                put_ltps=[pe_map[k][0] for k in both_k],
-                spot_fallback=fut_val,
-                r=0.0,
-                t_years=t_eff,
-            )
-        else:
-            fwd_price = fut_val
-            syn_atm = float(min(strikes_sorted, key=lambda k: abs(k - spot_val)))
-        if syn_atm not in ce_map and both_k:
-            syn_atm = min(both_k, key=lambda k: abs(k - fwd_price))
-
-        # Determine baseline ATM IV for missing-leg theoretical fallback
-        atm_iv_candidates = [
-            ce_map[k][2] for k in (syn_atm,) if k in ce_map and ce_map[k][2] > 0
-        ] + [pe_map[k][2] for k in (syn_atm,) if k in pe_map and pe_map[k][2] > 0]
-        atm_iv = (
-            float(np.mean(atm_iv_candidates))
-            if atm_iv_candidates
-            else self._nearest_recorded_atm_iv(day_bars, bar_naive, spot_val, now_ist)
-        )
-        vix_est = round(atm_iv * 100.0, 2)
-
-        # Resolve LTP and IV for every strike (backfilling IV or missing single side via Black-76)
-        strikes_arr = np.asarray(strikes_sorted, dtype=np.float64)
-        fallback_ivs = svi_skew_iv(strikes_arr, fwd_price, atm_iv, t_eff)
-
-        ce_ltps = np.empty(len(strikes_sorted), dtype=np.float64)
-        pe_ltps = np.empty(len(strikes_sorted), dtype=np.float64)
-        ce_ivs = np.empty(len(strikes_sorted), dtype=np.float64)
-        pe_ivs = np.empty(len(strikes_sorted), dtype=np.float64)
-        ce_ois = np.zeros(len(strikes_sorted), dtype=np.int64)
-        pe_ois = np.zeros(len(strikes_sorted), dtype=np.int64)
-
-        for i, k in enumerate(strikes_sorted):
-            fb_iv = float(fallback_ivs[i])
-            if k in ce_map:
-                px, oi_v, iv_v = ce_map[k]
-                if iv_v <= 0.0 and px > 0.0 and t_years > 0.0:
-                    iv_v = implied_volatility_black76(px, fwd_price, k, t_years, "CE", r=0.0)
-                ce_ltps[i] = px
-                ce_ivs[i] = iv_v if iv_v > 0.0 else fb_iv
-                ce_ois[i] = oi_v
-            else:
-                g_fb = greeks_black76_scalar(fwd_price, k, t_years, fb_iv, "CE", r=0.0)
-                ce_ltps[i] = round_to_tick(g_fb.price, spec.tick_size) if t_years > 0 else round(g_fb.price, 2)
-                ce_ivs[i] = fb_iv
-
-            if k in pe_map:
-                px, oi_v, iv_v = pe_map[k]
-                if iv_v <= 0.0 and px > 0.0 and t_years > 0.0:
-                    iv_v = implied_volatility_black76(px, fwd_price, k, t_years, "PE", r=0.0)
-                pe_ltps[i] = px
-                pe_ivs[i] = iv_v if iv_v > 0.0 else fb_iv
-                pe_ois[i] = oi_v
-            else:
-                g_fb = greeks_black76_scalar(fwd_price, k, t_years, fb_iv, "PE", r=0.0)
-                pe_ltps[i] = round_to_tick(g_fb.price, spec.tick_size) if t_years > 0 else round(g_fb.price, 2)
-                pe_ivs[i] = fb_iv
-
-        ce_g = greeks_black76_vectorized(fwd_price, strikes_arr, t_years, ce_ivs, True, r=0.0)
-        pe_g = greeks_black76_vectorized(fwd_price, strikes_arr, t_years, pe_ivs, False, r=0.0)
 
         first_oi: dict[tuple[float, str], int] = {}
-        if is_recorded:
-            for ts_key in sorted(exp_ts_map):
-                if ts_key > bar_naive:
-                    break
-                for k_f, opt_type, _, oi_val, _ in exp_ts_map[ts_key]:
-                    first_oi.setdefault((k_f, opt_type), oi_val)
+        for ts_key in sorted(exp_ts_map):
+            if ts_key > bar_naive:
+                break
+            for k_f, opt_type, _, oi_val, _ in exp_ts_map[ts_key]:
+                first_oi.setdefault((k_f, opt_type), oi_val)
 
-        modelled_count = 0
-        rows: list[MockOptionRow] = []
-        for i, k in enumerate(strikes_sorted):
-            is_modelled = not is_recorded or k not in ce_map or k not in pe_map
-            modelled_count += is_modelled
-            ce_ltp = float(ce_ltps[i])
-            pe_ltp = float(pe_ltps[i])
-            ce_sp = max(spec.tick_size, round_to_tick(ce_ltp * 0.004, spec.tick_size))
-            pe_sp = max(spec.tick_size, round_to_tick(pe_ltp * 0.004, spec.tick_size))
-            rows.append(
-                MockOptionRow(
-                    strike=k,
-                    ce_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k, "CE"),
-                    pe_contract_id=build_option_contract_id(spec.exchange, sym, chosen_expiry, k, "PE"),
-                    ce_ltp=ce_ltp,
-                    ce_bid=max(0.0, round(ce_ltp - ce_sp, 2)),
-                    ce_ask=round(ce_ltp + ce_sp, 2),
-                    ce_iv=round(float(ce_ivs[i]) * 100.0, 2),
-                    ce_delta=round(float(ce_g["delta"][i]), 4),
-                    ce_gamma=round(float(ce_g["gamma"][i]), 6),
-                    ce_theta=round(float(ce_g["theta"][i]), 2),
-                    ce_vega=round(float(ce_g["vega"][i]), 2),
-                    ce_oi=int(ce_ois[i]),
-                    ce_oi_change=int(ce_ois[i]) - first_oi.get((k, "CE"), int(ce_ois[i])),
-                    pe_ltp=pe_ltp,
-                    pe_bid=max(0.0, round(pe_ltp - pe_sp, 2)),
-                    pe_ask=round(pe_ltp + pe_sp, 2),
-                    pe_iv=round(float(pe_ivs[i]) * 100.0, 2),
-                    pe_delta=round(float(pe_g["delta"][i]), 4),
-                    pe_gamma=round(float(pe_g["gamma"][i]), 6),
-                    pe_theta=round(float(pe_g["theta"][i]), 2),
-                    pe_vega=round(float(pe_g["vega"][i]), 2),
-                    pe_oi=int(pe_ois[i]),
-                    pe_oi_change=int(pe_ois[i]) - first_oi.get((k, "PE"), int(pe_ois[i])),
-                    is_modelled=is_modelled,
-                )
-            )
+        def quotes_of(side: str) -> dict[float, SideQuote]:
+            return {
+                k: SideQuote(ltp=px, iv=iv, oi=oi, oi_change=oi - first_oi.get((k, opt), oi))
+                for (k, opt), (px, oi, iv) in latest_by_key.items()
+                if opt == side and px > 0
+            }
+
+        calls, puts = quotes_of("CE"), quotes_of("PE")
+        synthetic = forward_from_prices(
+            {k: q.ltp for k, q in calls.items()}, {k: q.ltp for k, q in puts.items()}
+        )
+        strikes = sorted(calls.keys() | puts.keys())
+        atm_strike = synthetic[1] if synthetic else min(strikes, key=lambda k: abs(k - spot_val), default=0.0)
+        forward = synthetic[0] if synthetic else spot_val
 
         return (
             MockChainData(
@@ -451,47 +278,22 @@ class ParquetHistoricalProvider:
                 expiry=chosen_expiry,
                 as_of=now_ist,
                 spot=round(spot_val, 2),
-                futures_price=round(fut_val, 2),
-                forward_price=round(fwd_price, 2),
-                india_vix=vix_est,
-                atm_strike=syn_atm,
+                # Neither futures nor India VIX is recorded minute by minute.
+                futures_price=0.0,
+                forward_price=round(synthetic[0], 2) if synthetic else 0.0,
+                india_vix=0.0,
+                atm_strike=atm_strike,
                 lot_size=spec.lot_size,
                 strike_step=spec.strike_step,
-                futures_contract_id=build_future_contract_id(spec.exchange, sym, chosen_expiry),
-                rows=rows,
-                day_open=round(day_bars.spot_fut_by_ts[day_bars.timestamps[0]][0], 2),
-                data_quality=(
-                    "REAL"
-                    if modelled_count == 0
-                    else ("PARTIAL" if modelled_count < len(rows) else "MODELLED")
-                ),
+                futures_contract_id=future_contract_for(sym, chosen_expiry),
+                rows=[
+                    option_row(spec, sym, chosen_expiry, k, calls.get(k), puts.get(k), forward, t_years)
+                    for k in strikes
+                ],
+                day_open=round(day_bars.spot_by_ts[day_bars.timestamps[0]], 2),
             ),
             expiries,
         )
-
-    @staticmethod
-    def _nearest_recorded_atm_iv(
-        day_bars: _CachedDayBars, bar_naive: datetime, spot: float, now_ist: datetime
-    ) -> float:
-        """ATM IV from whichever stored expiry has a print at this time (recorded ones first)."""
-        order = sorted(
-            day_bars.expiries_present,
-            key=lambda d: (not day_bars.recorded_by_expiry.get(d, False), d),
-        )
-        for exp in order:
-            ts_map = day_bars.bars_by_exp_ts[exp]
-            past = [ts for ts in ts_map if ts <= bar_naive]
-            if not past:
-                continue
-            strike, opt, close_px, _, iv = min(ts_map[max(past)], key=lambda b: abs(b[0] - spot))
-            if iv <= 0.0:
-                t = max(time_to_expiry_years(now_ist, exp), 1.0 / (365.0 * 24.0))
-                iv = implied_volatility_black76(
-                    close_px, spot * math.exp(0.065 * t), strike, t, opt, r=0.0  # type: ignore[arg-type]
-                )
-            if iv > 0.0:
-                return float(iv)
-        return DEFAULT_VIX / 100.0
 
     async def get_contract_quotes(
         self,
@@ -499,126 +301,24 @@ class ParquetHistoricalProvider:
         as_of: datetime | None = None,
         preloaded_chain: MockChainData | None = None,
     ) -> dict[str, LegQuoteSchema]:
+        """The recorded price of each contract. One without a price is left out of the answer."""
         now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
-        grouped: dict[tuple[str, date], list[tuple[str, str, float | None]]] = defaultdict(list)
+        grouped: dict[tuple[str, date], list[str]] = defaultdict(list)
         for cid in contract_ids:
             parsed = parse_contract_id(cid)
-            if parsed.kind == "SPOT" or parsed.expiry is None:
-                continue
-            grouped[(parsed.symbol, parsed.expiry)].append((cid, parsed.kind, parsed.strike))
+            if parsed.kind in ("CE", "PE") and parsed.expiry is not None:
+                grouped[(parsed.symbol, parsed.expiry)].append(cid)
 
         quotes: dict[str, LegQuoteSchema] = {}
-        for (sym, exp_date), items in grouped.items():
-            if (
-                preloaded_chain is not None
-                and preloaded_chain.symbol == sym
-                and preloaded_chain.expiry == exp_date
-            ):
-                chain = preloaded_chain
-            else:
+        for (sym, exp_date), cids in grouped.items():
+            chain = preloaded_chain
+            if chain is None or chain.symbol != sym or chain.expiry != exp_date:
                 try:
                     chain, _ = await self.get_option_chain(sym, expiry=exp_date, as_of=now_ist)
                 except FileNotFoundError:
-                    # If far-expiry (e.g., Calendar far leg) doesn't have its own bars at this minute,
-                    # derive spot/VIX from primary chain and price theoretically via Black-76
-                    if preloaded_chain is not None and preloaded_chain.symbol == sym:
-                        chain = preloaded_chain
-                    else:
-                        chain, _ = await self.get_option_chain(sym, expiry=None, as_of=now_ist)
-
-            by_strike = {r.strike: r for r in chain.rows}
-            spec = get_instrument_spec(sym, exp_date)
-            t_years = time_to_expiry_years(now_ist, exp_date)
-            t_eff = max(t_years, 1.0 / (365.0 * 24.0))
-            fwd_for_exp = (
-                chain.forward_price
-                if chain.expiry == exp_date
-                else round(chain.spot * math.exp(0.065 * t_eff), 2)
-            )
-
-            for cid, kind, strike in items:
-                if kind == "FUT":
-                    fut_px = chain.futures_price if chain.expiry == exp_date else fwd_for_exp
-                    sp = max(spec.tick_size, round_to_tick(fut_px * 0.0002, spec.tick_size))
-                    quotes[cid] = LegQuoteSchema(
-                        contract_id=cid,
-                        expiry=exp_date,
-                        strike=None,
-                        option_type="FUT",
-                        ltp=fut_px,
-                        bid=round(fut_px - sp, 2),
-                        ask=round(fut_px + sp, 2),
-                        iv=0.0,
-                        delta=1.0,
-                        gamma=0.0,
-                        theta=0.0,
-                        vega=0.0,
-                        forward_price=fwd_for_exp,
-                        updated_at=now_ist,
-                    )
                     continue
-
-                assert strike is not None
-                row = by_strike.get(float(strike)) if chain.expiry == exp_date else None
-                if row is not None:
-                    is_ce = kind == "CE"
-                    quotes[cid] = LegQuoteSchema(
-                        contract_id=cid,
-                        expiry=exp_date,
-                        strike=row.strike,
-                        option_type="CE" if is_ce else "PE",
-                        ltp=row.ce_ltp if is_ce else row.pe_ltp,
-                        bid=row.ce_bid if is_ce else row.pe_bid,
-                        ask=row.ce_ask if is_ce else row.pe_ask,
-                        iv=row.ce_iv if is_ce else row.pe_iv,
-                        delta=row.ce_delta if is_ce else row.pe_delta,
-                        gamma=row.ce_gamma if is_ce else row.pe_gamma,
-                        theta=row.ce_theta if is_ce else row.pe_theta,
-                        vega=row.ce_vega if is_ce else row.pe_vega,
-                        forward_price=chain.forward_price,
-                        updated_at=now_ist,
-                    )
-                else:
-                    # Black-76 theoretical fallback for illiquid/missing print or non-printed far expiry
-                    atm_iv = max(chain.india_vix / 100.0, 0.08)
-                    iv_val = float(
-                        svi_skew_iv(
-                            np.array([strike], dtype=np.float64),
-                            fwd_for_exp,
-                            atm_iv,
-                            t_eff,
-                        )[0]
-                    )
-                    g = greeks_black76_scalar(
-                        forward=fwd_for_exp,
-                        strike=strike,
-                        t_years=t_years,
-                        sigma=iv_val,
-                        option_type="CE" if kind == "CE" else "PE",
-                        r=0.0,
-                    )
-                    ltp = (
-                        round_to_tick(g.price, spec.tick_size)
-                        if t_years > 0
-                        else round(g.price, 2)
-                    )
-                    sp = max(spec.tick_size, round_to_tick(ltp * 0.004, spec.tick_size))
-                    quotes[cid] = LegQuoteSchema(
-                        contract_id=cid,
-                        expiry=exp_date,
-                        strike=strike,
-                        option_type="CE" if kind == "CE" else "PE",
-                        ltp=ltp,
-                        bid=max(0.0, round(ltp - sp, 2)),
-                        ask=round(ltp + sp, 2),
-                        iv=round(iv_val * 100.0, 2),
-                        delta=round(g.delta, 4),
-                        gamma=round(g.gamma, 6),
-                        theta=round(g.theta, 2),
-                        vega=round(g.vega, 2),
-                        forward_price=fwd_for_exp,
-                        updated_at=now_ist,
-                    )
+            if chain.expiry == exp_date:
+                quotes |= chain_quotes(chain, cids, now_ist)
         return quotes
 
     async def build_tick_frame(
@@ -650,5 +350,4 @@ class ParquetHistoricalProvider:
                 for r in chain.rows
             ],
             leg_quotes=leg_quotes,
-            data_quality=chain.data_quality,  # type: ignore[arg-type]
         )

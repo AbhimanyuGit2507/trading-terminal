@@ -19,12 +19,10 @@ TradingMode = Literal[
 ExecutionMode = Literal["SIMULATOR", "PAPER_LIVE", "DHAN_SANDBOX", "DHAN_LIVE"]
 ProductType = Literal["MARGIN", "INTRADAY"]
 BrokerOrderType = Literal["LIMIT", "MARKET"]
+# MOCK_FALLBACK: generated test prices (MARKET_DATA_SOURCE=mock), refused in production.
 FeedStatus = Literal[
     "LIVE_DHAN", "DATA_API_BLOCKED", "MOCK_FALLBACK", "TOKEN_EXPIRED", "DISCONNECTED"
 ]
-# REAL: every price was recorded or streamed. PARTIAL: some strikes are model prices.
-# MODELLED: all prices come from Black-76 on the real index level, not from trades.
-DataQuality = Literal["REAL", "PARTIAL", "MODELLED"]
 # UNKNOWN: Dhan never confirmed whether it received the order, so it must not be sent again blindly.
 OrderStatus = Literal[
     "SUBMITTING",
@@ -118,6 +116,8 @@ class QuoteBatchResponse(BaseModel):
 
 
 class OptionChainRowSchema(BaseModel):
+    """A price of 0 means that nobody quoted or recorded one. It is never filled in."""
+
     strike: float
     ce_contract_id: str
     pe_contract_id: str
@@ -141,7 +141,6 @@ class OptionChainRowSchema(BaseModel):
     pe_vega: float
     pe_oi: int
     pe_oi_change: int
-    is_modelled: bool = False
 
 
 class OptionChainSnapshotSchema(BaseModel):
@@ -158,7 +157,6 @@ class OptionChainSnapshotSchema(BaseModel):
     strike_step: int
     futures_contract_id: str
     feed_status: FeedStatus = "DISCONNECTED"
-    data_quality: DataQuality = "REAL"
     day_open: float = 0.0
     spot_change: float = 0.0
     spot_change_pct: float = 0.0
@@ -416,6 +414,7 @@ class SettledLegEventSchema(BaseModel):
     order_id: UUID | None = None
 
 
+# "mock_fallback" only appears with the generated test prices of MARKET_DATA_SOURCE=mock.
 class AvailableDatesResponse(BaseModel):
     symbol: IndexSymbol
     dates: list[date]
@@ -469,7 +468,7 @@ class WsSubscribeMessage(BaseModel):
 
 class WsTickFrameSchema(BaseModel):
     type: Literal["tick", "pong", "error"]
-    feed_status: FeedStatus = "MOCK_FALLBACK"
+    feed_status: FeedStatus = "DISCONNECTED"
     symbol: IndexSymbol | None = None
     chain_expiry: date | None = None
     as_of: datetime | None = None
@@ -480,7 +479,6 @@ class WsTickFrameSchema(BaseModel):
     atm_strike: float | None = None
     chain_deltas: list[OptionChainRowSchema] = Field(default_factory=list)
     leg_quotes: dict[str, LegQuoteSchema] = Field(default_factory=dict)
-    data_quality: DataQuality = "REAL"
     message: str | None = None
 
 
@@ -749,7 +747,6 @@ class BacktestRunRequest(BaseModel):
     lock_profit_step_inr: float | None = Field(default=None, gt=0.0)
     lock_profit_raise_inr: float = Field(default=0.0, ge=0.0)
     breakout: BreakoutRule | None = None
-    allow_modelled: bool = False  # also test days that only have estimated prices
     # India VIX at the previous day's close, so the filter never knows the future.
     vix_min: float | None = Field(default=None, ge=0.0, le=200.0)
     vix_max: float | None = Field(default=None, gt=0.0, le=200.0)
@@ -771,7 +768,7 @@ class BacktestTradeRecord(BaseModel):
     exit_reason: str
     legs_summary: str
     exit_date: date | None = None
-    estimated: bool = False  # some prices were modelled because no trade was recorded
+    old_price: bool = False  # paper trades: no price came at the exit, so the last one seen was used
 
 
 class BacktestEquityPoint(BaseModel):
@@ -884,7 +881,7 @@ class RollingStraddleResponse(BaseModel):
     symbol: IndexSymbol
     trade_date: date
     expiry: date | None = None
-    data_source: Literal["parquet", "model", "dhan_intraday", "none"]
+    data_source: Literal["parquet", "dhan_intraday", "none"]
     points: list[RollingStraddlePoint]
 
 
@@ -925,7 +922,7 @@ class IntradayMtmPoint(BaseModel):
 class IntradayMtmResponse(BaseModel):
     symbol: IndexSymbol
     trade_date: date
-    data_source: Literal["parquet", "model", "none"]
+    data_source: Literal["parquet", "none"]
     points: list[IntradayMtmPoint]
 
 

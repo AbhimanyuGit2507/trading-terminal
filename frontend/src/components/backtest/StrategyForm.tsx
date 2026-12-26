@@ -498,11 +498,10 @@ function MoreSettings({ request, patch }: { request: BacktestRunRequest; patch: 
           </button>
         ))}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Check label="Expiry days only" hint="Trade only on the day the option expires" checked={request.expiry_only} onChange={(on) => patch({ expiry_only: on })} />
         <Check label="Move SL to cost" hint="When one leg is stopped, the others can no longer lose" checked={request.move_sl_to_cost} onChange={(on) => patch({ move_sl_to_cost: on })} />
         <Check label="Include charges" hint="Brokerage, taxes and exchange fees" checked={request.include_charges} onChange={(on) => patch({ include_charges: on })} />
-        <Check label="Allow estimated prices" hint="Fills gaps in the stored prices. Only a rough guide." checked={request.allow_modelled} onChange={(on) => patch({ allow_modelled: on })} />
       </div>
     </div>
   );

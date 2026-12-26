@@ -137,14 +137,20 @@ def test_day_with_a_missing_leg_is_skipped_not_half_traded(tmp_path: Path) -> No
     assert res.skipped_days == {"A leg's strike was not recorded": 1}
 
 
-def test_strike_that_leaves_the_recorded_range_is_repriced(tmp_path: Path) -> None:
+def test_trade_without_a_recorded_exit_price_is_left_out_and_reported(tmp_path: Path) -> None:
     bars = [
         _bar(D1, 9, 20, EXP, 24350, "CE", (99, 101, 99, 100)),
         _bar(D1, 15, 20, EXP, 25000, "CE", (99, 101, 99, 100), spot=25000.0),
     ]
-    res = _run(tmp_path, bars, legs=[BacktestLegRule(option_type="CE", side="SELL")])
-    assert res.trades[0].estimated is True
-    assert res.total_pnl < -500 * 65  # 650 points in the money, not the stale 100
+    legs = [BacktestLegRule(option_type="CE", side="SELL")]
+    res = _run(tmp_path, bars, legs=legs)
+    assert res.total_trades == 0
+    assert "1 trade(s) are left out" in res.warnings[0] and "worse than shown" in res.warnings[0]
+
+    # A few quiet minutes are normal: the last trade is still the price.
+    write_parquet_partitions(tmp_path / "quiet", [*bars, _bar(D1, 15, 10, EXP, 24350, "CE", (90, 91, 79, 80))])
+    req = BacktestRunRequest(symbol="NIFTY", from_date=D1, to_date=D1, entry_time="09:20", exit_time="15:20", legs=legs)
+    assert run_parquet_backtest(tmp_path / "quiet", req).total_pnl == 20 * 65
 
 
 def test_btst_exits_the_next_day_and_positional_holds_to_expiry(tmp_path: Path) -> None:
@@ -162,15 +168,12 @@ def test_btst_exits_the_next_day_and_positional_holds_to_expiry(tmp_path: Path) 
     assert held.total_pnl == 90 * 65
 
 
-def test_modelled_days_need_permission(tmp_path: Path) -> None:
+def test_calculated_prices_are_never_tested_even_if_an_old_strategy_allowed_them(tmp_path: Path) -> None:
     bars = [
         HistoricalOptionBar(datetime(2026, 11, 18, h, 20), "NIFTY", EXP, 24350.0, "CE", 100, 100, 100, 100, 0, 0, 0.14, 24350.0, 24350.0, "model")
         for h in (9, 15)
     ]
-    assert _run(tmp_path, bars).skipped_days == {"Only estimated prices stored": 1}
-    allowed = _run(tmp_path, bars, allow_modelled=True)
-    assert allowed.total_trades == 1
-    assert allowed.trades[0].estimated is True
+    assert _run(tmp_path, bars, allow_modelled=True).total_trades == 0
 
 
 def test_slippage_and_tax_rate_by_date(tmp_path: Path) -> None:

@@ -45,6 +45,7 @@ import { CommitNumberInput } from "@/components/ui/CommitNumberInput";
 import {
   asPlan,
   bookPnl,
+  guardsAreBlind,
   holdsDhanWork,
   isDhanMode,
   isPlan,
@@ -53,6 +54,7 @@ import {
   legPnl,
   legsToSquareOff,
 } from "@/lib/orders/book";
+import { NO_PRICE, isPriced, noPriceText, showPrice } from "@/lib/prices";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -209,19 +211,15 @@ export function StrategyBuilderPanel() {
     [effectiveLegs]
   );
 
-  const netCombinedPnl = useMemo(
-    () => bookPnl(openLegs, realizedPnl, activeLegQuotes).total,
+  const { total: netCombinedPnl, unpriced } = useMemo(
+    () => bookPnl(openLegs, realizedPnl, activeLegQuotes),
     [openLegs, realizedPnl, activeLegQuotes]
   );
   const planCount = openLegs.filter((l) => isPlan(l) && l.enabled).length;
   const closable = legsToSquareOff(openLegs);
   const guardsBlind =
     (dailyMaxLossLimit !== null || profitTarget !== null) &&
-    openLegs.some(
-      (l) =>
-        (isDhanMode(l.placed_mode) || l.placed_mode === "PAPER_LIVE") &&
-        !activeLegQuotes[l.contract_id]?.is_live
-    );
+    guardsAreBlind(openLegs, activeLegQuotes);
   const primaryLotSize = openLegs[0]?.lot_size ?? (lotSize || 65);
   const totalOpenLots = openLegs
     .filter((l) => l.enabled || l.placed_mode)
@@ -245,7 +243,7 @@ export function StrategyBuilderPanel() {
     const snap = getCurrentSnapshot();
     if (!snap || snap.rows.length === 0) {
       setLastExecutionNotice(
-        "Connect DhanHQ or select a historical date before loading a preset.",
+        "There are no option prices right now, so a preset can't be built.",
         "err"
       );
       return;
@@ -270,7 +268,7 @@ export function StrategyBuilderPanel() {
         replaceWithLegs(generated, `${symbol} ${label}`);
       } else {
         setLastExecutionNotice(
-          `${label} can't be built here: not enough strikes or expiries have prices.`,
+          `${label} can't be built: at least one of its strikes has no price right now.`,
           "err"
         );
       }
@@ -366,16 +364,21 @@ export function StrategyBuilderPanel() {
   const handleDuplicateLeg = (leg: StrategyLeg) => {
     const baseLeg = legs.find((l) => l.leg_id === leg.leg_id);
     if (!baseLeg) return;
-    addLeg({
-      ...asPlan(baseLeg),
-      entry_price: activeLegQuotes[baseLeg.contract_id]?.ltp || baseLeg.entry_price,
-    });
-    setLastExecutionNotice(`Duplicated ${baseLeg.strike ?? "FUT"} ${baseLeg.option_type}`);
     setLegMenu(null);
+    const price = activeLegQuotes[baseLeg.contract_id]?.ltp;
+    if (!isPriced(price)) {
+      setLastExecutionNotice(`${noPriceText(legLabel(baseLeg))} It was not duplicated.`, "err");
+      return;
+    }
+    addLeg({ ...asPlan(baseLeg), entry_price: price });
+    setLastExecutionNotice(`Duplicated ${legLabel(baseLeg)}`);
   };
 
   const handleRolloverLeg = async (leg: StrategyLeg) => {
-    const nextExpObj = expiries.find((e) => e.expiry_date > leg.expiry);
+    // Index futures expire monthly only.
+    const nextExpObj = expiries.find(
+      (e) => e.expiry_date > leg.expiry && (leg.option_type !== "FUT" || e.is_monthly)
+    );
     if (!nextExpObj) {
       setLastExecutionNotice("No later expiry available to rollover.");
       setLegMenu(null);
@@ -823,10 +826,9 @@ export function StrategyBuilderPanel() {
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {openLegs.map((leg) => {
-                const quote = activeLegQuotes[leg.contract_id];
-                const ltp = quote?.ltp ?? leg.entry_price;
+                const ltp = activeLegQuotes[leg.contract_id]?.ltp ?? 0;
                 const qty = leg.lots * leg.lot_size;
-                const mtm = legPnl(leg, ltp);
+                const mtm = isPriced(ltp) ? legPnl(leg, ltp) : 0;
                 const plan = isPlan(leg);
                 const atDhan = isDhanMode(leg.placed_mode);
                 const lockedNote = leg.pending_action
@@ -940,7 +942,9 @@ export function StrategyBuilderPanel() {
                       {leg.entry_price.toFixed(2)}
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono font-semibold text-slate-100">
-                      {ltp.toFixed(2)}
+                      <span title={isPriced(ltp) ? undefined : "No price is available right now"}>
+                        {showPrice(ltp)}
+                      </span>
                     </td>
                     <td className="px-2 py-1.5 text-center">
                       <div className="inline-flex items-center gap-1">
@@ -981,7 +985,7 @@ export function StrategyBuilderPanel() {
                           : "text-slate-300"
                       }`}
                     >
-                      {formatPnl(mtm, pnlUnit, primaryLotSize, { signed: true })}
+                      {isPriced(ltp) ? formatPnl(mtm, pnlUnit, primaryLotSize, { signed: true }) : NO_PRICE}
                     </td>
                     <td className="px-2 py-1.5 text-right">
                       <div className="inline-flex items-center gap-1">
@@ -1048,7 +1052,7 @@ export function StrategyBuilderPanel() {
 
         {guardsBlind && (
           <span className="text-[11px] font-semibold text-amber-300">
-            Loss limit and target are paused: no live prices for these legs
+            Loss limit and target are paused: some legs have no current price
           </span>
         )}
 
@@ -1078,6 +1082,11 @@ export function StrategyBuilderPanel() {
                 signed: true,
               })}
             </strong>
+            {unpriced > 0 && (
+              <span className="ml-1 font-sans text-[11px] text-amber-300">
+                without {unpriced} {unpriced === 1 ? "leg that has" : "legs that have"} no price
+              </span>
+            )}
           </span>
         </div>
       </div>

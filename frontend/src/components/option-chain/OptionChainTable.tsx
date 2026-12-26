@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { OptionSide } from "@/lib/api/types";
 import { formatCompactOi, formatShortExpiry, formatSignedCompactOi } from "@/lib/format";
+import { isPriced, showPrice, showWith, whyNotLive } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
@@ -61,6 +62,7 @@ export function OptionChainTable() {
 
   const legs = useStrategyStore((s) => s.legs);
   const lotMultiplier = useStrategyStore((s) => s.lotMultiplier);
+  const feed = useMarketStore((s) => s.dhanStatus?.mode ?? s.feedStatus);
   const addLeg = useStrategyStore((s) => s.addLeg);
   const setWhatIf = useStrategyStore((s) => s.setWhatIf);
 
@@ -492,22 +494,22 @@ export function OptionChainTable() {
       {/* Main Option Chain Table OR Honest Empty State */}
       {strikes.length === 0 && !isLoadingChain ? (
         <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
-          <p className="text-sm font-semibold text-slate-200">
-            No Live Option Chain Loaded for {symbol}
-          </p>
+          <p className="text-sm font-semibold text-slate-200">No {symbol} option prices to show</p>
           <p className="max-w-md text-xs text-slate-400">
-            Recent NIFTY history is cached locally. For live exchange chains or {symbol} strikes, connect your DhanHQ v2 API token.
+            {simMode === "simulator"
+              ? "Nothing is stored for this moment and expiry. Pick another day, time or expiry."
+              : `${whyNotLive(feed)} Prices appear here as soon as they arrive.`}
           </p>
-          <div className="flex flex-wrap items-center justify-center gap-2">
+          {simMode !== "simulator" && feed !== "LIVE_DHAN" && (
             <button
               type="button"
               onClick={() => setActiveDrawer("dhan")}
               className="inline-flex items-center gap-1.5 rounded-md bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-500"
             >
               <KeyRound className="h-3.5 w-3.5" />
-              <span>Connect DhanHQ Token</span>
+              <span>{feed === "DISCONNECTED" ? "Connect Dhan" : "Open Dhan settings"}</span>
             </button>
-          </div>
+          )}
         </div>
       ) : (
         <div
@@ -570,14 +572,14 @@ export function OptionChainTable() {
                 <>
                   <span>
                     <strong className="text-emerald-300">CE {hoveredStrike}</strong>{" "}
-                    Bid {hr.ce_bid.toFixed(1)}/{hr.ce_ask.toFixed(1)} · θ{" "}
-                    {hr.ce_theta.toFixed(1)} · ΔOI{" "}
+                    Bid {showPrice(hr.ce_bid, 1)}/{showPrice(hr.ce_ask, 1)} · θ{" "}
+                    {showWith(hr.ce_ltp, hr.ce_theta, 1)} · ΔOI{" "}
                     {formatSignedCompactOi(hr.ce_oi_change)}
                   </span>
                   <span>
                     <strong className="text-rose-300">PE {hoveredStrike}</strong>{" "}
-                    Bid {hr.pe_bid.toFixed(1)}/{hr.pe_ask.toFixed(1)} · θ{" "}
-                    {hr.pe_theta.toFixed(1)} · ΔOI{" "}
+                    Bid {showPrice(hr.pe_bid, 1)}/{showPrice(hr.pe_ask, 1)} · θ{" "}
+                    {showWith(hr.pe_ltp, hr.pe_theta, 1)} · ΔOI{" "}
                     {formatSignedCompactOi(hr.pe_oi_change)}
                   </span>
                 </>
@@ -606,65 +608,71 @@ export function OptionChainTable() {
           <div className="grid grid-cols-2 gap-1 p-1">
             <button
               type="button"
+              disabled={!isPriced(ctxRow.ce_ltp)}
               onClick={() => {
                 handleAddLeg(contextMenu.strike, "CE", "BUY");
                 setContextMenu(null);
               }}
-              className="rounded border border-emerald-500/40 bg-emerald-600/20 px-2 py-1 text-left font-semibold text-emerald-300 hover:bg-emerald-600 hover:text-white"
+              className="disabled:pointer-events-none disabled:opacity-30 rounded border border-emerald-500/40 bg-emerald-600/20 px-2 py-1 text-left font-semibold text-emerald-300 hover:bg-emerald-600 hover:text-white"
             >
-              Buy CE ₹{ctxRow.ce_ltp.toFixed(1)}
+              Buy CE ₹{showPrice(ctxRow.ce_ltp, 1)}
             </button>
             <button
               type="button"
+              disabled={!isPriced(ctxRow.ce_ltp)}
               onClick={() => {
                 handleAddLeg(contextMenu.strike, "CE", "SELL");
                 setContextMenu(null);
               }}
-              className="rounded border border-rose-500/40 bg-rose-600/20 px-2 py-1 text-left font-semibold text-rose-300 hover:bg-rose-600 hover:text-white"
+              className="disabled:pointer-events-none disabled:opacity-30 rounded border border-rose-500/40 bg-rose-600/20 px-2 py-1 text-left font-semibold text-rose-300 hover:bg-rose-600 hover:text-white"
             >
-              Sell CE ₹{ctxRow.ce_ltp.toFixed(1)}
+              Sell CE ₹{showPrice(ctxRow.ce_ltp, 1)}
             </button>
             <button
               type="button"
+              disabled={!isPriced(ctxRow.pe_ltp)}
               onClick={() => {
                 handleAddLeg(contextMenu.strike, "PE", "BUY");
                 setContextMenu(null);
               }}
-              className="rounded border border-emerald-500/40 bg-emerald-600/20 px-2 py-1 text-left font-semibold text-emerald-300 hover:bg-emerald-600 hover:text-white"
+              className="disabled:pointer-events-none disabled:opacity-30 rounded border border-emerald-500/40 bg-emerald-600/20 px-2 py-1 text-left font-semibold text-emerald-300 hover:bg-emerald-600 hover:text-white"
             >
-              Buy PE ₹{ctxRow.pe_ltp.toFixed(1)}
+              Buy PE ₹{showPrice(ctxRow.pe_ltp, 1)}
             </button>
             <button
               type="button"
+              disabled={!isPriced(ctxRow.pe_ltp)}
               onClick={() => {
                 handleAddLeg(contextMenu.strike, "PE", "SELL");
                 setContextMenu(null);
               }}
-              className="rounded border border-rose-500/40 bg-rose-600/20 px-2 py-1 text-left font-semibold text-rose-300 hover:bg-rose-600 hover:text-white"
+              className="disabled:pointer-events-none disabled:opacity-30 rounded border border-rose-500/40 bg-rose-600/20 px-2 py-1 text-left font-semibold text-rose-300 hover:bg-rose-600 hover:text-white"
             >
-              Sell PE ₹{ctxRow.pe_ltp.toFixed(1)}
+              Sell PE ₹{showPrice(ctxRow.pe_ltp, 1)}
             </button>
           </div>
           <div className="mt-1 space-y-0.5 border-t border-slate-800 pt-1">
             <button
               type="button"
+              disabled={!isPriced(ctxRow.ce_ltp) || !isPriced(ctxRow.pe_ltp)}
               onClick={() => {
                 handleAddLeg(contextMenu.strike, "CE", "SELL");
                 handleAddLeg(contextMenu.strike, "PE", "SELL");
                 setContextMenu(null);
               }}
-              className="block w-full rounded px-2.5 py-1.5 text-left hover:bg-slate-800"
+              className="disabled:pointer-events-none disabled:opacity-40 block w-full rounded px-2.5 py-1.5 text-left hover:bg-slate-800"
             >
               Add Short Straddle @ {contextMenu.strike}
             </button>
             <button
               type="button"
+              disabled={!isPriced(ctxRow.ce_ltp) || !isPriced(ctxRow.pe_ltp)}
               onClick={() => {
                 handleAddLeg(contextMenu.strike, "CE", "BUY");
                 handleAddLeg(contextMenu.strike, "PE", "BUY");
                 setContextMenu(null);
               }}
-              className="block w-full rounded px-2.5 py-1.5 text-left hover:bg-slate-800"
+              className="disabled:pointer-events-none disabled:opacity-40 block w-full rounded px-2.5 py-1.5 text-left hover:bg-slate-800"
             >
               Add Long Straddle @ {contextMenu.strike}
             </button>

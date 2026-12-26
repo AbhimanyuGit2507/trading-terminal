@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getAvailableSimulatorDates, getOiProfile, getRollingStraddle } from "@/lib/api/client";
 import type { OiProfileResponse, RollingStraddleResponse } from "@/lib/api/types";
 import { formatCompactOi } from "@/lib/format";
+import { showPrice } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { type ChartsSubTab, useUiStore } from "@/stores/uiStore";
 
@@ -504,10 +505,10 @@ export function ChartsPanel() {
             <span className="text-[11px] text-slate-400">
               PCR:{" "}
               <strong className="text-slate-200">
-                {oiProfile.pcr.toFixed(2)}
+                {showPrice(oiProfile.pcr)}
               </strong>{" "}
               · Max Pain:{" "}
-              <strong className="text-slate-200">{oiProfile.max_pain}</strong>
+              <strong className="text-slate-200">{showPrice(oiProfile.max_pain, 0)}</strong>
             </span>
           )}
 
@@ -536,8 +537,8 @@ export function ChartsPanel() {
               {loading
                 ? "Loading chart data…"
                 : chartsSubTab === "rolling_straddle"
-                ? `No cached 1-minute bars found for ${symbol} on ${tradeDate}. Download this date range from DhanHQ to plot Rolling Straddle.`
-                : `No OI/IV chain data loaded for ${symbol}. Connect DhanHQ or select a cached ${symbol} date.`}
+                ? `No 1-minute ${symbol} prices are stored for ${tradeDate}. Download that day from Dhan to draw this chart.`
+                : `There are no ${symbol} prices for this expiry right now, so there is nothing to draw.`}
             </p>
             {!loading && (
               <div className="flex items-center gap-2">

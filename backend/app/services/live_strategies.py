@@ -84,11 +84,11 @@ class LiveDay:
         self.day = now.date()
         self.ts = now.replace(second=0, microsecond=0, tzinfo=None)
         self.chains = chains
-        self.recorded = {expiry: True for expiry in chains}
+        self.recorded = set(chains)
         chain = next(iter(chains.values()))
-        self.index = {self.ts: (chain.spot, chain.futures_price)}
+        self.index = {self.ts: (chain.spot, chain.forward_price or chain.spot)}
         self._opened = chain.day_open
-        self._rows = {expiry: {r.strike: r for r in c.rows if not r.is_modelled} for expiry, c in chains.items()}
+        self._rows = {expiry: {r.strike: r for r in c.rows} for expiry, c in chains.items()}
 
     def open_price(self) -> float | None:
         return self._opened if self._opened > 0 else None
@@ -181,6 +181,9 @@ class LiveEngine(StrategyEngine):
             )
             return
         super().advance(trade, day, ts)
+
+    def _unpriced(self, trade: OpenTrade) -> bool:
+        return False  # a paper trade that happened is never dropped, only marked `old_price`
 
     def finish(self, trade: OpenTrade, reason: str) -> None:
         self._pricing = trade.expiry
@@ -316,7 +319,7 @@ class StrategyRunner:
                     engine.advance(trade, day, day.ts)
         elif now.time() > _CLOSE:
             for trade in [t for t in engine.open if t.exit_day == today]:
-                trade.estimated = True
+                trade.old_price = True
                 engine.finish(trade, "Last price seen before the close")
             engine.watch = None
         await self._save(session, rule, engine, state, now, engine.notes)
@@ -328,7 +331,7 @@ class StrategyRunner:
         today = now.date()
         for trade in list(engine.open):
             if trade.expiry < today:
-                trade.estimated = True
+                trade.old_price = True
                 engine.finish(trade, "Last price seen before expiry: the server was off at the exit")
             elif trade.exit_day is None:
                 trade.exit_day = today
@@ -455,7 +458,7 @@ def _test_days(parquet_dir: str | Path, req: BacktestRunRequest) -> dict[date, f
     result: dict[date, float] = {}
     for day in iter_days(Path(parquet_dir) / f"symbol={req.symbol}", req.from_date, req.to_date):
         engine.run_day(day)
-        if any(day.recorded.values()):
+        if day.recorded:
             result[day.day] = 0.0
     for record in engine.result().trades:
         if record.trade_date in result:

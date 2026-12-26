@@ -20,6 +20,8 @@ export interface MetricsRibbonProps {
   livePnl: number;
   /** True while the chart is set to another price, time or IV. */
   isWhatIf: boolean;
+  /** Legs without a price now; they are not in livePnl. */
+  unpriced: number;
 }
 
 function formatLakhs(inr: number): string {
@@ -46,6 +48,7 @@ export function MetricsRibbon({
   hasOpenLegs,
   livePnl,
   isWhatIf,
+  unpriced,
 }: MetricsRibbonProps) {
   const totalMargin = margin?.total_margin ?? 0;
   const charges = includeCharges ? evaluation.estimated_charges : 0;
@@ -110,6 +113,11 @@ export function MetricsRibbon({
                   signed: true,
                 })}${formatRoiSuffix(totalCurrentPnl, totalMargin)}`
               : "₹0"}
+            {unpriced > 0 && (
+              <span className="ml-1 font-sans text-[10px] font-normal text-amber-300">
+                without {unpriced} {unpriced === 1 ? "leg that has" : "legs that have"} no price
+              </span>
+            )}
             {isWhatIf && hasOpenLegs && (
               <span className="ml-1 text-[10px] font-normal text-blue-300">
                 What-if:{" "}

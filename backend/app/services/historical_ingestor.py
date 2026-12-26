@@ -60,7 +60,7 @@ class HistoricalOptionBar:
     iv: float  # annualized decimal e.g. 0.145
     spot_close: float
     futures_close: float
-    # "dhan": recorded by the exchange. "model": Black-76 estimate on the real index level.
+    # "dhan": recorded by the exchange. "model" marks old calculated bars, which are never used.
     source: Literal["dhan", "model"] = "dhan"
 
 
@@ -105,11 +105,57 @@ def with_source_column(con: duckdb.DuckDBPyConnection, path: Path) -> str:
 
 
 def source_sql() -> str:
-    """Older files carried no label. Modelled days there have open=high=low=close on every bar."""
+    """Older files carried no label. Calculated days there have open=high=low=close on every bar."""
     return (
         "COALESCE(source, CASE WHEN bool_and(open = high AND high = low AND low = close) "
         "OVER (PARTITION BY expiry, CAST(timestamp_ist AS DATE)) THEN 'model' ELSE 'dhan' END)"
     )
+
+
+def recorded_bars(con: duckdb.DuckDBPyConnection, path: Path, where: str = "TRUE") -> str:
+    """FROM clause with only the bars the exchange recorded. `where` must cover whole days."""
+    return (
+        f"(SELECT * FROM (SELECT * REPLACE ({source_sql()} AS source) "
+        f"FROM (SELECT * FROM {with_source_column(con, path)} WHERE {where})) WHERE source = 'dhan')"
+    )
+
+
+def recorded_days_sql(con: duckdb.DuckDBPyConnection, path: Path) -> str:
+    return f"""
+        SELECT DISTINCT day FROM (
+            SELECT CAST(timestamp_ist AS DATE) AS day, expiry
+            FROM {with_source_column(con, path)}
+            GROUP BY ALL
+            HAVING bool_or(COALESCE(source = 'dhan', FALSE))
+                OR bool_or(source IS NULL AND NOT (open = high AND high = low AND low = close))
+        )
+    """
+
+
+def drop_estimated_bars(parquet_dir: str | Path) -> list[Path]:
+    """Delete the calculated prices that older versions stored. Returns the files changed or removed."""
+    changed: list[Path] = []
+    for path in sorted(Path(parquet_dir).glob("symbol=*/year=*/month=*/data.parquet")):
+        with _PARTITION_WRITE_LOCK, duckdb.connect(":memory:") as con:
+            con.execute("SET memory_limit='192MB'; SET threads=2;")
+            bars = with_source_column(con, path)
+            total, estimated = con.execute(
+                f"SELECT count(*), count(*) FILTER (WHERE source = 'model') FROM {bars}"
+            ).fetchone() or (0, 0)
+            if not estimated:
+                continue
+            if estimated == total:
+                path.unlink()
+            else:
+                tmp = path.with_name("data.cleaning")
+                con.execute(
+                    f"COPY (SELECT * FROM {bars} WHERE source IS DISTINCT FROM 'model' "
+                    "ORDER BY timestamp_ist, expiry, strike, option_type) "
+                    f"TO '{str(tmp).replace("'", "''")}' (FORMAT PARQUET, COMPRESSION ZSTD)"
+                )
+                tmp.replace(path)
+            changed.append(path)
+    return changed
 
 
 def write_parquet_partitions(
@@ -186,7 +232,7 @@ def write_parquet_partitions(
                     con.execute(f"COPY incoming FROM '{csv_sql}' (FORMAT CSV, HEADER FALSE)")
 
                     if out_path.exists():
-                        # Recorded prices always beat modelled ones; otherwise the newest write wins.
+                        # Recorded prices always beat calculated ones; otherwise the newest write wins.
                         con.execute(
                             f"""
                             CREATE TABLE merged AS

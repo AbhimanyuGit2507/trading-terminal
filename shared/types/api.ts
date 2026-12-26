@@ -1548,11 +1548,6 @@ export interface components {
              */
             lock_profit_raise_inr: number;
             breakout?: components["schemas"]["BreakoutRule"] | null;
-            /**
-             * Allow Modelled
-             * @default false
-             */
-            allow_modelled: boolean;
             /** Vix Min */
             vix_min?: number | null;
             /** Vix Max */
@@ -1661,10 +1656,10 @@ export interface components {
             /** Exit Date */
             exit_date?: string | null;
             /**
-             * Estimated
+             * Old Price
              * @default false
              */
-            estimated: boolean;
+            old_price: boolean;
         };
         /** BatchOrderRequest */
         BatchOrderRequest: {
@@ -2670,7 +2665,7 @@ export interface components {
              * Data Source
              * @enum {string}
              */
-            data_source: "parquet" | "model" | "none";
+            data_source: "parquet" | "none";
             /** Points */
             points: components["schemas"]["IntradayMtmPoint"][];
         };
@@ -3056,7 +3051,10 @@ export interface components {
             /** Points */
             points: components["schemas"]["OiProfilePoint"][];
         };
-        /** OptionChainRowSchema */
+        /**
+         * OptionChainRowSchema
+         * @description A price of 0 means that nobody quoted or recorded one. It is never filled in.
+         */
         OptionChainRowSchema: {
             /** Strike */
             strike: number;
@@ -3104,11 +3102,6 @@ export interface components {
             pe_oi: number;
             /** Pe Oi Change */
             pe_oi_change: number;
-            /**
-             * Is Modelled
-             * @default false
-             */
-            is_modelled: boolean;
         };
         /** OptionChainSnapshotSchema */
         OptionChainSnapshotSchema: {
@@ -3154,12 +3147,6 @@ export interface components {
              * @enum {string}
              */
             feed_status: "LIVE_DHAN" | "DATA_API_BLOCKED" | "MOCK_FALLBACK" | "TOKEN_EXPIRED" | "DISCONNECTED";
-            /**
-             * Data Quality
-             * @default REAL
-             * @enum {string}
-             */
-            data_quality: "REAL" | "PARTIAL" | "MODELLED";
             /**
              * Day Open
              * @default 0
@@ -3784,7 +3771,7 @@ export interface components {
              * Data Source
              * @enum {string}
              */
-            data_source: "parquet" | "model" | "dhan_intraday" | "none";
+            data_source: "parquet" | "dhan_intraday" | "none";
             /** Points */
             points: components["schemas"]["RollingStraddlePoint"][];
         };
@@ -4367,7 +4354,7 @@ export interface components {
             type: "tick" | "pong" | "error";
             /**
              * Feed Status
-             * @default MOCK_FALLBACK
+             * @default DISCONNECTED
              * @enum {string}
              */
             feed_status: "LIVE_DHAN" | "DATA_API_BLOCKED" | "MOCK_FALLBACK" | "TOKEN_EXPIRED" | "DISCONNECTED";
@@ -4417,12 +4404,6 @@ export interface components {
             leg_quotes?: {
                 [key: string]: components["schemas"]["LegQuoteSchema"];
             };
-            /**
-             * Data Quality
-             * @default REAL
-             * @enum {string}
-             */
-            data_quality: "REAL" | "PARTIAL" | "MODELLED";
             /**
              * Message
              * @default null

@@ -66,7 +66,6 @@ export function newRequest(from_date: string, to_date: string): BacktestRunReque
     lock_profit_step_inr: null,
     lock_profit_raise_inr: 0,
     breakout: null,
-    allow_modelled: false,
     vix_min: null,
     vix_max: null,
     gap_min_pct: null,
@@ -230,7 +229,7 @@ export function describeStrategy(req: BacktestRunRequest): string[] {
 export function hiddenSettings(req: BacktestRunRequest): number {
   const normal = newRequest(req.from_date, req.to_date);
   const keys = [
-    "strategy_type", "expiry_rule", "slippage_pct", "include_charges", "move_sl_to_cost", "allow_modelled", "expiry_only",
+    "strategy_type", "expiry_rule", "slippage_pct", "include_charges", "move_sl_to_cost", "expiry_only",
     "lock_profit_trigger_inr", "vix_min", "vix_max", "gap_min_pct", "gap_max_pct",
   ] as const;
   return (
@@ -276,7 +275,6 @@ export function backtestVerdict(res: BacktestRunResponse): Verdict {
   if (trades.length >= MIN_TRADES && recent <= 0) problems.push("it did not make money in the latest third of its trades");
   const best = trades.map((t) => t.net_pnl).sort((a, b) => b - a).slice(0, 3).reduce((a, b) => a + b, 0);
   if (trades.length >= MIN_TRADES && best >= total) problems.push("without its three best trades it would have lost");
-  if (trades.filter((t) => t.estimated).length > trades.length / 10) problems.push("many of its prices are estimated");
   if (problems.length > 0) {
     const text = problems.join("; ");
     return { tone: "caution", title: "Made money, but don't trust it yet", detail: `${text[0].toUpperCase()}${text.slice(1)}.` };

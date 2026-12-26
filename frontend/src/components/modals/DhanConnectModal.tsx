@@ -208,7 +208,7 @@ export function DhanConnectModal() {
     setFeedback(null);
     try {
       const res = await disconnectDhan();
-      await applyNewStatus(res, "Disconnected from Dhan. Prices are now simulated.");
+      await applyNewStatus(res, "Disconnected from Dhan. There are no live prices until you connect again.");
     } catch (err) {
       setFeedback({
         kind: "error",
@@ -277,7 +277,7 @@ export function DhanConnectModal() {
                     ? "Token accepted, but Dhan is not giving live prices"
                     : effectiveMode === "TOKEN_EXPIRED"
                       ? "Dhan no longer accepts this token. Paste a new one."
-                      : "Not connected. Prices are simulated."}
+                      : "Not connected, so there are no live prices."}
               </div>
               {effectiveMode !== "LIVE_DHAN" && dhanStatus?.message && (
                 <div className="mt-0.5 text-[11px] opacity-90">{dhanStatus.message}</div>

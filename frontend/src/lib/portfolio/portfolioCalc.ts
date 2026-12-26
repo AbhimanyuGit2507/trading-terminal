@@ -1,12 +1,13 @@
 import { getEffectiveLegs } from "@/lib/orders/book";
 import type { LegQuote, StrategyLeg, StrategyResponse } from "@/lib/api/types";
-import { normalizeEntryIv } from "@/lib/quant";
+import { isPriced } from "@/lib/prices";
 
 export interface LegPortfolioMetrics {
   leg: StrategyLeg;
   signedQty: number;
+  /** 0 when nobody has a price for it now. */
   ltp: number;
-  hasLiveQuote: boolean;
+  hasPrice: boolean;
   ivPct: number;
   priceChangePct: number;
   unrealizedPnl: number;
@@ -27,7 +28,8 @@ export interface StrategyPortfolioMetrics {
   netTheta: number;
   netGamma: number;
   netVega: number;
-  liveQuoteCount: number;
+  /** Open legs that have a price now. The others are not in the totals. */
+  pricedCount: number;
   isActive: boolean;
 }
 
@@ -36,6 +38,8 @@ export interface PortfolioSummary {
   activeStrategies: number;
   includedStrategies: number;
   openLegCount: number;
+  /** Open legs without a price now. They are not in the profit or loss. */
+  unpricedCount: number;
   unrealizedPnl: number;
   realizedPnl: number;
   totalPnl: number;
@@ -54,7 +58,7 @@ export function evaluateStrategyPortfolio(
   let netTheta = 0;
   let netGamma = 0;
   let netVega = 0;
-  let liveQuoteCount = 0;
+  let pricedCount = 0;
 
   const openLegs: LegPortfolioMetrics[] = [];
   const metaMultRaw = Number(
@@ -66,13 +70,13 @@ export function evaluateStrategyPortfolio(
     if ((!leg.enabled && !leg.placed_mode) || leg.status !== "OPEN") continue;
     const signedQty = leg.lots * leg.lot_size * (leg.side === "BUY" ? 1 : -1);
     const quote = quotesByContract[leg.contract_id];
-    const hasLiveQuote = quote?.ltp != null && quote.ltp > 0;
-    const ltp = hasLiveQuote ? quote.ltp : leg.entry_price;
-    if (hasLiveQuote) liveQuoteCount += 1;
+    const ltp = quote?.ltp ?? 0;
+    const hasPrice = isPriced(ltp);
+    if (hasPrice) pricedCount += 1;
 
-    const legMtm = (ltp - leg.entry_price) * signedQty;
+    const legMtm = hasPrice ? (ltp - leg.entry_price) * signedQty : 0;
     const priceChangePct =
-      leg.entry_price > 0 ? ((ltp - leg.entry_price) / leg.entry_price) * 100 : 0;
+      hasPrice && leg.entry_price > 0 ? ((ltp - leg.entry_price) / leg.entry_price) * 100 : 0;
 
     const delta =
       (leg.option_type === "FUT" ? 1 : (quote?.delta ?? 0)) * signedQty;
@@ -90,7 +94,7 @@ export function evaluateStrategyPortfolio(
           ? quote.iv > 1.5
             ? quote.iv
             : quote.iv * 100
-          : normalizeEntryIv(leg.entry_iv, 0.14) * 100;
+          : 0;
 
     unrealizedPnl += legMtm;
     netDelta += delta;
@@ -102,7 +106,7 @@ export function evaluateStrategyPortfolio(
       leg,
       signedQty,
       ltp,
-      hasLiveQuote,
+      hasPrice,
       ivPct,
       priceChangePct,
       unrealizedPnl: legMtm,
@@ -127,7 +131,7 @@ export function evaluateStrategyPortfolio(
     netTheta,
     netGamma,
     netVega,
-    liveQuoteCount,
+    pricedCount,
     isActive: openLegs.length > 0,
   };
 }
@@ -139,6 +143,7 @@ export function summarizePortfolio(
   let activeStrategies = 0;
   let includedStrategies = 0;
   let openLegCount = 0;
+  let unpricedCount = 0;
   let unrealizedPnl = 0;
   let realizedPnl = 0;
   let netDelta = 0;
@@ -151,6 +156,7 @@ export function summarizePortfolio(
     if (includedIds && !includedIds.has(row.strategy.id)) continue;
     includedStrategies += 1;
     openLegCount += row.openLegs.length;
+    unpricedCount += row.openLegs.length - row.pricedCount;
     unrealizedPnl += row.unrealizedPnl;
     realizedPnl += row.realizedPnl;
     netDelta += row.netDelta;
@@ -164,6 +170,7 @@ export function summarizePortfolio(
     activeStrategies,
     includedStrategies,
     openLegCount,
+    unpricedCount,
     unrealizedPnl,
     realizedPnl,
     totalPnl: unrealizedPnl + realizedPnl,

@@ -65,7 +65,11 @@ from app.services.market_schedule import (
     run_daily_auto_ingest,
     run_missed_days_catchup,
 )
-from app.services.parquet_persistence import restore_parquet_from_db, save_parquet_dir_to_db
+from app.services.parquet_persistence import (
+    remove_estimated_prices,
+    restore_parquet_from_db,
+    save_parquet_dir_to_db,
+)
 from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
 from app.services.risk_guard import is_market_hours_ist
 
@@ -259,6 +263,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                 await risk_guard.load_or_init(session)
                 await get_market_schedule().load_from_db(session)
                 await restore_parquet_from_db(session, settings.parquet_data_dir)
+                await remove_estimated_prices(session, settings.parquet_data_dir)
         except (OSError, SQLAlchemyError) as exc:
             logger.warning("Skipping startup DB state load: %s", exc)
             if settings.environment == "production":
