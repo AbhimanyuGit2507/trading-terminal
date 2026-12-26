@@ -13,12 +13,11 @@ import httpx
 from fastapi import APIRouter, Depends
 
 from app.api.deps import get_historical_provider, get_market_provider
-from app.core.calendar import IST, get_instrument_spec, time_to_expiry_years, to_ist
+from app.core.calendar import IST, get_instrument_spec, to_ist
 from app.core.config import get_settings
 from app.core.contracts import build_option_contract_id
 from app.providers.base import MarketDataProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
-from app.quant.black76 import greeks_black76_scalar
 from app.quant.mock_chain import compute_chain_analytics
 from app.schemas.domain import (
     IndexSymbol,
@@ -30,7 +29,7 @@ from app.schemas.domain import (
     RollingStraddlePoint,
     RollingStraddleResponse,
 )
-from app.services.historical_ingestor import source_sql, with_source_column
+from app.services.historical_ingestor import recorded_bars
 
 router = APIRouter(prefix="/charts", tags=["charts"])
 
@@ -40,27 +39,18 @@ _MAX_LIVE_STRIKES = 8  # each strike costs two calls against Dhan's 5-per-second
 
 def _query_day(
     part_path: Path, columns: str, trade_date: date, min_expiry: date
-) -> tuple[list[tuple[Any, ...]], str]:
-    """One day's stored bars and whether they are recorded ("parquet") or only modelled."""
+) -> list[tuple[Any, ...]]:
+    """One day's recorded bars."""
     if not part_path.exists():
-        return [], "none"
+        return []
     start = datetime.combine(trade_date, time.min)
     with duckdb.connect(":memory:") as con:
         con.execute("SET memory_limit='96MB'; SET threads=1;")
-        source = with_source_column(con, part_path)
-        rows = con.execute(
-            f"""
-            SELECT {columns}, {source_sql()} AS bar_source FROM (
-                SELECT * FROM {source}
-                WHERE timestamp_ist >= ? AND timestamp_ist < ? AND expiry >= ?
-            )
-            ORDER BY timestamp_ist, expiry
-            """,
+        bars = recorded_bars(con, part_path, "timestamp_ist >= ? AND timestamp_ist < ? AND expiry >= ?")
+        return con.execute(
+            f"SELECT {columns} FROM {bars} ORDER BY timestamp_ist, expiry",
             [start, start + timedelta(days=1), min_expiry],
         ).fetchall()
-    if not rows:
-        return [], "none"
-    return rows, "parquet" if any(r[-1] == "dhan" for r in rows) else "model"
 
 
 def _straddle_point(
@@ -195,7 +185,7 @@ async def get_rolling_straddle(
         / f"month={target_date.month:02d}"
         / "data.parquet"
     )
-    rows, data_source = await asyncio.to_thread(
+    rows = await asyncio.to_thread(
         _query_day,
         part_path,
         "timestamp_ist, expiry, strike, option_type, close, volume, spot_close",
@@ -218,7 +208,7 @@ async def get_rolling_straddle(
 
     chosen_exp = min(r[1] for r in rows)
     by_ts: dict[datetime, list[tuple[float, str, float, int, float]]] = {}
-    for ts, exp, k, opt, close_px, vol, spot_c, _ in rows:
+    for ts, exp, k, opt, close_px, vol, spot_c in rows:
         if exp != chosen_exp:
             continue
         by_ts.setdefault(ts, []).append((float(k), str(opt), float(close_px), int(vol or 1), float(spot_c)))
@@ -244,7 +234,7 @@ async def get_rolling_straddle(
         symbol=symbol,
         trade_date=target_date,
         expiry=chosen_exp,
-        data_source=data_source,  # type: ignore[arg-type]
+        data_source="parquet" if points else "none",
         points=points,
     )
 
@@ -306,57 +296,43 @@ async def get_intraday_mtm(
         / "data.parquet"
     )
     active_legs = [leg for leg in req.legs if leg.enabled and leg.status == "OPEN"]
-    rows, data_source = (
+    # Futures are not recorded, so a strategy that holds one has no past P&L to show.
+    drawable = bool(active_legs) and all(leg.option_type != "FUT" for leg in active_legs)
+    rows = (
         await asyncio.to_thread(
             _query_day,
             part_path,
-            "timestamp_ist, expiry, strike, option_type, close, spot_close, futures_close",
+            "timestamp_ist, expiry, strike, option_type, close, spot_close",
             req.trade_date,
             req.trade_date,
         )
-        if active_legs
-        else ([], "none")
+        if drawable
+        else []
     )
-    if not rows:
-        return IntradayMtmResponse(
-            symbol=req.symbol,
-            trade_date=req.trade_date,
-            data_source="none",
-            points=[],
-        )
 
-    # Per minute: spot, forward of each expiry, and each contract's price.
-    by_ts: dict[datetime, tuple[float, dict[date, float], dict[tuple[date, float, str], float]]] = {}
-    for ts, exp, k, opt, close_px, spot_c, fut_c, _ in rows:
-        minute = by_ts.setdefault(ts, (float(spot_c), {}, {}))
-        minute[1][exp] = float(fut_c)
-        minute[2][(exp, float(k), str(opt))] = float(close_px)
+    by_ts: dict[datetime, tuple[float, dict[tuple[date, float, str], float]]] = {}
+    for ts, exp, k, opt, close_px, spot_c in rows:
+        minute = by_ts.setdefault(ts, (float(spot_c), {}))
+        minute[1][(exp, float(k), str(opt))] = float(close_px)
     entered = {leg.leg_id: to_ist(leg.entry_time) if leg.entry_time else None for leg in active_legs}
 
     points: list[IntradayMtmPoint] = []
+    last_price: dict[tuple[date, float, str], float] = {}  # a quiet minute keeps the last trade
     for ts in sorted(by_ts.keys()):
-        spot_c, forwards, px_map = by_ts[ts]
+        spot_c, prices = by_ts[ts]
+        last_price |= prices
         ts_ist = to_ist(ts.replace(tzinfo=IST))
+        held = [
+            leg for leg in active_legs
+            if (started := entered[leg.leg_id]) is None or ts_ist >= started
+        ]
+        keys = [(leg.expiry, float(leg.strike or 0.0), leg.option_type) for leg in held]
+        if any(key not in last_price for key in keys):
+            continue  # one leg has not traded yet, so the total is not known
         mtm = req.realized_pnl
-        for leg in active_legs:
-            started = entered[leg.leg_id]
-            if started is not None and ts_ist < started:
-                continue  # not bought or sold yet
-            qty = leg.lots * leg.lot_size
-            fut_c = forwards.get(leg.expiry) or max(forwards.items())[1]
-            if leg.option_type == "FUT":
-                cur_px = fut_c
-            else:
-                k_val = float(leg.strike or spot_c)
-                cur_px = px_map.get((leg.expiry, k_val, leg.option_type))
-                if cur_px is None:
-                    t_eff = max(time_to_expiry_years(ts_ist, leg.expiry), 0.0)
-                    g = greeks_black76_scalar(
-                        fut_c, k_val, t_eff, max(leg.entry_iv, 0.10), leg.option_type, r=0.0
-                    )
-                    cur_px = g.price
-            diff = cur_px - leg.entry_price if leg.side == "BUY" else leg.entry_price - cur_px
-            mtm += diff * qty
+        for leg, key in zip(held, keys, strict=True):
+            sign = 1 if leg.side == "BUY" else -1
+            mtm += sign * (last_price[key] - leg.entry_price) * leg.lots * leg.lot_size
 
         points.append(
             IntradayMtmPoint(
@@ -369,7 +345,7 @@ async def get_intraday_mtm(
     return IntradayMtmResponse(
         symbol=req.symbol,
         trade_date=req.trade_date,
-        data_source=data_source,  # type: ignore[arg-type]
+        data_source="parquet" if points else "none",
         points=points,
     )
 

@@ -316,7 +316,7 @@ class DhanTokenManager:
 
     async def disconnect_to_mock(self) -> DhanStatusResponse:
         self.force_mock_override = True
-        self.last_message = "Switched to Mock market feed."
+        self.last_message = "Dhan is disconnected."
         await self._notify_listeners()
         return self.get_status()
 
@@ -425,15 +425,17 @@ class DhanTokenManager:
 
         mode: FeedStatus
         connected = False
-        if settings.market_data_source == "mock" or self.force_mock_override:
+        if settings.market_data_source == "mock":
             mode = "MOCK_FALLBACK"
+        elif self.force_mock_override:
+            mode = "DISCONNECTED"
         elif self.token_expired:
             mode = "TOKEN_EXPIRED"
         elif self.client_id and self.access_token:
             mode = "DATA_API_BLOCKED" if self.data_block_reason else "LIVE_DHAN"
             connected = True
         else:
-            mode = "MOCK_FALLBACK"
+            mode = "DISCONNECTED"
 
         secs_rem: int | None = None
         if exp_utc is not None:

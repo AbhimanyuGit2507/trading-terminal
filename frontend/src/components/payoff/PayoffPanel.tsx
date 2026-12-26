@@ -43,6 +43,7 @@ import {
   type QuantLeg,
 } from "@/lib/quant";
 import { bookPnl } from "@/lib/orders/book";
+import { showPrice } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
 import { type PayoffRightTab, useUiStore } from "@/stores/uiStore";
@@ -182,7 +183,7 @@ export function PayoffPanel() {
 
   const primaryLotSize = activeOpenLegs[0]?.lot_size ?? (lotSize > 0 ? lotSize : 65);
   const baseDtIso = asOfIso || new Date().toISOString();
-  const effectiveSpot = spot > 0 ? spot : 24000;
+  const effectiveSpot = spot;
   const tradeDateStr = useMemo(() => {
     const ms = Date.parse(baseDtIso);
     if (Number.isNaN(ms)) return baseDtIso.slice(0, 10);
@@ -203,12 +204,8 @@ export function PayoffPanel() {
       const cached = activeLegQuotes[l.contract_id];
       if (cached) return cached;
       if (l.option_type === "FUT") {
-        const fut = futuresPrice > 0 ? futuresPrice : l.forward_at_base ?? spot;
-        return {
-          iv: 0,
-          ltp: l.contract_id === futuresContractId ? fut : l.entry_price,
-          forward_price: fut,
-        };
+        const now = l.contract_id === futuresContractId && futuresPrice > 0 ? futuresPrice : 0;
+        return { iv: 0, ltp: now, forward_price: now };
       }
       if (l.strike != null && l.expiry === selectedChainExpiry) {
         const row = rowsByStrike[l.strike];
@@ -226,8 +223,9 @@ export function PayoffPanel() {
   );
 
   const quantLegs = useMemo(
-    () => effectiveLegs.map((l) => toQuantLeg(l, effectiveSpot, resolveLegQuote(l))),
-    [effectiveLegs, effectiveSpot, resolveLegQuote]
+    // Without the index price there is no curve to draw.
+    () => (spot > 0 ? effectiveLegs.map((l) => toQuantLeg(l, spot, resolveLegQuote(l))) : []),
+    [effectiveLegs, spot, resolveLegQuote]
   );
 
   const nearestExpiry = useMemo(() => {
@@ -1445,6 +1443,8 @@ export function PayoffPanel() {
     setChartMenu(null);
   };
 
+  const pnlNow = bookPnl(effectiveLegs, realizedPnl, activeLegQuotes);
+
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#111827]">
       {/* StockMock Right Panel Header Tabs + Overlays */}
@@ -1554,8 +1554,9 @@ export function PayoffPanel() {
         realizedPnl={realizedPnl}
         pnlUnit={pnlUnit}
         primaryLotSize={primaryLotSize}
-        hasOpenLegs={activeOpenLegs.length > 0}
-        livePnl={bookPnl(effectiveLegs, realizedPnl, activeLegQuotes).total}
+        hasOpenLegs={activeOpenLegs.length > 0 && spot > 0}
+        livePnl={pnlNow.total}
+        unpriced={pnlNow.unpriced}
         isWhatIf={whatIf.spotPinned || whatIf.timePinned || whatIf.ivShiftPct !== 0}
       />
       {effectiveLegs.length < legs.length && (
@@ -1578,7 +1579,7 @@ export function PayoffPanel() {
                 <LineChart className="h-7 w-7 text-slate-600" />
                 <p className="max-w-md text-xs text-slate-300">
                   {spot <= 0
-                    ? `No live feed active for ${symbol}. Connect your DhanHQ v2 token or switch to cached NIFTY to build and analyze strategies.`
+                    ? `There is no ${symbol} price right now, so there is nothing to draw.`
                     : "Add an option or futures leg from the Option Chain or choose a Strategy Preset above to view your live payoff diagram."}
                 </p>
                 {spot <= 0 && (
@@ -1596,7 +1597,7 @@ export function PayoffPanel() {
             )}
           </div>
 
-          <WhatIfControls
+          {spot > 0 && <WhatIfControls
             spot={effectiveSpot}
             targetSpot={effectiveTargetSpot}
             targetDatetimeIso={clampedTargetDtIso}
@@ -1609,7 +1610,7 @@ export function PayoffPanel() {
             }
             onChangeIvShift={(nextIvPct) => setWhatIf({ ivShiftPct: nextIvPct })}
             onReset={() => resetWhatIf(effectiveSpot, baseDtIso)}
-          />
+          />}
         </div>
       )}
 
@@ -1621,30 +1622,24 @@ export function PayoffPanel() {
             <div className="flex items-center gap-3">
               {rightTab === "strategy" && (
                 <span>
-                  Intraday Strategy MTM ({tradeDateStr}) · Source:{" "}
-                  <strong className="text-slate-200">
-                    {strategyMtm?.data_source ?? "—"}
-                  </strong>
+                  Intraday Strategy MTM ({tradeDateStr}) · recorded 1-minute prices
                 </span>
               )}
               {rightTab === "oi" && (
                 <span>
                   OI Distribution · PCR:{" "}
                   <strong className="text-slate-200">
-                    {(oiProfile?.pcr ?? marketPcr).toFixed(2)}
+                    {showPrice(oiProfile?.pcr ?? marketPcr)}
                   </strong>{" "}
                   · Max Pain:{" "}
                   <strong className="text-slate-200">
-                    {oiProfile?.max_pain ?? marketMaxPain ?? "—"}
+                    {showPrice(oiProfile?.max_pain ?? marketMaxPain, 0)}
                   </strong>
                 </span>
               )}
               {rightTab === "rolling_straddle" && (
                 <span>
-                  ATM Rolling Straddle + VWAP ({tradeDateStr}) · Source:{" "}
-                  <strong className="text-slate-200">
-                    {rollingStraddle?.data_source ?? "—"}
-                  </strong>
+                  ATM Rolling Straddle + VWAP ({tradeDateStr}) · recorded 1-minute prices
                 </span>
               )}
             </div>
@@ -1678,10 +1673,10 @@ export function PayoffPanel() {
                     {subLoading
                       ? "Loading chart data…"
                       : rightTab === "oi"
-                      ? "No OI data available yet — connect DhanHQ or select a downloaded historical date."
+                      ? "No open interest is available for this expiry right now."
                       : rightTab === "strategy" && activeOpenLegs.length === 0
                       ? "Add active legs in Strategy Builder to view intraday MTM curve."
-                      : "No 1-minute historical data found for this date. Download expired options history from DhanHQ to plot intraday curves."}
+                      : "No 1-minute prices are stored for these contracts on this day. Download them from Dhan to draw this chart."}
                   </p>
                   {!subLoading &&
                     rightTab !== "oi" &&
@@ -1794,7 +1789,7 @@ export function PayoffPanel() {
       )}
 
       {rightTab === "drill" && (
-        <CrashDrill legs={activeOpenLegs} spot={effectiveSpot} asOf={baseDtIso} symbol={symbol} />
+        <CrashDrill legs={spot > 0 ? activeOpenLegs : []} spot={effectiveSpot} asOf={baseDtIso} symbol={symbol} />
       )}
 
       {rightTab === "greeks" && (

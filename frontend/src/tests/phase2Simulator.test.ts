@@ -7,7 +7,6 @@ import { useStrategyStore } from "@/stores/strategyStore";
 function makeSnapshot(asOf: string, spot: number, ceLtp: number): OptionChainSnapshot {
   return {
     feed_status: "MOCK_FALLBACK",
-    data_quality: "REAL",
     symbol: "NIFTY",
     exchange: "NSE_FNO",
     expiry: "2026-11-23",
@@ -68,7 +67,6 @@ function makeSnapshot(asOf: string, spot: number, ceLtp: number): OptionChainSna
         pe_vega: 10,
         pe_oi: 100000,
         pe_oi_change: 0,
-        is_modelled: false,
       },
     ],
   };

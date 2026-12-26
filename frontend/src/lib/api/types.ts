@@ -13,8 +13,6 @@ export type BrokerOrderType = NonNullable<ApiSchemas["BatchOrderRequest"]["order
 export type SimulatorStepSize = ApiSchemas["SimulatorStepRequest"]["step"];
 export type FeedStatus = NonNullable<ApiSchemas["OptionChainSnapshotSchema"]["feed_status"]>;
 
-export type DataQuality = ApiSchemas["OptionChainSnapshotSchema"]["data_quality"];
-
 export type DhanStatusResponse = ApiSchemas["DhanStatusResponse"];
 export type DhanTokenSaveRequest = ApiSchemas["DhanTokenSaveRequest"];
 export type DhanTotpGenerateRequest = ApiSchemas["DhanTotpGenerateRequest"];

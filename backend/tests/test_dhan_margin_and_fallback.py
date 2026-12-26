@@ -67,7 +67,7 @@ async def test_market_provider_graceful_fallback_on_missing_or_expired_token(tmp
     master = DhanScripMaster(tmp_path / "scrip.csv")
     provider = DhanLiveMarketProvider(mgr, master, MockStaticProvider(deterministic=True))
 
-    assert provider.feed_status == "MOCK_FALLBACK"
+    assert provider.feed_status == "DISCONNECTED"
     chain, _ = await provider.get_option_chain("NIFTY")
     assert len(chain.rows) == 61
 

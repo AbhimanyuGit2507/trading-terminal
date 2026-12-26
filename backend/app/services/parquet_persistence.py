@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from pathlib import Path
@@ -10,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ParquetPartitionModel
+from app.services.historical_ingestor import drop_estimated_bars
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +83,26 @@ async def save_parquet_dir_to_db(
         session.expunge_all()
 
     return saved
+
+
+async def remove_estimated_prices(session: AsyncSession, parquet_dir: str | Path) -> int:
+    """Clear calculated prices stored by older versions, here and in the Postgres copy."""
+    changed = await asyncio.to_thread(drop_estimated_bars, parquet_dir)
+    for path in changed:
+        m = _PARTITION_RE.match(path.relative_to(parquet_dir).as_posix())
+        row = await session.get(ParquetPartitionModel, "/".join(m.groups())) if m else None
+        if row is None:
+            continue
+        if path.exists():
+            row.parquet_bytes = path.read_bytes()
+            row.size_bytes = len(row.parquet_bytes)
+        else:
+            await session.delete(row)
+        await session.commit()
+        session.expunge_all()
+    if changed:
+        logger.info("Removed calculated prices from %d stored file(s).", len(changed))
+    return len(changed)
 
 
 async def restore_parquet_from_db(

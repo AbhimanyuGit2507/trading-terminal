@@ -6,6 +6,7 @@ import type { Approval, OptionSide, StrategyLeg } from "@/lib/api/types";
 import { getApproval } from "@/lib/api/client";
 import { formatInr } from "@/lib/format";
 import { estimateLegCharges } from "@/lib/quant/charges";
+import { NO_PRICE, isPriced } from "@/lib/prices";
 import { isPlan, legLabel } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
@@ -111,7 +112,8 @@ export function LiveConfirmModal() {
   /** The price this ticket shows and sends: the live bid or ask plus the chosen buffer. */
   const ticketPrice = (leg: StrategyLeg): number => {
     const q = activeLegQuotes[leg.contract_id];
-    const base = q ? (leg.side === "BUY" ? q.ask || q.ltp : q.bid || q.ltp) : leg.entry_price;
+    if (!q) return 0; // nobody quotes it: it can't be sent
+    const base = leg.side === "BUY" ? q.ask || q.ltp : q.bid || q.ltp;
     const buffer = orderType === "LIMIT" ? limitBufferTicks * 0.05 : 0;
     const raw = leg.side === "BUY" ? base + buffer : base - buffer;
     return Math.max(5, Math.round(raw * 20) * 5) / 100; // whole ticks of 0.05
@@ -119,13 +121,14 @@ export function LiveConfirmModal() {
   const lonelyExits = openLegs.filter(
     (l) => (l.stop_loss_price != null) !== (l.target_price != null)
   );
+  const noPrice = openLegs.filter((l) => !isPriced(activeLegQuotes[l.contract_id]?.ltp));
   const notLive = openLegs.some((l) => !activeLegQuotes[l.contract_id]?.is_live);
 
   const estCharges = useMemo(
     () =>
       openLegs.reduce((sum, leg) => {
         const q = activeLegQuotes[leg.contract_id];
-        const px = q ? (leg.side === "BUY" ? q.ask || q.ltp : q.bid || q.ltp) : leg.entry_price;
+        const px = q ? (leg.side === "BUY" ? q.ask || q.ltp : q.bid || q.ltp) : 0;
         return (
           sum +
           estimateLegCharges(
@@ -304,7 +307,7 @@ export function LiveConfirmModal() {
                       {leg.lots * leg.lot_size} ({leg.lots}L)
                     </td>
                     <td className="px-2.5 py-2 text-right font-mono">
-                      {orderType === "MARKET" ? "MKT" : `₹${px.toFixed(2)}`}
+                      {orderType === "MARKET" ? "MKT" : px > 0 ? `₹${px.toFixed(2)}` : NO_PRICE}
                     </td>
                     <td className="px-2.5 py-2 text-[11px]">
                       {hasSuper ? (
@@ -366,7 +369,12 @@ export function LiveConfirmModal() {
           </div>
         )}
 
-        {isLive && notLive && (
+        {noPrice.length > 0 && (
+          <div role="alert" className="rounded-lg border border-rose-500/50 bg-rose-950/50 px-3 py-2 text-rose-100">
+            No price is available for {noPrice.map(legLabel).join(", ")}. The order can be sent once there is one.
+          </div>
+        )}
+        {isLive && notLive && noPrice.length === 0 && (
           <div className="flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>
@@ -426,7 +434,11 @@ export function LiveConfirmModal() {
           <button
             type="button"
             disabled={
-              isSubmitting || openLegs.length === 0 || killBlocked || lonelyExits.length > 0
+              isSubmitting ||
+              openLegs.length === 0 ||
+              killBlocked ||
+              lonelyExits.length > 0 ||
+              noPrice.length > 0
             }
             onClick={() => void handleConfirmExecute()}
             className={`inline-flex items-center gap-1.5 rounded-md px-4 py-1.5 font-semibold text-white disabled:opacity-40 ${

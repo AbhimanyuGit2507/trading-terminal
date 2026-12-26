@@ -13,6 +13,7 @@ import {
 import { getOiProfile } from "@/lib/api/client";
 import type { OiProfileResponse } from "@/lib/api/types";
 import { formatCompactOi } from "@/lib/format";
+import { NO_PRICE, showPrice } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { OptionChainTable } from "./OptionChainTable";
 
@@ -224,7 +225,7 @@ export function OptionChainFullPanel() {
             type: "line",
             showSymbol: false,
             lineStyle: { color: "#f87171", width: 2 },
-            data: pts.map((p) => p.ce_iv),
+            data: pts.map((p) => p.ce_iv || null),
             ...(atmLabel
               ? {
                   markLine: {
@@ -252,7 +253,7 @@ export function OptionChainFullPanel() {
             type: "line",
             showSymbol: false,
             lineStyle: { color: "#4ade80", width: 2 },
-            data: pts.map((p) => p.pe_iv),
+            data: pts.map((p) => p.pe_iv || null),
           },
         ],
       },
@@ -285,11 +286,11 @@ export function OptionChainFullPanel() {
               {symbol} IV Skew &amp; OI Profile
             </h2>
             <p className="text-[11px] text-slate-400">
-              ATM IV: <strong className="text-slate-200">{atmIv.toFixed(1)}%</strong> ·
-              PCR: <strong className="text-slate-200">{(profile?.pcr ?? pcr).toFixed(2)}</strong> ·
+              ATM IV: <strong className="text-slate-200">{atmIv > 0 ? `${atmIv.toFixed(1)}%` : NO_PRICE}</strong> ·
+              PCR: <strong className="text-slate-200">{showPrice(profile?.pcr ?? pcr)}</strong> ·
               Max Pain:{" "}
               <strong className="text-slate-200">
-                {profile?.max_pain ?? maxPain ?? "—"}
+                {showPrice(profile?.max_pain ?? maxPain, 0)}
               </strong>
             </p>
           </div>
@@ -315,8 +316,13 @@ export function OptionChainFullPanel() {
           </div>
         </div>
 
-        <div className="min-h-0 w-full flex-1 bg-[#0b0f17]">
+        <div className="relative min-h-0 w-full flex-1 bg-[#0b0f17]">
           <div ref={ivChartElRef} className="h-full w-full" />
+          {!loading && (profile?.points.length ?? 0) === 0 && (
+            <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-xs text-slate-400">
+              There are no {symbol} prices for this expiry, so there is nothing to draw.
+            </p>
+          )}
         </div>
       </div>
     </div>

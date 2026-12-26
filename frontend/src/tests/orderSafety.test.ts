@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/api/client";
 import type { ExecutionResult, LegQuote, OptionChainRow, StrategyLeg } from "@/lib/api/types";
 import { formatIstShort } from "@/lib/format";
-import { applyResult, getEffectiveLegs, legsToSquareOff, touchedExit } from "@/lib/orders/book";
+import { applyResult, bookPnl, getEffectiveLegs, guardsAreBlind, legsToSquareOff, touchedExit } from "@/lib/orders/book";
 import { estimateLegCharges } from "@/lib/quant/charges";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
@@ -273,6 +273,18 @@ describe("loss limit", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("pauses the limit while any leg has no price, since the loss could be hidden there", () => {
+    const send = vi.spyOn(api, "executeOrders");
+    arm(true);
+    useStrategyStore.setState({ legs: [leg({ placed_mode: "DHAN_LIVE" }), leg({ leg_id: "b", strike: 24500, placed_mode: "DHAN_LIVE" })] });
+    store().evaluateGuards();
+    expect(send).not.toHaveBeenCalled();
+    const { legs } = store();
+    const { activeLegQuotes: quotes } = useMarketStore.getState();
+    expect(guardsAreBlind(legs, quotes)).toBe(true);
+    expect(bookPnl(legs, 0, quotes)).toMatchObject({ unrealized: -6500, unpriced: 1 });
+  });
+
   it("closes it on a live price, and tries again if the exit is refused", async () => {
     const send = vi.spyOn(api, "executeOrders").mockRejectedValue(new api.ApiError("Refused", 400));
     arm(true);
@@ -280,6 +292,30 @@ describe("loss limit", () => {
     await vi.waitFor(() => expect(store().isExecuting).toBe(false));
     expect(send).toHaveBeenCalledTimes(1);
     expect(store().maxLossTriggered).toBe(false);
+  });
+});
+
+describe("without a price", () => {
+  it("adds no leg and says so", () => {
+    store().addLeg(leg({ entry_price: 0 }));
+    expect(store().legs).toEqual([]);
+    expect(store().lastExecutionNotice).toBe("No price is available for 24400 CE right now. It was not added.");
+  });
+
+  it("sends no made-up price: the server is asked, and it refuses if it has none", async () => {
+    const send = vi
+      .spyOn(api, "executeOrders")
+      .mockRejectedValue(new api.ApiError("No price is available for NIFTY 24400 CE right now", 400));
+    useMarketStore.setState({ feedStatus: "DISCONNECTED" });
+    useStrategyStore.setState({ workspaceMode: "simulator", legs: [leg()] });
+    await store().placePlans();
+    expect(send.mock.calls[0][0].legs[0].limit_price).toBeNull();
+    expect(store().legs[0]).toMatchObject({ entry_price: 100, pending_action: null });
+    useStrategyStore.setState({ legs: [leg({ placed_mode: "SIMULATOR" })] });
+    const res = await store().exitLegs([{ legId: "a" }]);
+    expect(send.mock.calls[1][0].legs[0].limit_price).toBeNull();
+    expect(res).toMatchObject({ ok: false, pending: false });
+    expect(store().legs).toHaveLength(1);
   });
 });
 

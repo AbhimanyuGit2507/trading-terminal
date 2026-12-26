@@ -6,6 +6,7 @@ import type {
   OptionSide,
   StrategyLeg,
 } from "./api/types";
+import { isPriced } from "./prices";
 
 export type PresetKey =
   | "short_straddle"
@@ -69,82 +70,37 @@ function makeLegFromRow(
   };
 }
 
+/** The legs of a preset, or none at all if any of them has no price. Half a spread is another trade. */
 export function buildPresetLegs(
   preset: PresetKey,
   chain: OptionChainSnapshot,
   farChain?: OptionChainSnapshot | null,
   lots = 1
 ): StrategyLeg[] {
-  const rows = chain.rows;
-  if (rows.length === 0) return [];
+  if (chain.rows.length === 0) return [];
+  const byStrike = new Map(chain.rows.map((r) => [r.strike, r]));
+  const atm = chain.rows.reduce((best, r) =>
+    Math.abs(r.strike - chain.atm_strike) < Math.abs(best.strike - chain.atm_strike) ? r : best
+  ).strike;
 
-  let atmIdx = 0;
-  let bestDiff = Infinity;
-  for (let i = 0; i < rows.length; i++) {
-    const d = Math.abs(rows[i].strike - chain.atm_strike);
-    if (d < bestDiff) {
-      bestDiff = d;
-      atmIdx = i;
-    }
-  }
-
-  const pickRow = (offset: number): OptionChainRow => {
-    const idx = Math.max(0, Math.min(rows.length - 1, atmIdx + offset));
-    return rows[idx];
+  /** Strikes are counted in exchange steps, so one that has no price is never swapped for another. */
+  const leg = (type: "CE" | "PE", side: OptionSide, steps = 0, from = chain): StrategyLeg | null => {
+    const strike = atm + steps * chain.strike_step;
+    const row = from === chain ? byStrike.get(strike) : from.rows.find((r) => r.strike === strike);
+    if (!row || !isPriced(type === "CE" ? row.ce_ltp : row.pe_ltp)) return null;
+    return makeLegFromRow(row, type, side, lots, from);
   };
 
-  const atm = pickRow(0);
-
-  switch (preset) {
-    case "short_straddle":
-      return [
-        makeLegFromRow(atm, "CE", "SELL", lots, chain),
-        makeLegFromRow(atm, "PE", "SELL", lots, chain),
-      ];
-    case "long_straddle":
-      return [
-        makeLegFromRow(atm, "CE", "BUY", lots, chain),
-        makeLegFromRow(atm, "PE", "BUY", lots, chain),
-      ];
-    case "short_strangle":
-      return [
-        makeLegFromRow(pickRow(2), "CE", "SELL", lots, chain),
-        makeLegFromRow(pickRow(-2), "PE", "SELL", lots, chain),
-      ];
-    case "iron_fly":
-      return [
-        makeLegFromRow(atm, "CE", "SELL", lots, chain),
-        makeLegFromRow(atm, "PE", "SELL", lots, chain),
-        makeLegFromRow(pickRow(4), "CE", "BUY", lots, chain),
-        makeLegFromRow(pickRow(-4), "PE", "BUY", lots, chain),
-      ];
-    case "iron_condor":
-      return [
-        makeLegFromRow(pickRow(2), "CE", "SELL", lots, chain),
-        makeLegFromRow(pickRow(5), "CE", "BUY", lots, chain),
-        makeLegFromRow(pickRow(-2), "PE", "SELL", lots, chain),
-        makeLegFromRow(pickRow(-5), "PE", "BUY", lots, chain),
-      ];
-    case "bull_call_spread":
-      return [
-        makeLegFromRow(atm, "CE", "BUY", lots, chain),
-        makeLegFromRow(pickRow(3), "CE", "SELL", lots, chain),
-      ];
-    case "bear_put_spread":
-      return [
-        makeLegFromRow(atm, "PE", "BUY", lots, chain),
-        makeLegFromRow(pickRow(-3), "PE", "SELL", lots, chain),
-      ];
-    case "calendar_spread": {
-      const legs = [makeLegFromRow(atm, "CE", "SELL", lots, chain)];
-      if (farChain && farChain.rows.length > 0) {
-        const farAtm = farChain.rows.reduce((best, r) =>
-          Math.abs(r.strike - atm.strike) < Math.abs(best.strike - atm.strike) ? r : best
-        );
-        legs.push(makeLegFromRow(farAtm, "CE", "BUY", lots, farChain));
-      }
-      return legs;
-    }
-  }
+  const wanted: Record<PresetKey, () => Array<StrategyLeg | null>> = {
+    short_straddle: () => [leg("CE", "SELL"), leg("PE", "SELL")],
+    long_straddle: () => [leg("CE", "BUY"), leg("PE", "BUY")],
+    short_strangle: () => [leg("CE", "SELL", 2), leg("PE", "SELL", -2)],
+    iron_fly: () => [leg("CE", "SELL"), leg("PE", "SELL"), leg("CE", "BUY", 4), leg("PE", "BUY", -4)],
+    iron_condor: () => [leg("CE", "SELL", 2), leg("CE", "BUY", 5), leg("PE", "SELL", -2), leg("PE", "BUY", -5)],
+    bull_call_spread: () => [leg("CE", "BUY"), leg("CE", "SELL", 3)],
+    bear_put_spread: () => [leg("PE", "BUY"), leg("PE", "SELL", -3)],
+    calendar_spread: () => [leg("CE", "SELL"), farChain ? leg("CE", "BUY", 0, farChain) : null],
+  };
+  const legs = wanted[preset]();
+  return legs.every((l) => l !== null) ? legs : [];
 }
-

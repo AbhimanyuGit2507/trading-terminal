@@ -49,14 +49,17 @@ export function MarketContextStrip() {
 
   if (["home", "backtest", "automation", "journal"].includes(navMode)) return null;
 
+  // Index futures expire monthly, so this is often later than the options on screen.
+  const futuresExpiry = futuresContractId.split(":")[2] ?? "";
+
   const handleAddFuture = (side: OptionSide) => {
-    if (!futuresContractId || !selectedChainExpiry || futuresPrice <= 0) return;
+    if (!futuresExpiry || futuresPrice <= 0) return;
     addLeg({
       leg_id: crypto.randomUUID(),
       contract_id: futuresContractId,
       symbol,
       exchange,
-      expiry: selectedChainExpiry,
+      expiry: futuresExpiry,
       strike: null,
       option_type: "FUT",
       side,
@@ -64,7 +67,7 @@ export function MarketContextStrip() {
       lot_size: lotSize,
       entry_price: futuresPrice,
       entry_iv: 0,
-      forward_at_base: forwardPrice,
+      forward_at_base: futuresPrice,
       enabled: true,
       status: "OPEN",
     });
@@ -86,6 +89,7 @@ export function MarketContextStrip() {
           <button
             type="button"
             disabled={!futuresContractId || futuresPrice <= 0}
+            title={futuresPrice > 0 ? undefined : "No futures price is available right now"}
             onClick={() => setFutPopoverOpen((o) => !o)}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 disabled:opacity-40"
           >
@@ -96,7 +100,7 @@ export function MarketContextStrip() {
           {futPopoverOpen && (
             <div className="pop-enter absolute left-0 top-full z-40 mt-1 flex items-center gap-2 rounded-lg border border-slate-700 bg-[#111827] px-3 py-2 shadow-2xl">
               <span className="font-mono text-[11px] text-slate-300">
-                {symbol} FUT ({selectedChainExpiry ? formatShortExpiry(selectedChainExpiry) : "--"}) @{" "}
+                {symbol} FUT ({futuresExpiry ? formatShortExpiry(futuresExpiry) : "--"}) @{" "}
                 <strong className="text-white">{futuresPrice.toFixed(1)}</strong>
               </span>
               <button
@@ -136,7 +140,7 @@ export function MarketContextStrip() {
             <strong className="text-white">
               {spot > 0 ? spot.toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "--"}
             </strong>
-            {spot > 0 && (
+            {spot > 0 && dayOpen > 0 && (
               <span className={`ml-1 text-[11px] ${chgColor}`}>
                 ({spotChange >= 0 ? "+" : ""}
                 {spotChange.toFixed(1)}pt, {spotChangePct >= 0 ? "+" : ""}

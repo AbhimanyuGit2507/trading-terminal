@@ -83,11 +83,10 @@ async def test_dhan_ingestor_mocked_response_and_iv_backfill(tmp_path: Path) -> 
         expiry=date(2026, 11, 23),
         as_of=datetime(2026, 11, 20, 10, 15, tzinfo=IST),
     )
-    recorded = [r for r in chain.rows if not r.is_modelled]
+    recorded = chain.rows
     assert len(recorded) == 1
     assert recorded[0].ce_ltp == 141.0
     assert recorded[0].ce_iv > 5.0
-    assert chain.data_quality == "PARTIAL"
 
 
 async def test_dh905_multi_day_fallback_to_single_day_and_all_series(tmp_path: Path) -> None:

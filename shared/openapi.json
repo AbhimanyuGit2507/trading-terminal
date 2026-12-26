@@ -4013,11 +4013,6 @@
               }
             ]
           },
-          "allow_modelled": {
-            "type": "boolean",
-            "title": "Allow Modelled",
-            "default": false
-          },
           "vix_min": {
             "anyOf": [
               {
@@ -4287,9 +4282,9 @@
             ],
             "title": "Exit Date"
           },
-          "estimated": {
+          "old_price": {
             "type": "boolean",
-            "title": "Estimated",
+            "title": "Old Price",
             "default": false
           }
         },
@@ -6791,7 +6786,6 @@
             "type": "string",
             "enum": [
               "parquet",
-              "model",
               "none"
             ],
             "title": "Data Source"
@@ -7944,11 +7938,6 @@
           "pe_oi_change": {
             "type": "integer",
             "title": "Pe Oi Change"
-          },
-          "is_modelled": {
-            "type": "boolean",
-            "title": "Is Modelled",
-            "default": false
           }
         },
         "type": "object",
@@ -7977,7 +7966,8 @@
           "pe_oi",
           "pe_oi_change"
         ],
-        "title": "OptionChainRowSchema"
+        "title": "OptionChainRowSchema",
+        "description": "A price of 0 means that nobody quoted or recorded one. It is never filled in."
       },
       "OptionChainSnapshotSchema": {
         "properties": {
@@ -8052,16 +8042,6 @@
             ],
             "title": "Feed Status",
             "default": "DISCONNECTED"
-          },
-          "data_quality": {
-            "type": "string",
-            "enum": [
-              "REAL",
-              "PARTIAL",
-              "MODELLED"
-            ],
-            "title": "Data Quality",
-            "default": "REAL"
           },
           "day_open": {
             "type": "number",
@@ -9618,7 +9598,6 @@
             "type": "string",
             "enum": [
               "parquet",
-              "model",
               "dhan_intraday",
               "none"
             ],
@@ -11200,7 +11179,7 @@
             "type": "string"
           },
           "feed_status": {
-            "default": "MOCK_FALLBACK",
+            "default": "DISCONNECTED",
             "enum": [
               "LIVE_DHAN",
               "DATA_API_BLOCKED",
@@ -11328,16 +11307,6 @@
             },
             "title": "Leg Quotes",
             "type": "object"
-          },
-          "data_quality": {
-            "default": "REAL",
-            "enum": [
-              "REAL",
-              "PARTIAL",
-              "MODELLED"
-            ],
-            "title": "Data Quality",
-            "type": "string"
           },
           "message": {
             "anyOf": [

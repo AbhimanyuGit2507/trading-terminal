@@ -47,9 +47,8 @@ async def test_parquet_partition_pruning_forward_fill_and_iv_backfill(tmp_path: 
     # 24800 CE was missing at 09:20 -> forward-filled from 09:15 (8.50)
     assert by_k[24800.0].ce_ltp == 8.5
 
-    # Active leg quote for unprinted strike 24950 CE -> Black-76 theoretical fallback (not 0)
+    # A strike nobody traded has no price, and none is made up
     unprinted_cid = build_option_contract_id("NSE_FNO", "NIFTY", exp, 24950, "CE")
     quotes = await provider.get_contract_quotes([unprinted_cid], as_of=eval_dt)
-    assert unprinted_cid in quotes
-    assert quotes[unprinted_cid].ltp >= 0.05
+    assert quotes == {}
 

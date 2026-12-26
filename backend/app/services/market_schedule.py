@@ -284,9 +284,8 @@ async def run_missed_days_catchup(lookback_trading_days: int = 5) -> None:
             days.append(cur)
         cur -= timedelta(days=1)
 
-    # Days holding only modelled prices still count as missing.
     have = {
-        sym: await asyncio.to_thread(hist.recorded_dates, sym, days[-1])
+        sym: set(await asyncio.to_thread(hist.get_available_dates, sym))
         for sym in _AUTO_INGEST_SYMBOLS
     }
     for day in days:

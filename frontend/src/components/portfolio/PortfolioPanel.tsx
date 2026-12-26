@@ -34,6 +34,7 @@ import {
   evaluateStrategyPortfolio,
   summarizePortfolio,
 } from "@/lib/portfolio/portfolioCalc";
+import { NO_PRICE, showWith } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -62,7 +63,7 @@ function formatContractLabel(
 
 export function PortfolioPanel() {
   const activeLegQuotes = useMarketStore((s) => s.activeLegQuotes);
-  const mergeActiveLegQuotes = useMarketStore((s) => s.mergeActiveLegQuotes);
+  const replaceLegQuotes = useMarketStore((s) => s.replaceLegQuotes);
   const currentSymbol = useMarketStore((s) => s.symbol);
   const loadChain = useMarketStore((s) => s.loadChain);
 
@@ -114,8 +115,9 @@ export function PortfolioPanel() {
           const batch = await getBatchQuotes(chunk, asOf);
           Object.assign(mergedBatch, batch);
         }
-        setQuotesMap((prev) => ({ ...prev, ...mergedBatch }));
-        mergeActiveLegQuotes(mergedBatch);
+        // One the server no longer prices must not keep showing its old price.
+        setQuotesMap(mergedBatch);
+        replaceLegQuotes(contractIds, mergedBatch);
         setLastUpdatedIso(new Date().toISOString());
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to refresh live quotes");
@@ -124,7 +126,7 @@ export function PortfolioPanel() {
         setRefreshingQuotes(false);
       }
     },
-    [mergeActiveLegQuotes, simDatetimeIso, simMode]
+    [replaceLegQuotes, simDatetimeIso, simMode]
   );
 
   const loadPortfolio = useCallback(async () => {
@@ -377,8 +379,15 @@ export function PortfolioPanel() {
                   summary.unrealizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"
                 }`}
               >
-                {formatSignedInr(summary.unrealizedPnl, 0)}
+                {summary.openLegCount > 0 && summary.unpricedCount === summary.openLegCount
+                  ? NO_PRICE
+                  : formatSignedInr(summary.unrealizedPnl, 0)}
               </div>
+              {summary.unpricedCount > 0 && (
+                <div className="text-[10px] text-amber-300">
+                  {summary.unpricedCount} {summary.unpricedCount === 1 ? "leg has" : "legs have"} no price
+                </div>
+              )}
             </div>
 
             {/* Realized */}
@@ -620,15 +629,15 @@ export function PortfolioPanel() {
                         <span>Updated: {formatIstDateTime(strategy.updated_at)}</span>
                         {row.isActive && (
                           <span>
-                            Quotes:{" "}
+                            Prices:{" "}
                             <strong
                               className={
-                                row.liveQuoteCount === row.openLegs.length
+                                row.pricedCount === row.openLegs.length
                                   ? "text-teal-400"
                                   : "text-amber-400"
                               }
                             >
-                              {row.liveQuoteCount}/{row.openLegs.length} live
+                              {row.pricedCount}/{row.openLegs.length}
                             </strong>
                           </span>
                         )}
@@ -646,7 +655,7 @@ export function PortfolioPanel() {
                             row.unrealizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"
                           }`}
                         >
-                          {formatSignedInr(row.unrealizedPnl, 0)}
+                          {row.isActive && row.pricedCount === 0 ? NO_PRICE : formatSignedInr(row.unrealizedPnl, 0)}
                         </div>
                       </div>
                       <div>
@@ -798,12 +807,9 @@ export function PortfolioPanel() {
                                   ₹{lm.leg.entry_price.toFixed(2)}
                                 </td>
                                 <td className="py-1.5 pr-2 text-right font-medium text-white">
-                                  ₹{lm.ltp.toFixed(2)}
-                                  {!lm.hasLiveQuote && (
-                                    <span className="ml-1 text-[9px] text-amber-400">
-                                      (entry)
-                                    </span>
-                                  )}
+                                  <span title={lm.hasPrice ? undefined : "No price is available right now"}>
+                                    {lm.hasPrice ? `₹${lm.ltp.toFixed(2)}` : NO_PRICE}
+                                  </span>
                                 </td>
                                 <td
                                   className={`py-1.5 pr-2 text-right ${
@@ -812,13 +818,16 @@ export function PortfolioPanel() {
                                       : "text-rose-400"
                                   }`}
                                 >
-                                  {lm.priceChangePct >= 0 ? "+" : ""}
-                                  {lm.priceChangePct.toFixed(1)}%
+                                  {lm.hasPrice
+                                    ? `${lm.priceChangePct >= 0 ? "+" : ""}${lm.priceChangePct.toFixed(1)}%`
+                                    : NO_PRICE}
                                 </td>
                                 <td className="py-1.5 pr-2 text-right text-slate-400">
                                   {lm.leg.option_type === "FUT"
                                     ? "—"
-                                    : `${lm.ivPct.toFixed(1)}%`}
+                                    : lm.ivPct > 0
+                                      ? `${lm.ivPct.toFixed(1)}%`
+                                      : NO_PRICE}
                                 </td>
                                 <td
                                   className={`py-1.5 pr-2 text-right font-semibold ${
@@ -827,18 +836,18 @@ export function PortfolioPanel() {
                                       : "text-rose-400"
                                   }`}
                                 >
-                                  {formatSignedInr(lm.unrealizedPnl, 0)}
+                                  {lm.hasPrice ? formatSignedInr(lm.unrealizedPnl, 0) : NO_PRICE}
                                 </td>
                                 <td className="py-1.5 pr-2 text-right text-slate-300">
-                                  {lm.delta.toFixed(1)}
+                                  {showWith(lm.ltp, lm.delta, 1)}
                                 </td>
                                 <td
                                   className={`py-1.5 text-right ${
                                     lm.theta >= 0 ? "text-emerald-400" : "text-rose-400"
                                   }`}
                                 >
-                                  {lm.theta >= 0 ? "+" : ""}
-                                  {lm.theta.toFixed(0)}
+                                  {lm.hasPrice && lm.theta >= 0 ? "+" : ""}
+                                  {showWith(lm.ltp, lm.theta, 0)}
                                 </td>
                               </tr>
                             ))}

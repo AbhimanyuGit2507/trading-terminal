@@ -252,12 +252,13 @@ class LiveMarket:
         spot, s = self.spots[f"{self.now:%H:%M}"], self.spread
         rows = []
         for k in STRIKES:
+            if k in self.missing:
+                continue
             ce, pe = _price(spot, k, "CE"), _price(spot, k, "PE")
             rows.append(MockOptionRow(
                 strike=k, ce_contract_id="", pe_contract_id="", ce_ltp=ce, ce_bid=ce - s, ce_ask=ce + s, ce_iv=14,
                 ce_delta=0, ce_gamma=0, ce_theta=0, ce_vega=0, ce_oi=0, ce_oi_change=0, pe_ltp=pe, pe_bid=pe - s,
                 pe_ask=pe + s, pe_iv=14, pe_delta=0, pe_gamma=0, pe_theta=0, pe_vega=0, pe_oi=0, pe_oi_change=0,
-                is_modelled=k in self.missing,
             ))
         return MockChainData(
             symbol=symbol, exchange="NSE_FNO", expiry=expiry, as_of=self.now, spot=spot, futures_price=spot,

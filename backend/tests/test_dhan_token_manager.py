@@ -64,7 +64,7 @@ async def test_dhan_token_validation_persistence_renew_and_hot_reload(tmp_path: 
         # 1. Invalid token fails cleanly without activating live mode
         with pytest.raises(DhanAuthError):
             await mgr.validate_and_save_token(session, "11009988", "bad-token", http_client=client)
-        assert mgr.get_status().mode == "MOCK_FALLBACK"
+        assert mgr.get_status().mode == "DISCONNECTED"
 
         # 2. Valid token persists to Postgres and triggers hot-reload
         status = await mgr.validate_and_save_token(
@@ -99,7 +99,7 @@ async def test_dhan_token_validation_persistence_renew_and_hot_reload(tmp_path: 
 
         # 5. Disconnect switches cleanly back to mock
         disc = await mgr.disconnect_to_mock()
-        assert disc.mode == "MOCK_FALLBACK"
+        assert disc.mode == "DISCONNECTED"
         assert reloads[-1][2] is False
 
     await engine.dispose()
