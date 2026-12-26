@@ -1,4 +1,8 @@
-"""Keeps a free server awake through the trading week, and extends Dhan logins before they end."""
+"""Keeps a free server awake while it has something to watch, and extends Dhan logins in time.
+
+With nothing to watch it may sleep. The website wakes it every morning and evening
+(frontend/vercel.json), which is when the day's prices are stored and logins are extended.
+"""
 
 from __future__ import annotations
 
@@ -9,48 +13,90 @@ from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 import httpx
+from sqlalchemy import select
 
 from app.core.calendar import IST
 from app.core.security import redact_secrets
+from app.db.models import (
+    IntradayTradeModel,
+    PaperRuleModel,
+    PaperTradeModel,
+    PriceAlertModel,
+    StrategyRuleModel,
+)
 from app.db.session import AsyncSessionLocal
 from app.services.market_schedule import MarketScheduleService, get_market_schedule
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from app.services.accounts import AccountHub
     from app.services.dhan_auth import DhanTokenManager
     from app.services.notifier import Notifier
+    from app.services.risk_guard import RiskGuardService
 
 logger = logging.getLogger(__name__)
 
-_FROM, _UNTIL = time(8, 45), time(16, 5)
+_FROM, _UNTIL = time(7, 45), time(16, 5)  # the morning visit comes between 8:00 and 8:15
 _SPARE = timedelta(minutes=15)  # a login should outlast the close by this much
 _TRY_EVERY = timedelta(minutes=30)
-_LAST_CALL = timedelta(hours=2)
+# The longest time between two visits is from 18:30 to 8:15. A login must not end in between.
+_NEXT_VISIT = timedelta(hours=15)
 
 
-def should_stay_awake(now: datetime, schedule: MarketScheduleService) -> bool:
-    """From the morning of a trading day to the last close before a free day.
+def should_stay_awake(now: datetime, schedule: MarketScheduleService, *, real_money: bool, to_watch: bool) -> bool:
+    """On trading days while something is being watched, and never on free days.
 
-    The nights in between count, or the login would end while the server sleeps. Free days don't:
-    a free server has only so many hours a month.
+    With real money it also stays up in the nights between two trading days: a missed morning
+    visit must not leave a position without its loss limit.
     """
     today, day = now.date(), timedelta(days=1)
+    if not schedule.is_trading_day(today):
+        return False
     if now.time() < _FROM:
-        return schedule.is_trading_day(today) and schedule.is_trading_day(today - day)
+        return real_money and schedule.is_trading_day(today - day)
     if now.time() > _UNTIL:
-        return schedule.is_trading_day(today) and schedule.is_trading_day(today + day)
-    return schedule.is_trading_day(today)
+        return real_money and schedule.is_trading_day(today + day)
+    return real_money or to_watch
+
+
+async def has_something_to_watch(session: AsyncSession) -> bool:
+    """Open Intraday trades, paper trades and rules, strategies on paper, and price alerts."""
+    for wanted in (
+        select(IntradayTradeModel.id).where(IntradayTradeModel.status.not_in(("CLOSED", "FAILED"))),
+        select(PaperTradeModel.id).where(PaperTradeModel.status == "OPEN"),
+        select(PaperRuleModel.id).where(PaperRuleModel.active.is_(True)),
+        select(PriceAlertModel.id).where(PriceAlertModel.triggered_at.is_(None)),
+    ):
+        if await session.scalar(wanted.limit(1)) is not None:
+            return True
+    strategies = await session.execute(select(StrategyRuleModel.paper, StrategyRuleModel.state_json))
+    return any(paper or (state or {}).get("open") for paper, state in strategies)
+
+
+async def needs_the_server(now: datetime, guards: list[RiskGuardService]) -> bool:
+    schedule = get_market_schedule()
+    if not should_stay_awake(now, schedule, real_money=True, to_watch=True):
+        return False
+    try:
+        async with asyncio.timeout(20.0), AsyncSessionLocal() as session:
+            real_money = any([await guard.refresh_live_armed(session) for guard in guards])
+            to_watch = await has_something_to_watch(session)
+    except Exception as exc:  # noqa: BLE001 - not knowing is no reason to stop watching
+        logger.warning("Could not see what is open, staying awake: %s", redact_secrets(str(exc)))
+        return True
+    return should_stay_awake(now, schedule, real_money=real_money, to_watch=to_watch)
 
 
 def should_renew(now: datetime, ends: datetime, schedule: MarketScheduleService) -> bool:
-    """Whether a login that ends then would not last through the next close.
+    """Whether a login that ends then would not last until the next visit, or through the next close.
 
     Never while the market is open: if Dhan's answer got lost, the old login would be gone while
-    trades are open. Renewing gives 24 hours, so there is no use in it much earlier.
+    trades are open. Free days count too, or every Monday would need a new token.
     """
     if ends <= now or schedule.is_market_open_at(now)[0]:
         return False
-    if ends - now < _LAST_CALL:
+    if ends - now < _NEXT_VISIT:
         return True
     for days in (0, 1):
         day = now.date() + timedelta(days=days)
@@ -86,7 +132,9 @@ async def renew_logins(
             )
 
 
-async def stay_connected_loop(main: DhanTokenManager, hub: AccountHub, notifier: Notifier) -> None:
+async def stay_connected_loop(
+    main: DhanTokenManager, guard: RiskGuardService, hub: AccountHub, notifier: Notifier
+) -> None:
     address = os.environ.get("RENDER_EXTERNAL_URL", "")
     tried: dict[str, datetime] = {}
     while True:
@@ -97,7 +145,7 @@ async def stay_connected_loop(main: DhanTokenManager, hub: AccountHub, notifier:
                 address
                 and now.minute % 10 == 0  # a free server sleeps after 15 minutes without a visitor
                 and main.has_live_credentials()
-                and should_stay_awake(now, get_market_schedule())
+                and await needs_the_server(now, [guard, *(a.guard for a in hub.accounts.values())])
             ):
                 async with httpx.AsyncClient(timeout=20.0) as client:
                     await client.get(f"{address}/health")

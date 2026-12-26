@@ -18,6 +18,7 @@ import {
 import type { CondorRule, CondorTestResponse, EodHistoryStatus, PaperRule, SellCheck } from "@/lib/api/types";
 import { DEFAULT_RULE, describeRule, PAPER_DAYS_NEEDED, sellVerdict, testVerdict } from "@/lib/automation";
 import { formatInr, formatIstDateTime, formatIstShort, formatShortExpiry, formatSignedInr } from "@/lib/format";
+import { inUse, noteUse } from "@/lib/rest";
 
 const REFRESH_MS = 60_000;
 
@@ -36,7 +37,13 @@ export function AutomationPanel() {
   const running = history?.running ?? false;
   useEffect(() => {
     void loadHistory();
-    const timer = setInterval(() => void loadHistory(), running ? 2_000 : REFRESH_MS);
+    const timer = setInterval(
+      () => {
+        if (running) noteUse(); // the server must not sleep in the middle of a download
+        if (inUse()) void loadHistory();
+      },
+      running ? 2_000 : REFRESH_MS
+    );
     return () => clearInterval(timer);
   }, [loadHistory, running]);
 
@@ -110,7 +117,7 @@ function SellCheckCard() {
         (err) => !gone && setError(errorText(err))
       );
     void load();
-    const timer = setInterval(load, REFRESH_MS);
+    const timer = setInterval(() => inUse() && void load(), REFRESH_MS);
     return () => {
       gone = true;
       clearInterval(timer);
@@ -352,7 +359,7 @@ function PaperCard({ rule }: { rule: CondorRule }) {
   }, []);
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), REFRESH_MS);
+    const timer = setInterval(() => inUse() && void load(), REFRESH_MS);
     return () => clearInterval(timer);
   }, [load]);
 

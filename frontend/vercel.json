@@ -1,5 +1,18 @@
 {
-  "$schema": "https://openapi.vercel.com/vercel.json",
-  "framework": "nextjs"
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "schedules": {
+    "wake-morning": {
+      "schedule": "0 8 * * *",
+      "timezone": "Asia/Kolkata",
+      "path": "/api/wake",
+      "requestMethod": "GET"
+    },
+    "wake-evening": {
+      "schedule": "30 18 * * *",
+      "timezone": "Asia/Kolkata",
+      "path": "/api/wake",
+      "requestMethod": "GET"
+    }
+  }
 }
-

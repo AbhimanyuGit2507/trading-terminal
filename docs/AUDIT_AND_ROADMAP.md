@@ -17,13 +17,13 @@ Scores out of 10, by judgement, against that goal.
 | Phone use | 2 | 7.5 | Works, but the Builder is still dense |
 | Ease of use | 3 | 8 | Home page with what is open now, ready strategies and plain verdicts are in. Dad has not tried them yet |
 | Learning from your own trades | 0 | 7 | Dhan's real history format not yet seen |
-| Hosting | 3 | 4 | Free Render plan. The app keeps itself awake through the trading week, but a free server can still be restarted or run out of hours |
+| Hosting | 3 | 4 | Free Render plan. The server sleeps when there is nothing to watch, but a free server can still be restarted or run out of hours |
 | Automation | 0 | 6 | Any tested strategy can run on paper, not yet seen on a live market day; no live orders on purpose |
 | **Overall** | **4** | **8** | The first live test, hosting, and the gaps in [COMPETITION.md](COMPETITION.md) |
 
 ## Before real money
 
-1. **Move off Render's free plan.** A free web service sleeps after 15 minutes without traffic, so nothing on the server works then: no loss limit, no stop, no timed exit. The app now visits itself from Monday 8:45 until the last close before a free day, which fits in the 750 free hours a month, but Render promises nothing on this plan. A free Postgres database expires 30 days after creation, taking saved strategies and order history with it. Source: https://render.com/docs/free
+1. **Move off Render's free plan.** A free web service sleeps after 15 minutes without traffic, so nothing on the server works then: no loss limit, no stop, no timed exit. The app keeps itself awake while there is something to watch (see "When the server sleeps"), but Render promises nothing on this plan. A free Postgres database expires 30 days after creation, taking saved strategies and order history with it. Source: https://render.com/docs/free
 2. **Check the Dhan Data API subscription.** Orders are free, live prices are a paid Dhan plan. Without it the app says "Dhan: Prices Off".
 3. **Check the IP.** The "Order server IP" in the Dhan window must be exactly the one saved at Dhan. IPv6 is accepted.
 4. **First live test: 1 lot, a cheap option, market hours, Dhan's own app open beside this one.** Place it, exit it, then place it again and use the kill switch. Compare every step with Dhan's order book.
@@ -64,7 +64,17 @@ One call or put at a time. The server watches it, so the browser may be closed.
 
 ## Dhan login
 
-A token lasts 24 hours. The server extends it by itself between trading days, for every connected account. An expired token can't be extended, so after a weekend or a holiday paste a new one before the market opens. If extending fails, an alert is sent.
+A token lasts 24 hours. The server extends it by itself every morning and evening, free days included, for every connected account. An expired token can't be extended: then paste a new one. If extending fails, an alert is sent.
+
+## When the server sleeps
+
+Render's free plan gives 750 hours a month and puts the server to sleep after 15 minutes without a visitor.
+
+- **Every day at 8:00 and 18:30** (up to 15 minutes later) Vercel opens `/api/wake`, which wakes the server for about 15 minutes. It extends the Dhan logins and stores the day's prices. The times are in `frontend/vercel.json`.
+- **On a trading day it stays awake from the morning visit until 16:05** only if there is something to watch: an open Intraday trade, an active paper rule or strategy, or a price alert.
+- **With real orders in the last 45 days, or while in real mode,** it also stays awake through the nights between trading days.
+- **An open page** keeps the server awake while it is used. After 15 minutes without a touch it pauses if the market is closed, or if it is in the background with no open Builder orders. A touch carries on. A page left open carries on by itself when the market opens.
+- A visit can be missed: Vercel promises only its best effort. Then the server sleeps until someone opens the app.
 
 ## Journal, rules, alerts and crash drill
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, Lock, RefreshCw, ShieldCheck } from "lucide-react";
+import { Activity, Lock, Moon, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { useBackendStore } from "@/stores/backendStore";
 
@@ -57,9 +57,27 @@ export function TerminalAuthGate() {
             </div>
             <p className="text-[11px] leading-relaxed text-slate-400">
               {phase === "waking"
-                ? `Backend cold-start detected (Render free tier wakes in ~30–50s). Attempt #${wakeAttempts} · ${wakeElapsedSec}s elapsed. Keep-alive will keep it awake while this tab stays open.`
+                ? `Backend cold-start detected (Render free tier wakes in ~30–50s). Attempt #${wakeAttempts} · ${wakeElapsedSec}s elapsed.`
                 : "Verifying backend readiness and single-user session security."}
             </p>
+          </div>
+        )}
+
+        {phase === "resting" && (
+          <div className="space-y-2 rounded-lg border border-slate-800 bg-[#0b0f17] p-4">
+            <p className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <Moon className="h-4 w-4 text-teal-300" /> Paused while not in use
+            </p>
+            <p className="text-xs leading-relaxed text-slate-400">
+              This saves the server&apos;s free hours. Your work is still here. The server may take up to a minute
+              to wake.
+            </p>
+            <button
+              type="button"
+              className="w-full rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-500"
+            >
+              Tap anywhere to continue
+            </button>
           </div>
         )}
 

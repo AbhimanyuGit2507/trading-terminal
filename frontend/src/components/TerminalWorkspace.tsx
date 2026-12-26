@@ -32,6 +32,7 @@ import { TopBar } from "@/components/topbar/TopBar";
 import { getDhanStatus, getInstruments } from "@/lib/api/client";
 import { installGlobalUiErrorHooks } from "@/lib/devLogger";
 import { MarketStreamClient } from "@/lib/api/wsClient";
+import { restWhenUnused } from "@/lib/rest";
 import { restorePage } from "@/lib/navigation";
 import { keepWorkspacesSaved, restoreWorkspaces } from "@/lib/workspaceStorage";
 import { useBackendStore } from "@/stores/backendStore";
@@ -147,10 +148,12 @@ export function TerminalWorkspace() {
     applyThemeToDocument();
     restorePage();
     void ensureBackendAwakeAndAuthed();
+    const stopResting = restWhenUnused();
 
     const onAuthReq = () => markLocked();
     window.addEventListener("tradefastly-auth-required", onAuthReq);
     return () => {
+      stopResting();
       window.removeEventListener("tradefastly-auth-required", onAuthReq);
     };
   }, [ensureBackendAwakeAndAuthed, markLocked]);

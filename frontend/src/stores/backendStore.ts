@@ -12,7 +12,7 @@ import {
   setTerminalKey,
 } from "@/lib/auth";
 
-export type BackendLifecyclePhase = "checking" | "waking" | "locked" | "ready";
+export type BackendLifecyclePhase = "checking" | "waking" | "locked" | "ready" | "resting";
 
 export const RENDER_KEEPALIVE_INTERVAL_MS = 240_000; // 4m (Render free sleeps after 15m idle)
 
@@ -27,6 +27,8 @@ export interface BackendLifecycleState {
   ensureBackendAwakeAndAuthed: () => Promise<void>;
   unlockWithPasscode: (key: string, remember: boolean) => Promise<boolean>;
   markLocked: () => void;
+  /** Stop asking the server for anything until the page is used again (lib/rest.ts). */
+  rest: () => void;
   startKeepAlive: () => () => void;
 }
 
@@ -61,8 +63,14 @@ export const useBackendStore = create<BackendLifecycleState>((set, get) => ({
     set({ phase: "locked", authRequired: true });
   },
 
+  rest: () => {
+    setBackendReadyForLogs(false);
+    set({ phase: "resting" });
+  },
+
   ensureBackendAwakeAndAuthed: async () => {
     setBackendReadyForLogs(false);
+    if (get().phase === "resting") set({ phase: "checking" });
     const startMs = Date.now();
     let attempts = 0;
 
