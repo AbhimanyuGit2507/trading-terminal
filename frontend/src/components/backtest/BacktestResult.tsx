@@ -76,7 +76,7 @@ export function EquityChart({ points: pts }: { points: BacktestEquityPoint[] }) 
         },
         series: [
           {
-            name: "Profit so far (₹)",
+            name: "Cumulative P&L (₹)",
             type: "line",
             showSymbol: false,
             lineStyle: { color: "#22c55e", width: 2 },
@@ -89,7 +89,7 @@ export function EquityChart({ points: pts }: { points: BacktestEquityPoint[] }) 
             },
           },
           {
-            name: "Fall from the top (₹)",
+            name: "Drawdown (₹)",
             type: "line",
             showSymbol: false,
             lineStyle: { color: "#ef4444", width: 1.5 },
@@ -150,13 +150,16 @@ export function BacktestResult({ result }: { result: BacktestRunResponse }) {
           {w}
         </p>
       ))}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        <Fact label="Result" value={money(result.total_pnl)} note={`Needs about ${formatInr(result.estimated_capital)} of capital`} />
-        <Fact label="Worst fall" value={formatInr(-Math.abs(result.max_drawdown))} note="From its highest point" />
-        <Fact label="Trades" value={result.total_trades} note={`${result.win_rate_pct.toFixed(0)}% made money`} />
-        <Fact label="Average trade" value={money(result.expectancy)} note={`Up to ${result.max_loss_streak} losses in a row`} />
-        <Fact label="Average win / loss" value={`${formatInr(result.avg_profit)} / ${formatInr(result.avg_loss)}`} />
-        <Fact label="With 1% worse fills" value={result.worse_fills_pnl == null ? "--" : money(result.worse_fills_pnl)} note="Same days, worse prices" />
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9">
+        <Fact label="Total P&L" value={money(result.total_pnl)} />
+        <Fact label="ROI" value={`${result.roi_pct > 0 ? "+" : ""}${result.roi_pct.toFixed(1)}%`} note={`On about ${formatInr(result.estimated_capital)}`} />
+        <Fact label="Max drawdown" value={formatInr(-Math.abs(result.max_drawdown))} />
+        <Fact label="Win rate" value={`${result.win_rate_pct.toFixed(1)}%`} />
+        <Fact label="Trades (W / L)" value={`${result.total_trades} (${result.winning_trades} / ${result.losing_trades})`} />
+        <Fact label="Expectancy" value={money(result.expectancy)} note="Average per trade" />
+        <Fact label="Avg win / loss" value={`${formatInr(result.avg_profit)} / ${formatInr(result.avg_loss)}`} />
+        <Fact label="Longest streaks (W / L)" value={`${result.max_win_streak} / ${result.max_loss_streak}`} />
+        <Fact label="P&L with 1% more slippage" value={result.worse_fills_pnl == null ? "--" : money(result.worse_fills_pnl)} />
       </div>
       {result.equity_curve.length > 0 && <EquityChart points={result.equity_curve} />}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
@@ -166,11 +169,11 @@ export function BacktestResult({ result }: { result: BacktestRunResponse }) {
           {(result.filtered_days ?? 0) > 0 && ` · ${result.filtered_days} left out by your VIX and gap limits`}
         </span>
         <button type="button" onClick={() => downloadCsv(result)} disabled={result.trades.length === 0} className={QUIET_BUTTON}>
-          Download trades
+          Download CSV
         </button>
       </div>
       {result.trades.length > 0 && (
-        <details>
+        <details open>
           <summary className="cursor-pointer text-xs font-semibold text-slate-200">All {result.trades.length} trades</summary>
           <div className="mt-1 max-h-[340px] overflow-auto">
             <table className="w-full border-collapse text-xs">

@@ -76,7 +76,7 @@ export function CompareSettings({ request }: { request: BacktestRunRequest }) {
                   ))}
                   <th className={`${TH} text-right`}>Earlier dates</th>
                   <th className={`${TH} text-right`}>From {result.later_from ?? "later"}</th>
-                  <th className={`${TH} text-right`}>Worst fall, later</th>
+                  <th className={`${TH} text-right`}>Max drawdown, later</th>
                   <th className={`${TH} text-right`}>Trades</th>
                 </tr>
               </thead>

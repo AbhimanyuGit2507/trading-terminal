@@ -203,8 +203,8 @@ export function describeStrategy(req: BacktestRunRequest): string[] {
     lines.push(`Each leg enters when its own premium leaves its range, until ${b.last_entry}: ${list(legs)}.`);
     if (b.stop_at !== "NONE") lines.push(`A leg exits if its premium comes back to the ${b.stop_at === "MIDDLE" ? "middle" : "other side"} of its range.`);
   }
-  if (req.overall_sl_inr) lines.push(`Stop for the day at a loss of ${formatInr(req.overall_sl_inr)}.`);
-  if (req.overall_target_inr) lines.push(`Stop for the day at a profit of ${formatInr(req.overall_target_inr)}.`);
+  if (req.overall_sl_inr) lines.push(`Overall SL ${formatInr(req.overall_sl_inr)}.`);
+  if (req.overall_target_inr) lines.push(`Overall target ${formatInr(req.overall_target_inr)}.`);
   if (req.lock_profit_trigger_inr) {
     const rise = req.lock_profit_step_inr
       ? `, and ${formatInr(req.lock_profit_raise_inr)} more for every further ${formatInr(req.lock_profit_step_inr)}`
@@ -226,7 +226,7 @@ export function describeStrategy(req: BacktestRunRequest): string[] {
   return lines;
 }
 
-/** How many settings hidden under "More settings" are switched on, so none works unseen. */
+/** How many settings hidden by the simple view are switched on, so none works unseen. */
 export function hiddenSettings(req: BacktestRunRequest): number {
   const normal = newRequest(req.from_date, req.to_date);
   const keys = [
@@ -270,7 +270,7 @@ export function backtestVerdict(res: BacktestRunResponse): Verdict {
   const problems: string[] = [];
   if (trades.length < MIN_TRADES) problems.push(`${trades.length} trades are too few to tell skill from luck`);
   if (res.worse_fills_pnl != null && res.worse_fills_pnl <= 0) {
-    problems.push("the profit disappears if every fill is 1% worse");
+    problems.push("the profit disappears with 1% more slippage");
   }
   const recent = trades.slice(Math.floor(trades.length * 0.7)).reduce((sum, t) => sum + t.net_pnl, 0);
   if (trades.length >= MIN_TRADES && recent <= 0) problems.push("it did not make money in the latest third of its trades");
@@ -295,7 +295,7 @@ export const VARY_FIELDS: Array<{
   show: (v: number | string | null) => string;
   breakout?: "ANY" | "INDEX";
 }> = [
-  { field: "stop_loss_pct", label: "Leg stop loss", values: [15, 25, 35, 50, 75, null], show: (v) => (v === null ? "None" : `${v}%`) },
+  { field: "stop_loss_pct", label: "Leg SL", values: [15, 25, 35, 50, 75, null], show: (v) => (v === null ? "None" : `${v}%`) },
   { field: "target_pct", label: "Leg target", values: [25, 50, 75, null], show: (v) => (v === null ? "None" : `${v}%`) },
   { field: "strike_shift", label: "Strikes further out", values: [0, 1, 2, 4], show: (v) => `+${v}` },
   { field: "range_until", label: "Range ends", values: ["09:30", "09:45", "10:00", "10:15"], show: String, breakout: "ANY" },
@@ -380,7 +380,7 @@ export function togetherVerdict(res: TogetherResponse): Verdict {
       }
     })
   );
-  const falls = `The worst fall together was ${formatInr(fall)}. Added up one by one it would be ${formatInr(apart)}.`;
+  const falls = `Max drawdown together was ${formatInr(fall)}. Added up one by one it is ${formatInr(apart)}.`;
   if (res.combined.net_pnl <= 0) return { tone: "bad", title: "Together they lost money", detail: falls };
   if (res.combined.trades < MIN_TRADES) {
     return { tone: "caution", title: "Too few days to judge", detail: `Only ${res.combined.trades} days had a trade. ${falls}` };
