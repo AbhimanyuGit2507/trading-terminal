@@ -1354,13 +1354,8 @@ class CompositeExecutionProvider:
     ) -> ExecutionResultSchema:
         if req.trading_mode in ("DHAN_SANDBOX", "SANDBOX", "DHAN_LIVE", "LIVE"):
             return await self._dhan.execute_orders(session, req, idempotency_key)
-        if self._risk_guard is not None:
-            if req.trading_mode == "PAPER_LIVE":
-                await self._risk_guard.validate_paper_trade(req)
-                if self._risk_guard.discipline is not None and req.action not in EXIT_ACTIONS:
-                    await self._risk_guard.discipline.check(session, req, live=False)
-            elif self._risk_guard.daily_kill_switch_active and req.action not in EXIT_ACTIONS:
-                raise KillSwitchEngagedError(
-                    "Execution blocked: Daily Kill Switch is active. Unlock manually to resume."
-                )
+        if self._risk_guard is not None and req.trading_mode == "PAPER_LIVE":
+            await self._risk_guard.validate_paper_trade(req)
+            if self._risk_guard.discipline is not None and req.action not in EXIT_ACTIONS:
+                await self._risk_guard.discipline.check(session, req, live=False)
         return await self._virtual.execute_orders(session, req, idempotency_key)

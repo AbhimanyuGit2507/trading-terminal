@@ -6103,6 +6103,26 @@
               }
             ],
             "title": "Entry Time"
+          },
+          "placed_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "SIMULATOR",
+                  "PAPER",
+                  "PAPER_LIVE",
+                  "SANDBOX",
+                  "DHAN_SANDBOX",
+                  "LIVE",
+                  "DHAN_LIVE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placed Mode"
           }
         },
         "type": "object",

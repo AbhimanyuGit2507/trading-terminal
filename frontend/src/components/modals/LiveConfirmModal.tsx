@@ -146,9 +146,9 @@ export function LiveConfirmModal() {
       }, 0),
     [openLegs, activeLegQuotes]
   );
-  const estMargin = margin?.total_margin ?? 0;
+  const estMargin = margin?.total_margin ?? null;
   const availableBal = funds?.available_balance ?? null;
-  const insufficientFunds = availableBal !== null && estMargin > 0 && availableBal < estMargin;
+  const insufficientFunds = availableBal !== null && estMargin !== null && estMargin > 0 && availableBal < estMargin;
   const killBlocked = Boolean(riskState?.daily_kill_switch_active);
 
   const handleClose = () => {
@@ -343,7 +343,7 @@ export function LiveConfirmModal() {
           <div>
             <div className="text-[10px] uppercase text-slate-500 dark:text-slate-400">Est. Margin</div>
             <div className="font-mono text-sm font-bold text-slate-900 dark:text-white">
-              {formatInr(estMargin)}
+              {estMargin === null ? "Not known" : formatInr(estMargin)}
             </div>
           </div>
           <div>

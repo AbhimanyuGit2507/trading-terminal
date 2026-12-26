@@ -11,10 +11,12 @@ import {
   listStrategyRules,
 } from "@/lib/api/client";
 import type { AlertSettings, AvailableDatesResponse, DisciplineState, EodHistoryStatus, StrategyRule } from "@/lib/api/types";
+import { formatIstShort } from "@/lib/format";
 import { goTo } from "@/lib/navigation";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { type NavMode, useUiStore } from "@/stores/uiStore";
+import { OpenNow } from "./OpenNow";
 
 const REFRESH_MS = 30_000;
 
@@ -81,7 +83,7 @@ export function HomePanel() {
       title: "Connect Dhan",
       text:
         dhan?.mode === "LIVE_DHAN"
-          ? "Live prices are on. The token lasts one day, so renew it each morning."
+          ? `Live prices are on${dhan.expires_at ? `, and the login lasts until ${formatIstShort(dhan.expires_at)}` : ""}. The server extends it between trading days; after a weekend or a holiday, paste a new token.`
           : (dhan?.message ?? "Needed for live prices, paper trading and orders."),
       action: "Dhan",
       go: () => setActiveDrawer("dhan"),
@@ -138,6 +140,8 @@ export function HomePanel() {
               : "You are on paper: orders use pretend money."}
         </p>
       </section>
+
+      <OpenNow />
 
       <section aria-label="What do you want to do?" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {PLACES.map((p) => (

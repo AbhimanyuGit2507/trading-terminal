@@ -185,3 +185,19 @@ dialog[open] {
     background: var(--scrollbar-track);
   }
 }
+
+/* On a phone the small table buttons are too close together to hit safely. */
+@media (pointer: coarse) {
+  .touch-targets button {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+    justify-content: center;
+  }
+  .touch-targets input[type="checkbox"] {
+    width: 1.375rem;
+    height: 1.375rem;
+  }
+  .touch-targets input[type="number"] {
+    min-height: 2.25rem;
+  }
+}

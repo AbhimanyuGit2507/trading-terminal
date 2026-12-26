@@ -338,7 +338,7 @@ export function OrdersDrawer() {
             </h2>
             {positions.length === 0 ? (
               <p className="rounded border border-dashed border-slate-200 py-4 text-center text-slate-500 dark:border-slate-800">
-                No broker positions returned for {env}.
+                {loading ? "Loading…" : brokerError ? "Your positions could not be loaded. Look in the Dhan app." : "No positions at Dhan today."}
               </p>
             ) : (
               <table className="w-full border border-slate-200 text-xs tabular-nums dark:border-slate-800">

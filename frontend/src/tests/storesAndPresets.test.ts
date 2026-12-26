@@ -146,6 +146,10 @@ describe("Presets and Multi-Expiry Zustand Store", () => {
     const minutesLater = (n: number) => Date.parse(at.asOf) + n * 60_000;
     expect(priceNotice({ ...at, feed: "LIVE_DHAN", hasPrices: true, now: minutesLater(1) })).toBeNull();
     expect(priceNotice({ ...at, feed: "LIVE_DHAN", hasPrices: true, now: minutesLater(600) })?.title).toContain("Not live");
+    const open = { ...at, feed: "LIVE_DHAN" as const, hasPrices: true, marketOpen: true };
+    expect(priceNotice({ ...open, now: minutesLater(0.5) })).toBeNull();
+    expect(priceNotice({ ...open, now: minutesLater(2) })?.title).toContain("Prices stopped at");
+    expect(priceNotice({ ...open, now: minutesLater(0.1), streaming: false })?.detail).toContain("connection");
     expect(priceNotice({ ...at, feed: "DISCONNECTED", hasPrices: false })).toMatchObject({
       title: "No market prices right now.", action: "dhan", detail: "Dhan is not connected, so there are no live prices.",
     });

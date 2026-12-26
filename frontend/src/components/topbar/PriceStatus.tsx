@@ -1,13 +1,14 @@
 "use client";
 
 import { CircleOff, Clock } from "lucide-react";
+import { useEffect, useState } from "react";
 import { getIstDateStr } from "@/lib/format";
 import { priceNotice } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
 
-const PRICE_PAGES = ["builder", "simulator", "option_chain", "charts", "portfolio"];
+const PRICE_PAGES = ["intraday", "builder", "simulator", "option_chain", "charts", "portfolio"];
 
 /** Says when the prices on screen are not live, or when there are none, and what to do about it. */
 export function PriceStatus() {
@@ -22,10 +23,24 @@ export function PriceStatus() {
   const isStepping = useSimulatorStore((s) => s.isStepping);
   const asOf = useMarketStore((s) => s.asOfIso);
   const symbol = useMarketStore((s) => s.symbol);
+  const marketOpen = useMarketStore((s) => s.marketSchedule?.is_market_open_now ?? false);
+  const lost = useMarketStore((s) => s.wsStatus === "disconnected");
+  // When prices stop nothing else redraws this, so it looks at the clock itself.
+  const [now, setNow] = useState(() => Date.now());
+  const [streaming, setStreaming] = useState(true);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!lost) return setStreaming(true);
+    const timer = setTimeout(() => setStreaming(false), 5_000); // a short reconnect is not worth a warning
+    return () => clearTimeout(timer);
+  }, [lost]);
 
   // Before the first answer there is nothing to say yet; a server problem has its own message.
   if (!PRICE_PAGES.includes(navMode) || !answered || (!hasPrices && (isLoading || isStepping))) return null;
-  const notice = priceNotice({ feed, hasPrices, asOf, replay, symbol });
+  const notice = priceNotice({ feed, hasPrices, asOf, replay, symbol, marketOpen, streaming, now });
   if (!notice) return null;
 
   const warn = notice.tone === "warn";

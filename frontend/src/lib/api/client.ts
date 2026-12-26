@@ -44,6 +44,7 @@ import type {
   IntradayState,
   IntradayTrade,
   IntradayTradeCreate,
+  IntradayTradeUpdate,
   Journal,
   KillSwitchTriggerResponse,
   LegQuote,
@@ -113,12 +114,18 @@ function shouldReportSlow(path: string): boolean {
   return true;
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+/** Reading can be asked again. Sending an order must wait for its answer, so it has no limit here. */
+const READ_TIMEOUT_MS = 90_000;
+const QUICK_TIMEOUT_MS = 20_000;
+
+async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
   const started = typeof performance !== "undefined" ? performance.now() : 0;
   const termKey = getTerminalKey();
+  const limit = timeoutMs ?? (init?.method && init.method !== "GET" ? null : READ_TIMEOUT_MS);
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
+      ...(limit !== null && typeof AbortSignal.timeout === "function" ? { signal: AbortSignal.timeout(limit) } : {}),
       ...init,
       headers: {
         ...(init?.body ? { "Content-Type": "application/json" } : {}),
@@ -135,7 +142,12 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
       }`,
       "error"
     );
-    throw networkErr;
+    const late = networkErr instanceof Error && networkErr.name === "TimeoutError";
+    throw new Error(
+      late
+        ? "The server took too long to answer. Try again."
+        : "The server could not be reached. Check your internet connection and try again."
+    );
   }
 
   const elapsedMs = typeof performance !== "undefined" ? performance.now() - started : 0;
@@ -531,14 +543,14 @@ export function getAuthStatus(): Promise<{
   auth_required: boolean;
   environment: "development" | "production";
 }> {
-  return apiFetch("/api/v1/system/auth-status");
+  return apiFetch("/api/v1/system/auth-status", undefined, QUICK_TIMEOUT_MS);
 }
 
 export function verifyTerminalPasscode(key: string): Promise<{ authenticated: boolean }> {
   return apiFetch("/api/v1/system/auth-verify", {
     method: "POST",
     body: JSON.stringify({ key }),
-  });
+  }, QUICK_TIMEOUT_MS);
 }
 
 export function getMarketSchedule(): Promise<import("./types").MarketScheduleResponse> {
@@ -749,11 +761,11 @@ export function openIntradayTrade(req: IntradayTradeCreate): Promise<IntradayTra
 
 export function changeIntradayTrade(
   id: string,
-  req: { auto_exit: boolean; exit_time?: string | null }
+  req: IntradayTradeUpdate
 ): Promise<IntradayTrade> {
   return apiFetch(`/api/v1/intraday/trades/${id}`, { method: "PATCH", body: JSON.stringify(req) });
 }
 
-export function closeIntradayTrade(id: string): Promise<IntradayTrade> {
-  return apiFetch(`/api/v1/intraday/trades/${id}/close`, { method: "POST" });
+export function closeIntradayTrade(id: string, lots?: number): Promise<IntradayTrade> {
+  return apiFetch(`/api/v1/intraday/trades/${id}/close`, { method: "POST", body: JSON.stringify({ lots: lots ?? null }) });
 }

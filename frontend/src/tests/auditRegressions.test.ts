@@ -69,6 +69,7 @@ describe("Audit Regression Fixes", () => {
       fills: [
         {
           order_id: "ord-1",
+          price_known: true,
           slice_index: 1,
           total_slices: 1,
           is_parent: false,
@@ -169,7 +170,7 @@ describe("Audit Regression Fixes", () => {
     expect(rows.some((r) => r.isBreakeven)).toBe(true);
   });
 
-  it("loadSavedStrategy restores saved preset legs, multiplier, realized P&L, and noticeSeq", () => {
+  it("loadSavedStrategy restores saved preset legs, multiplier, realized P&L, and noticeSeq", async () => {
     const loadChainSpy = vi
       .spyOn(useMarketStore.getState(), "loadChain")
       .mockResolvedValue({} as never);
@@ -215,7 +216,7 @@ describe("Audit Regression Fixes", () => {
     expect(next.realizedPnl).toBe(450);
     expect(next.noticeSeq).toBe(1);
     expect(next.lastExecutionNotice).toContain("xyz");
-    expect(loadChainSpy).toHaveBeenCalledWith("BANKNIFTY");
+    await vi.waitFor(() => expect(loadChainSpy).toHaveBeenCalledWith("BANKNIFTY"));
     expect(refreshQuotesSpy.mock.calls[0]?.[0]).toEqual([
       "NSE_FNO:BANKNIFTY:2026-12-24:52000:CE",
     ]);

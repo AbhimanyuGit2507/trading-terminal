@@ -37,6 +37,7 @@ from app.core.calendar import (
     contract_close,
     get_instrument_spec,
     is_trading_day,
+    options_close,
 )
 from app.core.contracts import contract_name, parse_contract_id
 from app.core.security import redact_secrets
@@ -67,7 +68,7 @@ logger = logging.getLogger(__name__)
 
 _SETTINGS_KEY = "intraday_v1"
 _OPEN = time(9, 15)
-EARLIEST_EXIT, LATEST_EXIT = time(9, 20), time(15, 29)
+EARLIEST_EXIT = time(9, 20)
 # Dhan closes MIS positions itself at 15:25. Two exits at the same moment could both fill.
 LATEST_MIS_EXIT = time(15, 20)
 _DONE = ("CLOSED", "FAILED")
@@ -201,9 +202,11 @@ def _is_live(trade: IntradayTradeModel) -> bool:
     return trade.trading_mode == "DHAN_LIVE"
 
 
-def _check_exit_time(clock: time, product: str, live: bool) -> None:
-    if not EARLIEST_EXIT <= clock <= LATEST_EXIT:
-        raise IntradayError(f"The exit time must be between {_say(EARLIEST_EXIT)} and {_say(LATEST_EXIT)}.")
+def _check_exit_time(clock: time, product: str, live: bool, close: time) -> None:
+    """`close` is when the option stops trading that day. An exit needs a minute before it."""
+    latest = (datetime.combine(date.min, close) - timedelta(minutes=1)).time()
+    if not EARLIEST_EXIT <= clock <= latest:
+        raise IntradayError(f"The exit time must be between {_say(EARLIEST_EXIT)} and {_say(latest)}.")
     if live and product == "INTRADAY" and clock > LATEST_MIS_EXIT:
         raise IntradayError(
             f"Dhan closes MIS trades itself at 3:25 PM, so the exit time can be {_say(LATEST_MIS_EXIT)} at the "
@@ -291,8 +294,9 @@ class IntradayDesk:
 
     async def save_settings(self, session: AsyncSession, new: IntradaySettingsSchema) -> IntradaySettingsSchema:
         """For new trades. A trade that is already open keeps the time it was given."""
-        for value in (new.exit_time, new.expiry_exit_time):
-            _check_exit_time(_clock(value), "MARGIN", False)
+        today = self._clock().date()
+        _check_exit_time(_clock(new.exit_time), "MARGIN", False, options_close(today))
+        _check_exit_time(_clock(new.expiry_exit_time), "MARGIN", False, contract_close(today, today))
         await write_setting(session, _SETTINGS_KEY, new.model_dump())
         await session.commit()
         return new
@@ -359,7 +363,7 @@ class IntradayDesk:
         if req.exit_time is not None:
             clock = _clock(req.exit_time)
             if req.auto_exit:
-                _check_exit_time(clock, req.product_type, live)
+                _check_exit_time(clock, req.product_type, live, contract_close(expiry, now.date()))
         else:
             chosen = await self.settings(session)
             clock = _clock(chosen.expiry_exit_time if expiry == now.date() else chosen.exit_time)
@@ -848,7 +852,8 @@ class IntradayDesk:
             clock = _clock(req.exit_time) if req.exit_time else _aware(trade.exit_at).astimezone(IST).time()
             at = datetime.combine(now.date(), clock, IST)
             if auto and given & {"auto_exit", "exit_time"}:
-                _check_exit_time(clock, trade.product_type, live)
+                close = contract_close(_expiry(trade.contract_id), now.date())
+                _check_exit_time(clock, trade.product_type, live, close)
                 if at <= now:
                     raise IntradayError(f"{_say(clock)} has passed. Choose a later time, or close the trade now.")
             prices = {

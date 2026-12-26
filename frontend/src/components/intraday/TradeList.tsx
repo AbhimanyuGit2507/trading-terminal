@@ -1,32 +1,122 @@
 "use client";
 
 import { useState } from "react";
-import { BUTTON, CARD, FIELD, Problem, errorText, money } from "@/components/ui/panel";
-import { copiesText } from "@/lib/accounts";
+import { BUTTON, CARD, FIELD, Problem, QUIET_BUTTON, errorText, money } from "@/components/ui/panel";
+import { copiesText, hasCopyProblem } from "@/lib/accounts";
 import { changeIntradayTrade, closeIntradayTrade } from "@/lib/api/client";
-import type { IntradayTrade } from "@/lib/api/types";
-import { EXIT_RANGE, isOpenTrade, istClock, statusText } from "@/lib/intraday";
+import type { IntradayTrade, IntradayTradeUpdate } from "@/lib/api/types";
+import { getIstDateStr } from "@/lib/format";
+import { exitRange, exitsText, isOpenTrade, istClock, resultAt, statusText } from "@/lib/intraday";
 import { showPrice } from "@/lib/prices";
 import { useIntradayStore } from "@/stores/intradayStore";
+import { PriceExits } from "./PriceExits";
+
+type Run = (work: () => Promise<IntradayTrade>) => Promise<boolean>;
+
+const levelOf = (level: { price: number } | { pct: number } | null) => (level && "price" in level ? level.price : null);
+
+function ExitsForm({ trade, busy, run, onDone }: { trade: IntradayTrade; busy: boolean; run: Run; onDone: () => void }) {
+  const [before] = useState(trade);
+  const [auto, setAuto] = useState(trade.auto_exit);
+  const [time, setTime] = useState(() => istClock(trade.exit_at));
+  const [stop, setStop] = useState(trade.stop_price ?? null);
+  const [target, setTarget] = useState(trade.target_price ?? null);
+  const [trail, setTrail] = useState(trade.trail_by ?? null);
+  const expiresToday = trade.contract_id.includes(getIstDateStr(new Date().toISOString()));
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    // Only what was changed here: a trailing stop may have moved while this was open.
+    const req: IntradayTradeUpdate = {};
+    if (auto !== before.auto_exit) req.auto_exit = auto;
+    if (auto && time !== istClock(before.exit_at)) req.exit_time = time;
+    if (stop !== (before.stop_price ?? null)) req.stop_price = stop;
+    if (target !== (before.target_price ?? null)) req.target_price = target;
+    if (trail !== (before.trail_by ?? null)) req.trail_by = trail;
+    if (Object.keys(req).length === 0 || (await run(() => changeIntradayTrade(trade.id, req)))) onDone();
+  };
+
+  return (
+    <form
+      onSubmit={(e) => void save(e)}
+      aria-label={`Exits of ${trade.name}`}
+      className="mt-2 rounded-lg border border-slate-700 bg-slate-900 p-3"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs font-semibold text-slate-200">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-blue-500"
+            checked={auto}
+            disabled={busy}
+            onChange={(e) => setAuto(e.target.checked)}
+          />
+          Close by itself at
+        </label>
+        <input
+          type="time"
+          aria-label={`Exit time of ${trade.name}`}
+          className={FIELD}
+          {...exitRange(expiresToday)}
+          required={auto}
+          value={time}
+          disabled={busy || !auto}
+          onChange={(e) => setTime(e.target.value)}
+        />
+      </div>
+      <PriceExits
+        stop={stop}
+        target={target}
+        trail={trail}
+        onStop={(level) => setStop(levelOf(level))}
+        onTarget={(level) => setTarget(levelOf(level))}
+        onTrail={setTrail}
+        offerPct={false}
+        disabled={busy}
+      />
+      <div className="mt-3 flex gap-2">
+        <button type="submit" disabled={busy} className={`${BUTTON} bg-blue-600 hover:bg-blue-500`}>
+          {busy ? "Saving…" : "Save exits"}
+        </button>
+        <button type="button" onClick={onDone} className={QUIET_BUTTON}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
 
 function OpenTrade({ trade }: { trade: IntradayTrade }) {
   const put = useIntradayStore((s) => s.put);
   const load = useIntradayStore((s) => s.load);
-  const [time, setTime] = useState(() => istClock(trade.exit_at));
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const real = trade.trading_mode === "DHAN_LIVE";
-  const savedTime = istClock(trade.exit_at);
   const copies = copiesText(trade.accounts);
+  const exits = exitsText(trade);
+  const lots = trade.open_lots || trade.lots;
+  const half = trade.status === "OPEN" ? Math.floor(trade.open_lots / 2) : 0;
+  const entry = trade.entry_price ?? null;
+  // Offered once the trade is ahead and its stop would still give some of the money back.
+  const canProtect =
+    trade.status === "OPEN" &&
+    entry !== null &&
+    (trade.pnl ?? 0) > 0 &&
+    trade.last_price != null &&
+    resultAt(trade.side, entry, trade.last_price, 1) > 0.05 &&
+    (trade.stop_price == null || resultAt(trade.side, entry, trade.stop_price, 1) < 0);
 
-  const run = async (work: () => Promise<IntradayTrade>) => {
+  const run: Run = async (work) => {
     setBusy(true);
     setProblem(null);
     try {
       put(await work());
+      return true;
     } catch (err) {
       setProblem(errorText(err));
       void load();
+      return false;
     } finally {
       setBusy(false);
     }
@@ -45,55 +135,61 @@ function OpenTrade({ trade }: { trade: IntradayTrade }) {
             </span>
           </div>
           <div className="mt-0.5 text-xs text-slate-300">
-            {trade.open_lots || trade.lots} lot{(trade.open_lots || trade.lots) === 1 ? "" : "s"} at{" "}
-            {showPrice(trade.entry_price)}, now {showPrice(trade.last_price)}. {statusText(trade)}.
+            {lots} lot{lots === 1 ? "" : "s"} at {showPrice(trade.entry_price)}, now {showPrice(trade.last_price)}.{" "}
+            {statusText(trade)}.
           </div>
+          {exits && <div className="mt-0.5 text-xs text-slate-300">{exits}.</div>}
         </div>
         <div className="text-right text-lg font-bold tabular-nums">
           {trade.pnl != null ? money(trade.pnl) : <span className="text-slate-400">--</span>}
         </div>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs font-semibold text-slate-200">
-          <input
-            type="checkbox"
-            className="h-4 w-4 accent-blue-500"
-            checked={trade.auto_exit}
-            disabled={busy}
-            onChange={(e) => void run(() => changeIntradayTrade(trade.id, { auto_exit: e.target.checked, exit_time: time }))}
-          />
-          Close by itself at
-        </label>
-        <input
-          type="time"
-          aria-label={`Exit time of ${trade.name}`}
-          className={FIELD}
-          {...EXIT_RANGE}
-          value={time}
-          disabled={busy}
-          onChange={(e) => setTime(e.target.value)}
-        />
-        {trade.auto_exit && time && time !== savedTime && (
+      {editing ? (
+        <ExitsForm trade={trade} busy={busy} run={run} onDone={() => setEditing(false)} />
+      ) : (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {trade.status !== "COPIES" && (
+            <button type="button" className={QUIET_BUTTON} disabled={busy} onClick={() => setEditing(true)}>
+              Change exits
+            </button>
+          )}
+          {canProtect && (
+            <button
+              type="button"
+              className={QUIET_BUTTON}
+              disabled={busy}
+              title="The trade then closes about where it began if the price turns"
+              onClick={() => void run(() => changeIntradayTrade(trade.id, { stop_price: entry }))}
+            >
+              Stop to my price
+            </button>
+          )}
+          {half > 0 && (
+            <button
+              type="button"
+              className={QUIET_BUTTON}
+              disabled={busy}
+              onClick={() => void run(() => closeIntradayTrade(trade.id, half))}
+            >
+              Close {half} of {trade.open_lots}
+            </button>
+          )}
           <button
             type="button"
-            className={`${BUTTON} bg-blue-600 hover:bg-blue-500`}
+            className={`${BUTTON} ml-auto bg-rose-600 hover:bg-rose-500`}
             disabled={busy}
-            onClick={() => void run(() => changeIntradayTrade(trade.id, { auto_exit: true, exit_time: time }))}
+            onClick={() => void run(() => closeIntradayTrade(trade.id))}
           >
-            Save time
+            {busy ? "Working…" : trade.status === "WAITING" ? "Cancel order" : "Close now"}
           </button>
-        )}
-        <button
-          type="button"
-          className={`${BUTTON} ml-auto bg-rose-600 hover:bg-rose-500`}
-          disabled={busy}
-          onClick={() => void run(() => closeIntradayTrade(trade.id))}
-        >
-          {busy ? "Working…" : "Close now"}
-        </button>
-      </div>
+        </div>
+      )}
       {trade.message && <p className="mt-2 text-xs text-amber-300">{trade.message}</p>}
-      {copies && <p className="mt-1 text-[11px] text-slate-400">Other accounts: {copies}</p>}
+      {copies && (
+        <p className={`mt-1 text-[11px] ${hasCopyProblem(trade.accounts) ? "text-amber-300" : "text-slate-400"}`}>
+          Other accounts: {copies}
+        </p>
+      )}
       <Problem text={problem} />
     </li>
   );
@@ -128,6 +224,11 @@ export function TradeList({ trades }: { trades: IntradayTrade[] }) {
                     {t.message ? `: ${t.message}` : ""}
                     {t.exit_price != null && `, ${showPrice(t.entry_price)} to ${showPrice(t.exit_price)}`}
                   </span>
+                  {copiesText(t.accounts) && (
+                    <span className={`block text-[11px] ${hasCopyProblem(t.accounts) ? "text-amber-300" : "text-slate-400"}`}>
+                      Other accounts: {copiesText(t.accounts)}
+                    </span>
+                  )}
                 </span>
                 <span className="font-bold tabular-nums">
                   {t.pnl != null ? money(t.pnl) : t.status === "CLOSED" ? <span className="text-slate-400">See Dhan</span> : null}

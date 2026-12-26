@@ -16,6 +16,7 @@ import {
 import type { ExecutionMode, IndexSymbol } from "@/lib/api/types";
 import { copiesText, hasCopyProblem } from "@/lib/accounts";
 import { formatDhanPill } from "@/lib/dhanStatus";
+import { switchIndex } from "@/lib/switchIndex";
 import { getIstDateStr } from "@/lib/format";
 import { goTo } from "@/lib/navigation";
 import { useMarketStore } from "@/stores/marketStore";
@@ -65,14 +66,9 @@ export function TopBar() {
   const feedStatus = useMarketStore((s) => s.feedStatus);
   const dhanStatus = useMarketStore((s) => s.dhanStatus);
   const marketSchedule = useMarketStore((s) => s.marketSchedule);
-  const loadChain = useMarketStore((s) => s.loadChain);
 
   const simMode = useSimulatorStore((s) => s.mode);
-  const simDatetimeIso = useSimulatorStore((s) => s.simDatetimeIso);
-  const loadAvailableDates = useSimulatorStore((s) => s.loadAvailableDates);
-  const jumpToDateTime = useSimulatorStore((s) => s.jumpToDateTime);
 
-  const resetWhatIf = useStrategyStore((s) => s.resetWhatIf);
   const setLastExecutionNotice = useStrategyStore((s) => s.setLastExecutionNotice);
 
   const navMode = useUiStore((s) => s.navMode);
@@ -89,26 +85,7 @@ export function TopBar() {
   const requestModeSwitch = useRiskStore((s) => s.requestModeSwitch);
   const armOrTriggerKillSwitch = useRiskStore((s) => s.armOrTriggerKillSwitch);
 
-  const handleSymbolChange = async (nextSym: IndexSymbol) => {
-    if (nextSym === symbol) return;
-    if (navMode === "simulator" || simMode === "simulator") {
-      // The old index's expiry means nothing for the new one.
-      useMarketStore.setState({ symbol: nextSym, selectedChainExpiry: "" });
-      const dates = await loadAvailableDates(nextSym);
-      const sameMoment = dates.includes(getIstDateStr(simDatetimeIso)) ? simDatetimeIso : null;
-      const target =
-        sameMoment ??
-        (dates.length > 0 ? `${dates[dates.length - 1]}T09:20:00+05:30` : simDatetimeIso);
-      if (target) await jumpToDateTime(target);
-      return;
-    }
-    try {
-      const snap = await loadChain(nextSym, undefined, undefined);
-      resetWhatIf(snap.spot, snap.as_of);
-    } catch {
-      // loadChain already shows the error above the workspace
-    }
-  };
+  const handleSymbolChange = (next: IndexSymbol) => switchIndex(next);
 
   const handleNavClick = async (nextNav: NavMode) => {
     setChartsDropdownOpen((o) => nextNav === "charts" && !o);

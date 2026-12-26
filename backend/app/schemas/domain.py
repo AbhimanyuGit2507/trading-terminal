@@ -216,6 +216,7 @@ class ClosedLegRecordSchema(BaseModel):
     realized_pnl: float
     closed_at: datetime
     entry_time: datetime | None = None
+    placed_mode: TradingMode | None = None  # where it was traded; empty on older records
 
 
 class WhatIfParamsSchema(BaseModel):

@@ -117,7 +117,7 @@ async def test_default_times_and_the_users_own(room: Room) -> None:
     async with room.home.sessions() as session:
         await room.desk.save_settings(session, IntradaySettingsSchema(exit_time="15:10", expiry_exit_time="13:00"))
         with pytest.raises(IntradayError, match="between"):
-            await room.desk.save_settings(session, IntradaySettingsSchema(exit_time="15:40"))
+            await room.desk.save_settings(session, IntradaySettingsSchema(exit_time="15:50"))
     paper = await room.open(PE, mode="PAPER_LIVE")
     assert paper.exit_at.astimezone(IST).time() == time(13, 0)
     assert (await room.trade(normal)).exit_at.replace(tzinfo=None) == normal.exit_at.replace(tzinfo=None)

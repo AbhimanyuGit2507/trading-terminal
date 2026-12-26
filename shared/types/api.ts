@@ -2335,6 +2335,8 @@ export interface components {
             closed_at: string;
             /** Entry Time */
             entry_time?: string | null;
+            /** Placed Mode */
+            placed_mode?: ("SIMULATOR" | "PAPER" | "PAPER_LIVE" | "SANDBOX" | "DHAN_SANDBOX" | "LIVE" | "DHAN_LIVE") | null;
         };
         /** CompareRequest */
         CompareRequest: {

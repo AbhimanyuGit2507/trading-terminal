@@ -149,6 +149,7 @@ export interface MarketScheduleUpdateRequest {
 export type IntradaySettings = Required<ApiSchemas["IntradaySettingsSchema"]>;
 export type IntradayState = ApiSchemas["IntradayStateSchema"] & { settings: IntradaySettings };
 export type IntradayTrade = ApiSchemas["IntradayTradeSchema"];
+export type IntradayTradeUpdate = Partial<ApiSchemas["IntradayTradeUpdate"]>;
 export type IntradayTradeCreate = Partial<ApiSchemas["IntradayTradeCreate"]> &
   Pick<ApiSchemas["IntradayTradeCreate"], "id" | "contract_id" | "side" | "lots" | "trading_mode">;
 export type MinuteCandle = ApiSchemas["MinuteCandleSchema"];

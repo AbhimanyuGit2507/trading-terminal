@@ -382,3 +382,13 @@ async def test_some_of_the_lots(room: Room) -> None:  # noqa: F811
     room.at(15, 25)
     await room.desk.tick()
     assert (room.home.dad.net(CE), room.home.mum.net(CE)) == (0, 0)
+
+
+async def test_the_exit_time_may_be_as_late_as_the_option_trades(room: Room) -> None:  # noqa: F811
+    """Until 3:45 PM on a normal day, but only until 3:30 PM on the day the option expires."""
+    trade = await room.open(auto_exit=True, exit_time="15:44")
+    with pytest.raises(IntradayError, match="between 9:20 AM and 3:44 PM"):
+        await room.change(trade, exit_time="15:45")
+    room.now = datetime.combine(EXPIRY, time(11), IST)
+    with pytest.raises(IntradayError, match="between 9:20 AM and 3:29 PM"):
+        await room.open(auto_exit=True, exit_time="15:30")
