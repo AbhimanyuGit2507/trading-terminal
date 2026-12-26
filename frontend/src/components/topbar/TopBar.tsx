@@ -16,6 +16,7 @@ import {
 import type { ExecutionMode, IndexSymbol } from "@/lib/api/types";
 import { formatDhanPill } from "@/lib/dhanStatus";
 import { getIstDateStr } from "@/lib/format";
+import { goTo } from "@/lib/navigation";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -25,15 +26,19 @@ import { type ChartsSubTab, type NavMode, useUiStore } from "@/stores/uiStore";
 const SYMBOLS: IndexSymbol[] = ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"];
 
 const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
+  { key: "home", label: "Home" },
+  { key: "builder", label: "Builder" },
   { key: "backtest", label: "Backtest" },
   { key: "simulator", label: "Simulator" },
-  { key: "builder", label: "Builder" },
   { key: "portfolio", label: "Portfolio" },
   { key: "option_chain", label: "Option Chain" },
   { key: "charts", label: "Charts" },
   { key: "automation", label: "Automation" },
   { key: "journal", label: "Journal" },
 ];
+
+/** Pages that choose their own index, or need none. */
+const OWN_INDEX: NavMode[] = ["home", "backtest", "automation", "journal"];
 
 export function TopBar() {
   const [chartsDropdownOpen, setChartsDropdownOpen] = useState(false);
@@ -60,7 +65,6 @@ export function TopBar() {
   const loadChain = useMarketStore((s) => s.loadChain);
 
   const simMode = useSimulatorStore((s) => s.mode);
-  const setSimMode = useSimulatorStore((s) => s.setMode);
   const simDatetimeIso = useSimulatorStore((s) => s.simDatetimeIso);
   const loadAvailableDates = useSimulatorStore((s) => s.loadAvailableDates);
   const jumpToDateTime = useSimulatorStore((s) => s.jumpToDateTime);
@@ -69,7 +73,6 @@ export function TopBar() {
   const setLastExecutionNotice = useStrategyStore((s) => s.setLastExecutionNotice);
 
   const navMode = useUiStore((s) => s.navMode);
-  const setNavMode = useUiStore((s) => s.setNavMode);
   const chartsSubTab = useUiStore((s) => s.chartsSubTab);
   const setChartsSubTab = useUiStore((s) => s.setChartsSubTab);
   const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
@@ -105,26 +108,14 @@ export function TopBar() {
   };
 
   const handleNavClick = async (nextNav: NavMode) => {
-    if (nextNav === "charts") {
-      setChartsDropdownOpen((o) => !o);
-      setNavMode("charts");
-      if (simMode === "simulator") await setSimMode("builder");
-      return;
-    }
-    setChartsDropdownOpen(false);
-    setNavMode(nextNav);
-    if (nextNav === "simulator") {
-      if (simMode !== "simulator") await setSimMode("simulator");
-    } else {
-      if (simMode === "simulator") await setSimMode("builder");
-    }
+    setChartsDropdownOpen((o) => nextNav === "charts" && !o);
+    await goTo(nextNav);
   };
 
   const handlePickChartSubTab = async (sub: ChartsSubTab) => {
     setChartsSubTab(sub);
-    setNavMode("charts");
     setChartsDropdownOpen(false);
-    if (simMode === "simulator") await setSimMode("builder");
+    await goTo("charts");
   };
 
   const handleExecModeClick = async (next: ExecutionMode) => {
@@ -275,8 +266,8 @@ export function TopBar() {
             })}
           </nav>
 
-          {/* Index / Stock Selector (Automation is NIFTY only, the journal covers every index) */}
-          {navMode !== "automation" && navMode !== "journal" && (
+          {/* Index selector, only on pages that follow it */}
+          {!OWN_INDEX.includes(navMode) && (
             <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
               {SYMBOLS.map((sym) => {
                 const active = sym === symbol;
@@ -301,7 +292,7 @@ export function TopBar() {
 
         {/* Right: Execution Environment + Kill Switch + Saved + Orders + Dhan Token */}
         <div className="flex flex-wrap items-center gap-2">
-          {navMode !== "backtest" && navMode !== "simulator" && navMode !== "automation" && navMode !== "journal" && (
+          {navMode !== "simulator" && (navMode === "home" || !OWN_INDEX.includes(navMode)) && (
             <div
               className="flex items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5"
               role="group"

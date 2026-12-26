@@ -17,8 +17,7 @@ from app.schemas.domain import (
     TogetherRequest,
     TogetherResponse,
 )
-from app.services.backtest_engine import run_parquet_backtest
-from app.services.strategy_lab import compare_settings, heavy_work, run_together
+from app.services.strategy_lab import compare_settings, heavy_work, run_together, test_strategy
 
 router = APIRouter(prefix="/backtest", tags=["backtest"])
 
@@ -35,7 +34,7 @@ async def _run[Q, A](work: Callable[[str, Q], A], req: Q) -> A:
 
 @router.post("/run", response_model=BacktestRunResponse)
 async def run_backtest(req: BacktestRunRequest) -> BacktestRunResponse:
-    return await _run(run_parquet_backtest, req)
+    return await _run(test_strategy, req)
 
 
 @router.post("/compare", response_model=CompareResponse)

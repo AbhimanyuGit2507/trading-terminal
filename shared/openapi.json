@@ -1288,6 +1288,202 @@
         }
       }
     },
+    "/api/v1/strategy-rules": {
+      "get": {
+        "tags": [
+          "strategy-rules"
+        ],
+        "summary": "List Rules",
+        "operationId": "list_rules_api_v1_strategy_rules_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StrategyRuleSchema"
+                  },
+                  "type": "array",
+                  "title": "Response List Rules Api V1 Strategy Rules Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "strategy-rules"
+        ],
+        "summary": "Save Rule",
+        "operationId": "save_rule_api_v1_strategy_rules_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyRuleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyRuleSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/strategy-rules/{rule_id}": {
+      "patch": {
+        "tags": [
+          "strategy-rules"
+        ],
+        "summary": "Update Rule",
+        "description": "Rename, or start and stop paper trading. A stopped strategy still sees an open trade through.",
+        "operationId": "update_rule_api_v1_strategy_rules__rule_id__patch",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyRuleUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyRuleSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "strategy-rules"
+        ],
+        "summary": "Delete Rule",
+        "operationId": "delete_rule_api_v1_strategy_rules__rule_id__delete",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/strategy-rules/{rule_id}/check": {
+      "get": {
+        "tags": [
+          "strategy-rules"
+        ],
+        "summary": "Check Rule",
+        "description": "Paper results next to the backtest of the same days.",
+        "operationId": "check_rule_api_v1_strategy_rules__rule_id__check_get",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperCheckResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/backtest/run": {
       "post": {
         "tags": [
@@ -1312,6 +1508,90 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BacktestRunResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backtest/compare": {
+      "post": {
+        "tags": [
+          "backtest"
+        ],
+        "summary": "Compare",
+        "description": "The same strategy with other settings, chosen on earlier dates and checked on later ones.",
+        "operationId": "compare_api_v1_backtest_compare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompareResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/backtest/together": {
+      "post": {
+        "tags": [
+          "backtest"
+        ],
+        "summary": "Together",
+        "description": "Several strategies side by side, and whether they lose on the same days.",
+        "operationId": "together_api_v1_backtest_together_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TogetherRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TogetherResponse"
                 }
               }
             }
@@ -3457,7 +3737,8 @@
             "enum": [
               "ATM_OFFSET",
               "PREMIUM",
-              "DELTA"
+              "DELTA",
+              "STRADDLE_WIDTH"
             ],
             "title": "Strike Selection",
             "default": "ATM_OFFSET"
@@ -3540,6 +3821,16 @@
             "minimum": 1.0,
             "title": "Max Reentries",
             "default": 1
+          },
+          "when": {
+            "type": "string",
+            "enum": [
+              "BOTH",
+              "UP",
+              "DOWN"
+            ],
+            "title": "When",
+            "default": "BOTH"
           }
         },
         "type": "object",
@@ -3693,6 +3984,34 @@
             "minimum": 0.0,
             "title": "Lock Profit Floor Inr",
             "default": 0.0
+          },
+          "lock_profit_step_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lock Profit Step Inr"
+          },
+          "lock_profit_raise_inr": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Lock Profit Raise Inr",
+            "default": 0.0
+          },
+          "breakout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BreakoutRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "allow_modelled": {
             "type": "boolean",
@@ -3858,6 +4177,17 @@
             "type": "integer",
             "title": "Filtered Days",
             "default": 0
+          },
+          "worse_fills_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worse Fills Pnl"
           },
           "warnings": {
             "items": {
@@ -4118,6 +4448,71 @@
           "legs"
         ],
         "title": "BatchOrderRequest"
+      },
+      "BreakoutRule": {
+        "properties": {
+          "watch": {
+            "type": "string",
+            "enum": [
+              "INDEX",
+              "PREMIUM"
+            ],
+            "title": "Watch",
+            "default": "INDEX"
+          },
+          "range_until": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Range Until",
+            "default": "09:45"
+          },
+          "last_entry": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Last Entry",
+            "default": "14:00"
+          },
+          "buffer_pct": {
+            "type": "number",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Buffer Pct",
+            "default": 0.0
+          },
+          "stop_at": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "MIDDLE",
+              "OTHER_SIDE"
+            ],
+            "title": "Stop At",
+            "default": "NONE"
+          },
+          "target_x": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 20.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target X"
+          },
+          "max_trades": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Max Trades",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "title": "BreakoutRule",
+        "description": "Enter when a price leaves the range it kept from the strategy's entry time until `range_until`."
       },
       "BrokerActionResponse": {
         "properties": {
@@ -4569,6 +4964,143 @@
           "closed_at"
         ],
         "title": "ClosedLegRecordSchema"
+      },
+      "CompareRequest": {
+        "properties": {
+          "base": {
+            "$ref": "#/components/schemas/BacktestRunRequest"
+          },
+          "vary": {
+            "items": {
+              "$ref": "#/components/schemas/Variation"
+            },
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Vary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "base",
+          "vary"
+        ],
+        "title": "CompareRequest"
+      },
+      "CompareResponse": {
+        "properties": {
+          "fields": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "entry_time",
+                "exit_time",
+                "range_until",
+                "breakout_stop",
+                "buffer_pct",
+                "stop_loss_pct",
+                "target_pct",
+                "strike_shift",
+                "days_to_expiry",
+                "overall_sl_inr",
+                "overall_target_inr",
+                "vix_max",
+                "slippage_pct"
+              ]
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "later_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Later From"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/CompareVariant"
+            },
+            "type": "array",
+            "title": "Variants"
+          },
+          "best_earlier": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Earlier"
+          },
+          "best_earlier_later_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Earlier Later Rank"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fields",
+          "later_from",
+          "variants",
+          "best_earlier",
+          "best_earlier_later_rank"
+        ],
+        "title": "CompareResponse"
+      },
+      "CompareVariant": {
+        "properties": {
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Values"
+          },
+          "is_yours": {
+            "type": "boolean",
+            "title": "Is Yours"
+          },
+          "earlier": {
+            "$ref": "#/components/schemas/PeriodStats"
+          },
+          "later": {
+            "$ref": "#/components/schemas/PeriodStats"
+          }
+        },
+        "type": "object",
+        "required": [
+          "values",
+          "is_yours",
+          "earlier",
+          "later"
+        ],
+        "title": "CompareVariant"
       },
       "CondorLegSchema": {
         "properties": {
@@ -7165,6 +7697,25 @@
         ],
         "title": "MonthlyEdgeSchema"
       },
+      "NamedRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "request": {
+            "$ref": "#/components/schemas/BacktestRunRequest"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "request"
+        ],
+        "title": "NamedRequest"
+      },
       "NetGreeksSchema": {
         "properties": {
           "delta": {
@@ -8067,6 +8618,62 @@
         ],
         "title": "OrderLegInstruction"
       },
+      "PaperCheckDay": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "paper": {
+            "type": "number",
+            "title": "Paper"
+          },
+          "tested": {
+            "type": "number",
+            "title": "Tested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "paper",
+          "tested"
+        ],
+        "title": "PaperCheckDay"
+      },
+      "PaperCheckResponse": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/PaperCheckDay"
+            },
+            "type": "array",
+            "title": "Days"
+          },
+          "paper_total": {
+            "type": "number",
+            "title": "Paper Total"
+          },
+          "tested_total": {
+            "type": "number",
+            "title": "Tested Total"
+          },
+          "days_without_prices": {
+            "type": "integer",
+            "title": "Days Without Prices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "days",
+          "paper_total",
+          "tested_total",
+          "days_without_prices"
+        ],
+        "title": "PaperCheckResponse",
+        "description": "Paper results next to the backtest of the same days, on recorded prices."
+      },
       "PaperLogSchema": {
         "properties": {
           "at": {
@@ -8543,6 +9150,34 @@
           "target_pnl"
         ],
         "title": "PayoffPointSchema"
+      },
+      "PeriodStats": {
+        "properties": {
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "net_pnl": {
+            "type": "number",
+            "title": "Net Pnl"
+          },
+          "win_rate_pct": {
+            "type": "number",
+            "title": "Win Rate Pct"
+          },
+          "max_drawdown": {
+            "type": "number",
+            "title": "Max Drawdown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trades",
+          "net_pnl",
+          "win_rate_pct",
+          "max_drawdown"
+        ],
+        "title": "PeriodStats"
       },
       "PriceAlertCreate": {
         "properties": {
@@ -9894,6 +10529,221 @@
         ],
         "title": "StrategyResponse"
       },
+      "StrategyRuleCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "request": {
+            "$ref": "#/components/schemas/BacktestRunRequest"
+          },
+          "paper": {
+            "type": "boolean",
+            "title": "Paper",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "request"
+        ],
+        "title": "StrategyRuleCreate"
+      },
+      "StrategyRuleLogSchema": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ENTERED",
+              "SKIPPED",
+              "EXITED",
+              "PROBLEM",
+              "INFO"
+            ],
+            "title": "Kind"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "kind",
+          "message"
+        ],
+        "title": "StrategyRuleLogSchema"
+      },
+      "StrategyRuleSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "request": {
+            "$ref": "#/components/schemas/BacktestRunRequest"
+          },
+          "paper": {
+            "type": "boolean",
+            "title": "Paper"
+          },
+          "paper_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Since"
+          },
+          "trading_days": {
+            "type": "integer",
+            "title": "Trading Days"
+          },
+          "net_pnl": {
+            "type": "number",
+            "title": "Net Pnl"
+          },
+          "today": {
+            "type": "string",
+            "title": "Today"
+          },
+          "open_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Pnl"
+          },
+          "open_legs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Open Legs"
+          },
+          "marked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marked At"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyRuleTradeSchema"
+            },
+            "type": "array",
+            "title": "Trades"
+          },
+          "log": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyRuleLogSchema"
+            },
+            "type": "array",
+            "title": "Log"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "request",
+          "paper",
+          "paper_since",
+          "trading_days",
+          "net_pnl",
+          "today",
+          "open_pnl",
+          "open_legs",
+          "marked_at",
+          "trades",
+          "log"
+        ],
+        "title": "StrategyRuleSchema",
+        "description": "A saved strategy, and how it has done on live prices without real orders."
+      },
+      "StrategyRuleTradeSchema": {
+        "properties": {
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "closed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Closed At"
+          },
+          "record": {
+            "$ref": "#/components/schemas/BacktestTradeRecord"
+          }
+        },
+        "type": "object",
+        "required": [
+          "opened_at",
+          "closed_at",
+          "record"
+        ],
+        "title": "StrategyRuleTradeSchema"
+      },
+      "StrategyRuleUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "paper": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper"
+          }
+        },
+        "type": "object",
+        "title": "StrategyRuleUpdate"
+      },
       "StrategyUpdateRequest": {
         "properties": {
           "name": {
@@ -10028,6 +10878,104 @@
         ],
         "title": "TelegramTokenRequest"
       },
+      "TogetherMember": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/PeriodStats"
+          },
+          "estimated_capital": {
+            "type": "number",
+            "title": "Estimated Capital"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "stats",
+          "estimated_capital"
+        ],
+        "title": "TogetherMember"
+      },
+      "TogetherRequest": {
+        "properties": {
+          "strategies": {
+            "items": {
+              "$ref": "#/components/schemas/NamedRequest"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 2,
+            "title": "Strategies"
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategies",
+          "from_date",
+          "to_date"
+        ],
+        "title": "TogetherRequest"
+      },
+      "TogetherResponse": {
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/TogetherMember"
+            },
+            "type": "array",
+            "title": "Members"
+          },
+          "combined": {
+            "$ref": "#/components/schemas/PeriodStats"
+          },
+          "likeness": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Likeness"
+          },
+          "equity_curve": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestEquityPoint"
+            },
+            "type": "array",
+            "title": "Equity Curve"
+          }
+        },
+        "type": "object",
+        "required": [
+          "members",
+          "combined",
+          "likeness",
+          "equity_curve"
+        ],
+        "title": "TogetherResponse"
+      },
       "TradeSyncRequest": {
         "properties": {
           "days": {
@@ -10104,6 +11052,54 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "Variation": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "entry_time",
+              "exit_time",
+              "range_until",
+              "breakout_stop",
+              "buffer_pct",
+              "stop_loss_pct",
+              "target_pct",
+              "strike_shift",
+              "days_to_expiry",
+              "overall_sl_inr",
+              "overall_target_inr",
+              "vix_max",
+              "slippage_pct"
+            ],
+            "title": "Field"
+          },
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "values"
+        ],
+        "title": "Variation"
       },
       "WhatIfParamsSchema": {
         "properties": {

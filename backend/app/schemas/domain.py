@@ -802,6 +802,7 @@ class BacktestRunResponse(BaseModel):
     days_tested: int = 0
     skipped_days: dict[str, int] = Field(default_factory=dict)  # reason -> number of days
     filtered_days: int = 0  # left out by the VIX and gap filters
+    worse_fills_pnl: float | None = None  # the same test with 1% more slippage on every fill
     warnings: list[str] = Field(default_factory=list)
     trades: list[BacktestTradeRecord]
 

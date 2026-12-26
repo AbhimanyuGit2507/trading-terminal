@@ -6,6 +6,7 @@ import { AutomationPanel } from "@/components/automation/AutomationPanel";
 import { BacktestPanel } from "@/components/backtest/BacktestPanel";
 import { StrategyBuilderPanel } from "@/components/builder/StrategyBuilderPanel";
 import { ChartsPanel } from "@/components/charts/ChartsPanel";
+import { HomePanel } from "@/components/home/HomePanel";
 import { JournalPanel } from "@/components/journal/JournalPanel";
 import { AdminMarketModal } from "@/components/modals/AdminMarketModal";
 import { AlertsModal } from "@/components/modals/AlertsModal";
@@ -28,6 +29,7 @@ import { TopBar } from "@/components/topbar/TopBar";
 import { getDhanStatus, getInstruments } from "@/lib/api/client";
 import { installGlobalUiErrorHooks } from "@/lib/devLogger";
 import { MarketStreamClient } from "@/lib/api/wsClient";
+import { restorePage } from "@/lib/navigation";
 import { keepWorkspacesSaved, restoreWorkspaces } from "@/lib/workspaceStorage";
 import { useBackendStore } from "@/stores/backendStore";
 import { useMarketStore } from "@/stores/marketStore";
@@ -140,6 +142,7 @@ export function TerminalWorkspace() {
   // Enforce Dark Mode + backend wake-up / single-user auth check
   useEffect(() => {
     applyThemeToDocument();
+    restorePage();
     void ensureBackendAwakeAndAuthed();
 
     const onAuthReq = () => markLocked();
@@ -326,6 +329,12 @@ export function TerminalWorkspace() {
         {error && (
           <div className="shrink-0 border-b border-rose-500/40 bg-rose-950/40 px-3 py-1 text-[11px] text-rose-200">
             Backend connection error: {error}
+          </div>
+        )}
+
+        {navMode === "home" && (
+          <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
+            {backendPhase === "ready" && <HomePanel />}
           </div>
         )}
 

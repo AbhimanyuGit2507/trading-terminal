@@ -1,4 +1,8 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
+import { type InputHTMLAttributes, type ReactNode, useState } from "react";
+import type { Verdict } from "@/lib/automation";
 import { formatSignedInr } from "@/lib/format";
 
 export const CARD = "rounded-xl border border-slate-800 bg-[#111827] p-3 sm:p-4";
@@ -65,5 +69,55 @@ export function Choice<T extends string | number>({
         </button>
       ))}
     </div>
+  );
+}
+
+const VERDICT_STYLE = {
+  good: { box: "border-emerald-500/40 bg-emerald-950/40", icon: <CheckCircle2 className="h-5 w-5 text-emerald-400" /> },
+  caution: { box: "border-amber-500/40 bg-amber-950/40", icon: <AlertTriangle className="h-5 w-5 text-amber-400" /> },
+  bad: { box: "border-rose-500/40 bg-rose-950/40", icon: <XCircle className="h-5 w-5 text-rose-400" /> },
+};
+
+export function VerdictBox({ verdict }: { verdict: Verdict }) {
+  const style = VERDICT_STYLE[verdict.tone];
+  return (
+    <div className={`flex gap-2.5 rounded-lg border p-3 ${style.box}`}>
+      <span className="shrink-0">{style.icon}</span>
+      <div>
+        <div className="text-sm font-bold text-slate-100">{verdict.title}</div>
+        <p className="mt-0.5 text-xs leading-relaxed text-slate-300">{verdict.detail}</p>
+      </div>
+    </div>
+  );
+}
+
+/** A number that may be left empty (null). Keeps what is typed, so "0." or "-" can be finished. */
+export function NumberBox({
+  value,
+  onChange,
+  ...rest
+}: { value: number | null | undefined; onChange: (value: number | null) => void } & Omit<
+  InputHTMLAttributes<HTMLInputElement>,
+  "value" | "onChange" | "type"
+>) {
+  const [text, setText] = useState(value == null ? "" : String(value));
+  const [seen, setSeen] = useState(value ?? null);
+  if ((value ?? null) !== seen) {
+    // Changed from outside, for example by picking a ready strategy.
+    setSeen(value ?? null);
+    if ((text.trim() === "" ? null : Number(text)) !== (value ?? null)) setText(value == null ? "" : String(value));
+  }
+  return (
+    <input
+      {...rest}
+      type="number"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        const next = e.target.value.trim() === "" ? null : Number(e.target.value);
+        setSeen(next);
+        onChange(next);
+      }}
+    />
   );
 }

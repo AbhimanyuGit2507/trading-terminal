@@ -7,6 +7,7 @@ import type { StrategyResponse } from "@/lib/api/types";
 import { formatIstDateTime, formatSignedInr } from "@/lib/format";
 import { holdsDhanWork } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
+import { goTo } from "@/lib/navigation";
 import { useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -54,7 +55,10 @@ export function StrategiesDrawer() {
       if (strat.symbol !== currentSymbol) {
         await loadChain(strat.symbol);
       }
-      if (await openSavedStrategy(strat.id)) handleClose();
+      if (!(await openSavedStrategy(strat.id))) return;
+      handleClose();
+      const page = useUiStore.getState().navMode;
+      if (page !== "builder" && page !== "simulator") await goTo("builder"); // where its legs are shown
     } catch {
       // keep drawer open if chain load fails
     }

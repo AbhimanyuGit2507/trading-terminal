@@ -30,6 +30,7 @@ from app.schemas.domain import (
     TogetherRequest,
     Variation,
 )
+from app.services import strategy_lab
 from app.services.backtest_engine import run_many, run_parquet_backtest
 from app.services.historical_ingestor import HistoricalOptionBar, write_parquet_partitions
 from app.services.live_strategies import StrategyRunner, compare_with_test
@@ -365,6 +366,23 @@ async def test_missing_prices_are_reported_once_and_never_guessed(
     assert sorted(r.message.split(",")[0] for r in log) == ["No live price for 24400 CE", "No live prices from Dhan"]
 
 
+async def test_a_failed_step_shows_up_in_the_strategys_notes(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told: list[str] = []
+    await _paper(sessions, _request())
+    market = LiveMarket(_path({}))
+
+    async def no_expiries(*_: Any, **__: Any) -> list[ExpiryInfo]:
+        return []
+
+    monkeypatch.setattr(market, "get_expiries", no_expiries)
+    await _play(sessions, market, tmp_path, last="09:20", told=told)
+    assert told == ["Paper trade, test: Dhan lists no current expiry for NIFTY"]
+    async with sessions() as session:
+        assert len((await session.scalars(select(StrategyRuleLogModel))).all()) == 1
+
+
 async def test_late_starts_pauses_and_nights_off(sessions: async_sessionmaker[AsyncSession], tmp_path: Path) -> None:
     req = _request(breakout=None, entry_time="09:20", legs=[BacktestLegRule(option_type="CE", side="SELL")])
     rule = await _paper(sessions, req)
@@ -432,6 +450,14 @@ def test_nothing_here_can_reach_the_order_code() -> None:
 
     source = Path(live.__file__).read_text()
     assert "dhan_broker" not in source and "execute_orders" not in source and "place_order" not in source
+
+
+def test_a_backtest_also_shows_worse_fills(tmp_path: Path) -> None:
+    write_parquet_partitions(tmp_path, _bars(DAY, _path(MOVES)))
+    req = STRATEGIES["breakout"]
+    res = strategy_lab.test_strategy(tmp_path, req)
+    assert res.worse_fills_pnl == run_parquet_backtest(tmp_path, req.model_copy(update={"slippage_pct": 1.0})).total_pnl
+    assert res.worse_fills_pnl < res.total_pnl
 
 
 def test_running_many_gives_the_same_answers_as_one_by_one(tmp_path: Path) -> None:

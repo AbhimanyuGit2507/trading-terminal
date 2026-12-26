@@ -234,8 +234,27 @@ class StrategyRunner:
                     await self._step(session, rule_id, now)
                 except StaleDataError:
                     logger.info("Another copy of the server already did this step")
-                except (httpx.HTTPError, SQLAlchemyError, OSError, ValueError) as exc:
+                except SQLAlchemyError as exc:
                     logger.error("Paper strategy step failed: %s", redact_secrets(str(exc)))
+                except (httpx.HTTPError, OSError, ValueError) as exc:
+                    logger.error("Paper strategy step failed: %s", redact_secrets(str(exc)))
+                    await session.rollback()
+                    reason = str(exc) if type(exc) is ValueError else "Could not reach Dhan or the stored prices"
+                    await self._report(session, rule_id, now, redact_secrets(reason))
+
+    async def _report(self, session: AsyncSession, rule_id: UUID, now: datetime, problem: str) -> None:
+        """Show a failed step in the strategy's own notes, once a day."""
+        name = await session.scalar(select(StrategyRuleModel.name).where(StrategyRuleModel.id == rule_id))
+        if name is None or await self._said_today(session, rule_id, now.date(), problem):
+            return
+        session.add(
+            StrategyRuleLogModel(
+                rule_id=rule_id, day=now.date(), at=now.astimezone(UTC), kind="PROBLEM", message=problem
+            )
+        )
+        await session.commit()
+        if self._tell is not None:
+            self._tell(f"Paper trade, {name}: {problem}")
 
     async def _step(self, session: AsyncSession, rule_id: UUID, now: datetime) -> None:
         rule = await session.get(StrategyRuleModel, rule_id)

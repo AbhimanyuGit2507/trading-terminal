@@ -12,6 +12,8 @@ import type {
   BrokerOrderRecord,
   BrokerPositionRecord,
   BrokerReconcileResponse,
+  CompareRequest,
+  CompareResponse,
   CondorRule,
   CondorTestResponse,
   CrashDrillResult,
@@ -40,6 +42,7 @@ import type {
   OiProfileResponse,
   OptionChainSnapshot,
   OrderAuditLog,
+  PaperCheck,
   PaperRule,
   PayoffEvaluateRequest,
   PayoffEvaluateResponse,
@@ -53,6 +56,9 @@ import type {
   SimulatorStepRequest,
   SimulatorStepResponse,
   StrategyCreateRequest,
+  StrategyRule,
+  TogetherRequest,
+  TogetherResponse,
   StrategyLeg,
   StrategyResponse,
   StrategyUpdateRequest,
@@ -416,6 +422,35 @@ export function runBacktest(req: BacktestRunRequest): Promise<BacktestRunRespons
     method: "POST",
     body: JSON.stringify(req),
   });
+}
+
+export function compareSettings(req: CompareRequest): Promise<CompareResponse> {
+  return apiFetch("/api/v1/backtest/compare", { method: "POST", body: JSON.stringify(req) });
+}
+
+export function testTogether(req: TogetherRequest): Promise<TogetherResponse> {
+  return apiFetch("/api/v1/backtest/together", { method: "POST", body: JSON.stringify(req) });
+}
+
+export function listStrategyRules(): Promise<StrategyRule[]> {
+  return apiFetch("/api/v1/strategy-rules");
+}
+
+export function saveStrategyRule(name: string, request: BacktestRunRequest, paper: boolean): Promise<StrategyRule> {
+  return apiFetch("/api/v1/strategy-rules", { method: "POST", body: JSON.stringify({ name, request, paper }) });
+}
+
+export function updateStrategyRule(id: string, change: { name?: string; paper?: boolean }): Promise<StrategyRule> {
+  return apiFetch(`/api/v1/strategy-rules/${id}`, { method: "PATCH", body: JSON.stringify(change) });
+}
+
+export function deleteStrategyRule(id: string): Promise<void> {
+  return apiFetch(`/api/v1/strategy-rules/${id}`, { method: "DELETE" });
+}
+
+/** Paper results next to a backtest of the same days. */
+export function checkStrategyRule(id: string): Promise<PaperCheck> {
+  return apiFetch(`/api/v1/strategy-rules/${id}/check`);
 }
 
 export function getRollingStraddle(

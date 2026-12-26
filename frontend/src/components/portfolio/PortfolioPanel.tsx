@@ -21,6 +21,7 @@ import {
   getBatchQuotes,
   listStrategies,
 } from "@/lib/api/client";
+import { goTo } from "@/lib/navigation";
 import type {
   IndexSymbol,
   LegQuote,
@@ -69,7 +70,6 @@ export function PortfolioPanel() {
   const simDatetimeIso = useSimulatorStore((s) => s.simDatetimeIso);
 
   const openSavedStrategy = useStrategyStore((s) => s.openSavedStrategy);
-  const setNavMode = useUiStore((s) => s.setNavMode);
 
   const [strategies, setStrategies] = useState<StrategyResponse[]>([]);
   const [quotesMap, setQuotesMap] = useState<Record<string, LegQuote>>({});
@@ -233,7 +233,7 @@ export function PortfolioPanel() {
       if (strat.symbol !== currentSymbol) {
         await loadChain(strat.symbol);
       }
-      if (await openSavedStrategy(strat.id)) setNavMode("builder");
+      if (await openSavedStrategy(strat.id)) void goTo("builder");
     } finally {
       setBusyId(null);
     }
@@ -534,7 +534,7 @@ export function PortfolioPanel() {
               </p>
               <button
                 type="button"
-                onClick={() => setNavMode("builder")}
+                onClick={() => void goTo("builder")}
                 className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
               >
                 Go to Strategy Builder

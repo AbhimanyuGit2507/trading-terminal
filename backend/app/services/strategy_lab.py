@@ -14,6 +14,7 @@ from app.schemas.domain import (
     BacktestEquityPoint,
     BacktestLegRule,
     BacktestRunRequest,
+    BacktestRunResponse,
     BacktestTradeRecord,
     CompareRequest,
     CompareResponse,
@@ -90,6 +91,13 @@ def stats_of(results: Iterable[float]) -> PeriodStats:
         win_rate_pct=round(100 * sum(v > 0 for v in values) / len(values), 1) if values else 0.0,
         max_drawdown=round(fall, 2),
     )
+
+
+def test_strategy(parquet_dir: str | Path, req: BacktestRunRequest) -> BacktestRunResponse:
+    """The backtest, plus the same days again with worse fills, since fills decide most results."""
+    worse = req.model_copy(update={"slippage_pct": req.slippage_pct + 1.0})
+    result, worse_result = run_many(parquet_dir, [req, worse])
+    return result.model_copy(update={"worse_fills_pnl": worse_result.total_pnl})
 
 
 def compare_settings(parquet_dir: str | Path, req: CompareRequest) -> CompareResponse:
