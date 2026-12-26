@@ -83,7 +83,7 @@ export function HomePanel() {
       title: "Connect Dhan",
       text:
         dhan?.mode === "LIVE_DHAN"
-          ? `Live prices are on${dhan.expires_at ? `, and the login lasts until ${formatIstShort(dhan.expires_at)}` : ""}. The server extends it between trading days; after a weekend or a holiday, paste a new token.`
+          ? `Live prices are on${dhan.expires_at ? `, and the login lasts until ${formatIstShort(dhan.expires_at)}` : ""}. The server extends it by itself every morning and evening.`
           : (dhan?.message ?? "Needed for live prices, paper trading and orders."),
       action: "Dhan",
       go: () => setActiveDrawer("dhan"),

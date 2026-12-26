@@ -9,6 +9,7 @@ import {
 } from "@/lib/api/client";
 import type { HistoryIngestFlag, IndexSymbol, IngestJobStatus } from "@/lib/api/types";
 import { getIstDateStr, shiftIstDateStr, shiftIstMonthsStr } from "@/lib/format";
+import { noteUse } from "@/lib/rest";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -73,6 +74,7 @@ export function IngestHistoryModal() {
   useEffect(() => {
     if (!isOpen || !isRunning) return;
     const timer = setInterval(() => {
+      noteUse(); // the server must not sleep in the middle of a download
       void getDhanIngestStatus()
         .then(async (st) => {
           setJob(st);

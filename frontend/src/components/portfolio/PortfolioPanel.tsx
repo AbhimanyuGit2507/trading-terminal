@@ -37,6 +37,7 @@ import {
   summarizePortfolio,
 } from "@/lib/portfolio/portfolioCalc";
 import { NO_PRICE, showWith } from "@/lib/prices";
+import { inUse } from "@/lib/rest";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -171,7 +172,7 @@ export function PortfolioPanel() {
     const hasAnyOpen = strategies.some((s) => s.legs.some((l) => l.enabled && l.status === "OPEN"));
     if (!hasAnyOpen) return;
     const timer = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (document.hidden || !inUse()) return;
       const sched = useMarketStore.getState().marketSchedule;
       if (simMode !== "simulator" && sched?.freeze_off_market_hours && !sched.is_market_open_now) {
         return;

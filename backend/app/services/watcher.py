@@ -32,7 +32,7 @@ from app.services.trades import Trade
 
 logger = logging.getLogger(__name__)
 
-_MORNING = time(8, 45)
+_MORNING = time(8, 0)  # the server is woken then, and may sleep again soon after
 _OPEN = time(9, 15)
 _EVENING = time(15, 55)  # after the last session has ended
 _LOSS_WARNINGS = (0.8, 0.5)  # share of the daily loss limit

@@ -9,6 +9,7 @@ import type { PaperCheck, StrategyRule, TogetherResponse } from "@/lib/api/types
 import { PAPER_DAYS_NEEDED } from "@/lib/automation";
 import { formatInr, formatIstShort } from "@/lib/format";
 import { goTo } from "@/lib/navigation";
+import { inUse } from "@/lib/rest";
 import { describeStrategy, togetherVerdict } from "@/lib/strategies";
 import { useLabStore } from "@/stores/labStore";
 
@@ -31,7 +32,7 @@ export function MyStrategies() {
   }, []);
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), REFRESH_MS);
+    const timer = setInterval(() => inUse() && void load(), REFRESH_MS);
     return () => clearInterval(timer);
   }, [load]);
 
