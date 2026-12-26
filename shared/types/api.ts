@@ -732,6 +732,187 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Accounts */
+        get: operations["list_accounts_api_v1_accounts_get"];
+        put?: never;
+        /** Add Account */
+        post: operations["add_account_api_v1_accounts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/renew-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew Tokens
+         * @description Extend every login by a day, the main account's included.
+         */
+        post: operations["renew_tokens_api_v1_accounts_renew_tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Account */
+        delete: operations["remove_account_api_v1_accounts__account_id__delete"];
+        options?: never;
+        head?: never;
+        /** Change Account */
+        patch: operations["change_account_api_v1_accounts__account_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Account Token */
+        post: operations["save_account_token_api_v1_accounts__account_id__token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/generate-totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate Account Token */
+        post: operations["generate_account_token_api_v1_accounts__account_id__generate_totp_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/funds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Funds */
+        get: operations["account_funds_api_v1_accounts__account_id__funds_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/positions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Positions */
+        get: operations["account_positions_api_v1_accounts__account_id__positions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Account Trades
+         * @description Close what this app opened in one account. The owner's own trades are left alone.
+         */
+        post: operations["close_account_trades_api_v1_accounts__account_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Account
+         * @description Block one account and close everything in it. The others carry on.
+         */
+        post: operations["stop_account_api_v1_accounts__account_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unlock Account */
+        post: operations["unlock_account_api_v1_accounts__account_id__unlock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/strategies": {
         parameters: {
             query?: never;
@@ -1289,6 +1470,69 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountActionResponse */
+        AccountActionResponse: {
+            /** Accounts */
+            accounts: components["schemas"]["AccountCopySchema"][];
+        };
+        /**
+         * AccountCopySchema
+         * @description What one extra account did with a trade of the main account.
+         */
+        AccountCopySchema: {
+            /** Account Id */
+            account_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "DONE" | "WAITING" | "SKIPPED" | "PROBLEM";
+            /**
+             * Lots
+             * @default 0
+             */
+            lots: number;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+        };
+        /** AccountPositionSchema */
+        AccountPositionSchema: {
+            /** Contract Id */
+            contract_id: string;
+            /** Name */
+            name: string;
+            /** Lots */
+            lots: number;
+            /** Average Price */
+            average_price?: number | null;
+            /** Ltp */
+            ltp?: number | null;
+            /** Pnl */
+            pnl?: number | null;
+        };
+        /** AccountPositionsSchema */
+        AccountPositionsSchema: {
+            /** Account Id */
+            account_id: string;
+            /** Live */
+            live: boolean;
+            /** Positions */
+            positions: components["schemas"]["AccountPositionSchema"][];
+            /** Open Pnl */
+            open_pnl?: number | null;
+            /**
+             * Booked Today
+             * @default 0
+             */
+            booked_today: number;
+            /** Note */
+            note?: string | null;
+        };
         /** AlertSchema */
         AlertSchema: {
             /**
@@ -1694,6 +1938,8 @@ export interface components {
             slice_if_frozen: boolean;
             /** As Of */
             as_of?: string | null;
+            /** Account Ids */
+            account_ids?: string[];
             /** Legs */
             legs: components["schemas"]["OrderLegInstruction"][];
         };
@@ -1737,6 +1983,79 @@ export interface components {
              */
             max_trades: number;
         };
+        /** BrokerAccountCreate */
+        BrokerAccountCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Lot Multiplier
+             * @default 1
+             */
+            lot_multiplier: number | string;
+        };
+        /** BrokerAccountSchema */
+        BrokerAccountSchema: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Lot Multiplier */
+            lot_multiplier: number;
+            /** Copy Trades */
+            copy_trades: boolean;
+            /** Live Orders */
+            live_orders: boolean;
+            dhan: components["schemas"]["DhanStatusResponse"];
+            /** Daily Max Loss Inr */
+            daily_max_loss_inr: number;
+            /** Max Lots Per Order */
+            max_lots_per_order: number;
+            /** Max Open Lots */
+            max_open_lots: number;
+            /** Stopped */
+            stopped: boolean;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /**
+             * Exit Incomplete
+             * @default false
+             */
+            exit_incomplete: boolean;
+            /**
+             * Loss Limit On
+             * @default false
+             */
+            loss_limit_on: boolean;
+            /** Net Mtm Inr */
+            net_mtm_inr?: number | null;
+            /** Warning */
+            warning?: string | null;
+            last_copy?: components["schemas"]["AccountCopySchema"] | null;
+            /** Last Copy At */
+            last_copy_at?: string | null;
+        };
+        /** BrokerAccountUpdate */
+        BrokerAccountUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Lot Multiplier */
+            lot_multiplier?: number | string | null;
+            /** Copy Trades */
+            copy_trades?: boolean | null;
+            /** Live Orders */
+            live_orders?: boolean | null;
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+            /** Daily Max Loss Inr */
+            daily_max_loss_inr?: number | null;
+            /** Max Lots Per Order */
+            max_lots_per_order?: number | null;
+            /** Max Open Lots */
+            max_open_lots?: number | null;
+        };
         /** BrokerActionResponse */
         BrokerActionResponse: {
             /** Order Id */
@@ -1745,6 +2064,8 @@ export interface components {
             order_status: string;
             /** Message */
             message?: string | null;
+            /** Accounts */
+            accounts?: components["schemas"]["AccountCopySchema"][];
         };
         /** BrokerOrderRecordSchema */
         BrokerOrderRecordSchema: {
@@ -2407,6 +2728,8 @@ export interface components {
             complete: boolean;
             /** Message */
             message?: string | null;
+            /** Accounts */
+            accounts?: components["schemas"]["AccountCopySchema"][];
         };
         /** ExpiryInfoSchema */
         ExpiryInfoSchema: {
@@ -2891,6 +3214,8 @@ export interface components {
             triggered_at: string;
             /** Reason */
             reason: string;
+            /** Accounts */
+            accounts?: components["schemas"]["AccountCopySchema"][];
         };
         /** KillSwitchUnlockRequest */
         KillSwitchUnlockRequest: {
@@ -3276,6 +3601,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Account Id */
+            account_id?: string | null;
+            /** Account Name */
+            account_name?: string | null;
         };
         /** OrderFillSchema */
         OrderFillSchema: {
@@ -5774,6 +6103,376 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrderAuditLogSchema"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_accounts_api_v1_accounts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAccountSchema"][];
+                };
+            };
+        };
+    };
+    add_account_api_v1_accounts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrokerAccountCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAccountSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    renew_tokens_api_v1_accounts_renew_tokens_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActionResponse"];
+                };
+            };
+        };
+    };
+    remove_account_api_v1_accounts__account_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_account_api_v1_accounts__account_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrokerAccountUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAccountSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_account_token_api_v1_accounts__account_id__token_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DhanTokenSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAccountSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_account_token_api_v1_accounts__account_id__generate_totp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DhanTotpGenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAccountSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    account_funds_api_v1_accounts__account_id__funds_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundLimitResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    account_positions_api_v1_accounts__account_id__positions_get: {
+        parameters: {
+            query: {
+                live: boolean;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountPositionsSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_account_trades_api_v1_accounts__account_id__close_post: {
+        parameters: {
+            query: {
+                live: boolean;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountCopySchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_account_api_v1_accounts__account_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountCopySchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlock_account_api_v1_accounts__account_id__unlock_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KillSwitchUnlockRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrokerAccountSchema"];
                 };
             };
             /** @description Validation Error */

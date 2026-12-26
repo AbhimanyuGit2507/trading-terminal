@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.calendar import IST, InstrumentSpec, get_instrument_spec, round_to_tick
 from app.core.config import get_settings
-from app.core.contracts import parse_contract_id
+from app.core.contracts import contract_name, parse_contract_id
 from app.core.network import create_dhan_httpx_client
 from app.core.security import redact_secrets
 from app.db.models import LiveOrderModel, StrategyModel
@@ -165,7 +165,9 @@ class DhanExecutionProvider:
         http_client: httpx.AsyncClient | None = None,
         poll_timeout_s: float = 4.0,
         poll_interval_s: float = 0.3,
+        account_id: str | None = None,
     ) -> None:
+        self._account_id = account_id  # None is the main account
         self._tokens = token_manager
         self._scrip = scrip_master
         self._market = market_provider
@@ -353,6 +355,7 @@ class DhanExecutionProvider:
             (
                 await session.execute(
                     select(LiveOrderModel).where(
+                        LiveOrderModel.account_id == self._account_id,
                         LiveOrderModel.environment == env,
                         LiveOrderModel.executed_at >= now_ist - timedelta(days=7),
                     )
@@ -400,6 +403,7 @@ class DhanExecutionProvider:
         stmt = (
             select(LiveOrderModel.id)
             .where(
+                LiveOrderModel.account_id == self._account_id,
                 LiveOrderModel.environment == env,
                 LiveOrderModel.executed_at >= datetime.now(IST) - timedelta(days=7),
                 LiveOrderModel.status.not_in(tuple(FINAL_STATUSES)),
@@ -718,13 +722,13 @@ class DhanExecutionProvider:
             spec = get_instrument_spec(pcid.symbol, pcid.expiry or now_ist)
             if instr.lot_size is not None and instr.lot_size != spec.lot_size:
                 raise DhanBrokerError(
-                    f"Invalid lot_size={instr.lot_size} for {instr.contract_id} "
+                    f"Invalid lot_size={instr.lot_size} for {contract_name(instr.contract_id)} "
                     f"(expected {spec.lot_size})."
                 )
             mapped = self._scrip.to_dhan(instr.contract_id)
             if mapped is None:
                 raise DhanBrokerError(
-                    f"{instr.contract_id} is not in Dhan's instrument list for today."
+                    f"{contract_name(instr.contract_id)} is not in Dhan's instrument list for today."
                 )
             order_type = instr.order_type or req.order_type or "LIMIT"
             price, order_type = self._price_leg(req, instr, spec, env, quotes, order_type, is_exit)
@@ -775,7 +779,7 @@ class DhanExecutionProvider:
             if is_exit:
                 return snap(float(instr.entry_price or tick)), "MARKET"
             raise DhanBrokerError(
-                f"No live Dhan price for {instr.contract_id}. Enter a limit price yourself, or "
+                f"No live Dhan price for {contract_name(instr.contract_id)}. Enter a limit price yourself, or "
                 "wait until live prices are back."
             )
         best = quote.ask if instr.side == "BUY" else quote.bid
@@ -1017,7 +1021,7 @@ class DhanExecutionProvider:
         message = note
         if message is None and problems:
             message = "; ".join(
-                f"{f.side} {f.contract_id}: {f.status}"
+                f"{f.side} {contract_name(f.contract_id)}: {f.status}"
                 + (f" ({f.filled_qty}/{f.quantity} filled)" if f.filled_qty else "")
                 + (f" - {f.oms_error}" if f.oms_error else "")
                 for f in problems[:4]
@@ -1097,6 +1101,7 @@ class DhanExecutionProvider:
             quote = quotes.get(plan.instr.contract_id)
             live = quote is not None and quote.is_live
             return LiveOrderModel(
+                account_id=self._account_id,
                 strategy_id=strategy_id,
                 trading_mode=req.trading_mode,
                 environment=env,
@@ -1168,7 +1173,7 @@ class DhanExecutionProvider:
                         )
                         released.add((order_id, leg_name))
             except (DhanBrokerError, DhanAuthError) as exc:
-                why = f"{plan.instr.contract_id} was not exited: could not remove its stop ({exc})."
+                why = f"{contract_name(plan.instr.contract_id)} was not exited: could not remove its stop ({exc})."
                 if not rows:
                     raise DhanBrokerError(why) from exc
                 return finish(position, why)
@@ -1232,7 +1237,7 @@ class DhanExecutionProvider:
                 bad = next((r for r in leg_rows if r.status != "TRADED"), leg_rows[-1])
                 filled = sum(r.filled_qty for r in leg_rows)
                 note = (
-                    f"BUY {plan.instr.contract_id} did not fill completely ({bad.status}"
+                    f"BUY {contract_name(plan.instr.contract_id)} did not fill completely ({bad.status}"
                     f"{f', {bad.oms_error}' if bad.oms_error else ''}); SELL legs aborted for "
                     "margin safety."
                 )

@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.deps import (
+    get_account_hub,
     get_dhan_broker,
     get_eod_history,
     get_market_provider,
@@ -30,6 +31,7 @@ from app.api.deps import (
     get_watcher,
 )
 from app.api.v1 import (
+    accounts,
     alerts,
     analytics,
     automation,
@@ -57,7 +59,9 @@ from app.core.security import (
     verify_terminal_key,
 )
 from app.db.session import AsyncSessionLocal, engine, get_db_session
+from app.providers.dhan_broker import DhanExecutionProvider
 from app.schemas.domain import KillSwitchTriggerResponse
+from app.services.dhan_auth import DhanTokenManager
 from app.services.eod_history import load_index_closes
 from app.services.market_schedule import (
     IST,
@@ -71,7 +75,7 @@ from app.services.parquet_persistence import (
     save_parquet_dir_to_db,
 )
 from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
-from app.services.risk_guard import is_market_hours_ist
+from app.services.risk_guard import RiskGuardService, is_market_hours_ist
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -80,14 +84,17 @@ settings = get_settings()
 
 
 async def _mtm_circuit_breaker_loop() -> None:
-    """Enforce the daily loss limit on the real account, whatever mode the screen is in.
+    await _watch_losses(get_risk_guard(), get_dhan_broker(), get_token_manager())
+
+
+async def _watch_losses(
+    risk_guard: RiskGuardService, dhan_broker: DhanExecutionProvider, tokens: DhanTokenManager
+) -> None:
+    """Enforce the daily loss limit on one real account, whatever mode the screen is in.
 
     Runs every second with positions open and every five without. Also settles the status of
     live orders Dhan had not finished, and retries an emergency exit that did not get flat.
     """
-    risk_guard = get_risk_guard()
-    dhan_broker = get_dhan_broker()
-    tokens = get_token_manager()
     failures = 0
     next_reconcile = 0.0
     next_arm_check = 0.0
@@ -189,6 +196,7 @@ async def _watch_loop() -> None:
 
 
 def _tell_kill_switch(result: KillSwitchTriggerResponse) -> None:
+    get_account_hub().main_stopped(result)
     ending = "Everything is closed." if result.flat else " ".join(result.errors) or "Check the Dhan app now."
     # An exit that has to be retried reports again only when its outcome changes.
     get_notifier().notify(
@@ -269,6 +277,8 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             if settings.environment == "production":
                 risk_guard.daily_kill_switch_active = True
                 risk_guard.kill_switch_reason = "Startup PostgreSQL state unavailable; fail-safe engaged"
+        await get_account_hub().load()
+        get_account_hub().start(_watch_losses)
         risk_guard.on_kill = _tell_kill_switch
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
         auto_ingest_task = asyncio.create_task(_daily_auto_ingest_loop())
@@ -324,6 +334,8 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         auto_ingest_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await auto_ingest_task
+    if get_db_session not in app_instance.dependency_overrides:
+        await get_account_hub().close()
     for task in automation_tasks:
         task.cancel()
     await asyncio.gather(*automation_tasks, return_exceptions=True)
@@ -474,6 +486,7 @@ app.include_router(strategy_rules.router, prefix=settings.api_v1_prefix)
 app.include_router(backtest.router, prefix=settings.api_v1_prefix)
 app.include_router(charts.router, prefix=settings.api_v1_prefix)
 app.include_router(orders.router, prefix=settings.api_v1_prefix)
+app.include_router(accounts.router, prefix=settings.api_v1_prefix)
 app.include_router(strategies.router, prefix=settings.api_v1_prefix)
 app.include_router(simulator.router, prefix=settings.api_v1_prefix)
 app.include_router(broker.router, prefix=settings.api_v1_prefix)

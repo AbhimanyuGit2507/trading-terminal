@@ -31,6 +31,7 @@ import {
   updateStrategy,
 } from "@/lib/api/client";
 import type { StrategyLeg, StrategyResponse } from "@/lib/api/types";
+import { accountSizes, copyingAccounts } from "@/lib/accounts";
 import { formatInr, formatIstShort, formatPnl, formatShortExpiry } from "@/lib/format";
 import { normalizeEntryIv, quoteIvToDecimal } from "@/lib/quant";
 import {
@@ -39,6 +40,7 @@ import {
   STRATEGY_PRESETS,
 } from "@/lib/presets";
 import { useBackendStore } from "@/stores/backendStore";
+import { useAccountsStore } from "@/stores/accountsStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { CommitNumberInput } from "@/components/ui/CommitNumberInput";
@@ -55,7 +57,7 @@ import {
   legsToSquareOff,
 } from "@/lib/orders/book";
 import { NO_PRICE, isPriced, noPriceText, showPrice } from "@/lib/prices";
-import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
+import { getEffectiveLegs, paperModeFor, useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
 
 interface LegContextMenuState {
@@ -116,6 +118,7 @@ export function StrategyBuilderPanel() {
 
   const strategyId = useStrategyStore((s) => s.strategyId);
   const workspaceMode = useStrategyStore((s) => s.workspaceMode);
+  const feedStatus = useMarketStore((s) => s.feedStatus);
   const strategyName = useStrategyStore((s) => s.strategyName);
   const legs = useStrategyStore((s) => s.legs);
   const closedLegs = useStrategyStore((s) => s.closedLegs);
@@ -201,6 +204,10 @@ export function StrategyBuilderPanel() {
   const isRealBrokerMode =
     !isSim && (executionMode === "DHAN_SANDBOX" || executionMode === "DHAN_LIVE");
   const buttonMode = isSim ? "PAPER" : executionMode;
+  const copyTo = copyingAccounts(
+    useAccountsStore((s) => s.accounts),
+    isDhanMode(executionMode) && !isSim ? executionMode : paperModeFor(isSim ? "simulator" : "builder", feedStatus)
+  );
 
   const effectiveLegs = useMemo(
     () => getEffectiveLegs(legs, lotMultiplier),
@@ -707,6 +714,12 @@ export function StrategyBuilderPanel() {
           </button>
         </div>
       </div>
+
+      {copyTo.length > 0 && planCount > 0 && (
+        <p className="shrink-0 border-b border-slate-800 bg-blue-950/30 px-2 py-1 text-[11px] text-blue-200">
+          New trades are also placed in: {accountSizes(copyTo)}
+        </p>
+      )}
 
       {/* 2. Collapsible Ready-Made & Saved Presets Bar */}
       {presetsOpen && (

@@ -10,7 +10,8 @@ import {
   modifyDhanOrder,
   reconcileDhanOrders,
 } from "@/lib/api/client";
-import type { BrokerOrderRecord, BrokerPositionRecord, OrderAuditLog } from "@/lib/api/types";
+import { copiesText, hasCopyProblem } from "@/lib/accounts";
+import type { BrokerActionResponse, BrokerOrderRecord, BrokerPositionRecord, OrderAuditLog } from "@/lib/api/types";
 import { formatIstDateTime, formatSignedInr } from "@/lib/format";
 import { useRiskStore } from "@/stores/riskStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -98,14 +99,17 @@ export function OrdersDrawer() {
     }
   };
 
-  const changeOrder = async (action: () => Promise<{ message?: string | null }>) => {
+  const changeOrder = async (action: () => Promise<BrokerActionResponse>) => {
     setLoading(true);
     setBrokerError(null);
     setSyncNotice(null);
     try {
       const res = await action();
       await refreshBrokerData();
+      const others = copiesText(res.accounts);
       setSyncNotice(res.message || "Dhan accepted the change.");
+      if (hasCopyProblem(res.accounts)) setBrokerError(others);
+      else if (others) setSyncNotice(`Dhan accepted the change. ${others}`);
     } catch (err) {
       setBrokerError(err instanceof Error ? err.message : "Dhan refused the change");
       setLoading(false);
@@ -275,6 +279,7 @@ export function OrdersDrawer() {
                     <td className="px-2 py-1.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
                       {o.trading_mode}
                       {o.is_super_order ? " · SUPER" : ""}
+                      {o.account_name && <div className="text-blue-300">{o.account_name}</div>}
                     </td>
                     <td className="px-2 py-1.5 font-mono text-[11px] text-slate-800 dark:text-slate-200">
                       {o.contract_id}

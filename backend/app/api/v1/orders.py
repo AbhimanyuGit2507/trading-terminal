@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_dhan_broker, get_execution_provider, get_notifier
+from app.api.deps import get_account_hub, get_dhan_broker, get_execution_provider, get_notifier
 from app.core.contracts import contract_name
 from app.db.models import LiveOrderModel, VirtualOrderModel
 from app.db.session import get_db_session
@@ -22,6 +22,7 @@ from app.schemas.domain import (
     ExecutionResultSchema,
     OrderAuditLogSchema,
 )
+from app.services.accounts import AccountHub
 from app.services.dhan_auth import DhanAuthError
 from app.services.discipline_guard import DisciplineError
 from app.services.notifier import Notifier
@@ -48,6 +49,7 @@ async def execute_orders(
     session: AsyncSession = Depends(get_db_session),
     broker: ExecutionProvider = Depends(get_execution_provider),
     notifier: Notifier = Depends(get_notifier),
+    hub: AccountHub = Depends(get_account_hub),
 ) -> ExecutionResultSchema:
     if req.idempotency_key is not None and req.idempotency_key != x_idempotency_key:
         raise HTTPException(
@@ -56,7 +58,7 @@ async def execute_orders(
         )
 
     try:
-        result = await broker.execute_orders(session, req, x_idempotency_key)
+        result = await hub.execute(session, req, x_idempotency_key, broker)
         _tell_problems(notifier, result)
         return result
     except DisciplineError as exc:
@@ -77,6 +79,7 @@ async def get_order_batch(
     idempotency_key: UUID,
     session: AsyncSession = Depends(get_db_session),
     dhan_broker: DhanExecutionProvider = Depends(get_dhan_broker),
+    hub: AccountHub = Depends(get_account_hub),
 ) -> ExecutionResultSchema:
     """Where every leg sent under one key stands now. 404 means the server never received it."""
     virtual = (
@@ -85,10 +88,13 @@ async def get_order_batch(
         )
     ).scalar_one_or_none()
     if virtual is not None and "cached_result" in virtual.metadata_json:
-        return ExecutionResultSchema.model_validate(virtual.metadata_json["cached_result"])
+        paper = ExecutionResultSchema.model_validate(virtual.metadata_json["cached_result"])
+        paper.accounts = await hub.report(idempotency_key, paper)
+        return paper
     result = await dhan_broker.batch_status(session, idempotency_key)
     if result is None:
         raise HTTPException(status_code=404, detail="No order was received under this key.")
+    result.accounts = await hub.report(idempotency_key, result)
     return result
 
 
@@ -99,6 +105,7 @@ async def list_orders(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=10000),
     session: AsyncSession = Depends(get_db_session),
+    hub: AccountHub = Depends(get_account_hub),
 ) -> list[OrderAuditLogSchema]:
     logs: list[OrderAuditLogSchema] = []
 
@@ -117,4 +124,8 @@ async def list_orders(
         logs.extend(OrderAuditLogSchema.model_validate(r, from_attributes=True) for r in l_rows)
 
     logs.sort(key=lambda item: item.created_at, reverse=True)
+    for log in logs:
+        if log.account_id is not None:
+            account = hub.accounts.get(log.account_id)
+            log.account_name = account.name if account is not None else "Removed account"
     return logs[offset : offset + limit]

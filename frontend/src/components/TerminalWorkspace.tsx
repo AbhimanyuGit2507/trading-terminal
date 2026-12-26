@@ -2,6 +2,7 @@
 
 import { PanelLeftOpen } from "lucide-react";
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef } from "react";
+import { AccountsPanel } from "@/components/accounts/AccountsPanel";
 import { AutomationPanel } from "@/components/automation/AutomationPanel";
 import { BacktestPanel } from "@/components/backtest/BacktestPanel";
 import { StrategyBuilderPanel } from "@/components/builder/StrategyBuilderPanel";
@@ -33,6 +34,7 @@ import { MarketStreamClient } from "@/lib/api/wsClient";
 import { restorePage } from "@/lib/navigation";
 import { keepWorkspacesSaved, restoreWorkspaces } from "@/lib/workspaceStorage";
 import { useBackendStore } from "@/stores/backendStore";
+import { useAccountsStore } from "@/stores/accountsStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -162,6 +164,7 @@ export function TerminalWorkspace() {
 
     void risk.loadRiskState();
     void risk.loadEgressIp();
+    void useAccountsStore.getState().load();
     void useMarketStore.getState().loadMarketSchedule();
     void getDhanStatus()
       .then((st) => {
@@ -355,6 +358,12 @@ export function TerminalWorkspace() {
         {navMode === "journal" && (
           <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
             <JournalPanel />
+          </div>
+        )}
+
+        {navMode === "accounts" && (
+          <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
+            {backendPhase === "ready" && <AccountsPanel />}
           </div>
         )}
 

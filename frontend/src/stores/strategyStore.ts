@@ -10,6 +10,7 @@ import {
   updateStrategy,
   wasRefused,
 } from "@/lib/api/client";
+import { copiesText, copyingAccounts, hasCopyProblem } from "@/lib/accounts";
 import type {
   ClosedLegRecord,
   ExecutionResult,
@@ -44,6 +45,7 @@ import {
 } from "@/lib/orders/book";
 import { isPriced, noPriceText } from "@/lib/prices";
 import { quoteIvToDecimal } from "@/lib/quant";
+import { useAccountsStore } from "./accountsStore";
 import { useMarketStore } from "./marketStore";
 import { useRiskStore } from "./riskStore";
 
@@ -56,6 +58,12 @@ export interface OrderOutcome {
   ok: boolean;
   pending: boolean;
   message: string;
+  /** Another account did not do what this one did. Your own order is not affected. */
+  copyProblem?: boolean;
+}
+
+function toneOf(res: OrderOutcome): NoticeTone {
+  return res.copyProblem ? "err" : res.pending ? "info" : res.ok ? "ok" : "err";
 }
 
 export interface PlaceOptions {
@@ -197,9 +205,13 @@ let guardRetryAt = 0;
 let targetFired = false; // the profit target started an exit that is not finished yet
 let isSyncing = false;
 
+/** Paper trades fill at live prices, or count as practice on recorded ones while there are none. */
+export function paperModeFor(workspaceMode: "builder" | "simulator", feedStatus: string): TradingMode {
+  return workspaceMode === "builder" && feedStatus === "LIVE_DHAN" ? "PAPER_LIVE" : "SIMULATOR";
+}
+
 function paperMode(workspaceMode: "builder" | "simulator"): TradingMode {
-  if (workspaceMode === "simulator") return "SIMULATOR";
-  return useMarketStore.getState().feedStatus === "LIVE_DHAN" ? "PAPER_LIVE" : "SIMULATOR";
+  return paperModeFor(workspaceMode, useMarketStore.getState().feedStatus);
 }
 
 /** In replay, quotes must be read at the replay time, never at today's price. */
@@ -351,6 +363,16 @@ function rearmGuards(mode: "builder" | "simulator"): void {
 }
 
 function settleBatch(key: string, action: "OPEN" | "EXIT", result: ExecutionResult): OrderOutcome {
+  const outcome = settleOwn(key, action, result);
+  if (!result.accounts?.length) return outcome;
+  return {
+    ...outcome,
+    message: `${outcome.message.replace(/\.$/, "")}. ${copiesText(result.accounts)}`,
+    copyProblem: hasCopyProblem(result.accounts),
+  };
+}
+
+function settleOwn(key: string, action: "OPEN" | "EXIT", result: ExecutionResult): OrderOutcome {
   let change: BookChange | null = null;
   const where = changeBook(key, (book) => {
     change = applyResult(book, key, result);
@@ -878,6 +900,7 @@ export const useStrategyStore = create<StrategyState>()(
         return { ok: false, pending: false, message };
       }
       const dhan = isDhanMode(mode);
+      const copyTo = copyingAccounts(useAccountsStore.getState().accounts, mode);
       set({
         isExecuting: true,
         legs: getEffectiveLegs(state.legs, state.lotMultiplier),
@@ -891,6 +914,7 @@ export const useStrategyStore = create<StrategyState>()(
           (legs) => ({
             strategy_id: get().strategyId,
             trading_mode: mode,
+            account_ids: copyTo.map((a) => a.id),
             action: "OPEN_LEGS",
             product_type: risk.productType,
             order_type: dhan ? risk.orderType : "MARKET",
@@ -921,7 +945,7 @@ export const useStrategyStore = create<StrategyState>()(
             }),
           })
         );
-        get().setLastExecutionNotice(res.message, res.pending ? "info" : res.ok ? "ok" : "err");
+        get().setLastExecutionNotice(res.message, toneOf(res));
         return res;
       } finally {
         set({ isExecuting: false });
@@ -940,7 +964,7 @@ export const useStrategyStore = create<StrategyState>()(
         const mode: TradingMode =
           start.workspaceMode === "simulator"
             ? "SIMULATOR"
-            : isDhanMode(leg.placed_mode)
+            : isDhanMode(leg.placed_mode) || leg.placed_mode === "PAPER_LIVE"
               ? (leg.placed_mode as TradingMode)
               : paperMode(start.workspaceMode);
         const group = groups.get(mode) ?? new Map<string, number>();
@@ -981,10 +1005,11 @@ export const useStrategyStore = create<StrategyState>()(
       const res: OrderOutcome = {
         ok: outcomes.every((o) => o.ok),
         pending: outcomes.some((o) => o.pending),
+        copyProblem: outcomes.some((o) => o.copyProblem),
         message:
           (opts?.reason ? `${opts.reason}: ` : "") + outcomes.map((o) => o.message).join(" · "),
       };
-      get().setLastExecutionNotice(res.message, res.pending ? "info" : res.ok ? "ok" : "err");
+      get().setLastExecutionNotice(res.message, toneOf(res));
       return res;
     },
 
@@ -1010,7 +1035,7 @@ export const useStrategyStore = create<StrategyState>()(
             const action = ws.legs.find((l) => l.pending_key === key)?.pending_action ?? "OPEN";
             try {
               const res = settleBatch(key, action, await getOrderBatch(key));
-              if (!res.pending) get().setLastExecutionNotice(res.message, res.ok ? "ok" : "err");
+              if (!res.pending) get().setLastExecutionNotice(res.message, toneOf(res));
             } catch (err) {
               if (!(err instanceof ApiError) || err.status !== 404) continue;
               const since = missingSince.get(key) ?? Date.now();

@@ -58,8 +58,9 @@ def _compute_realized_delta(
 class VirtualSimulatorBroker:
     """Simulated ExecutionProvider backed by PostgreSQL virtual_orders ledger."""
 
-    def __init__(self, market_provider: MarketDataProvider) -> None:
+    def __init__(self, market_provider: MarketDataProvider, account_id: str | None = None) -> None:
         self._market = market_provider
+        self._account_id = account_id  # None is the main account
 
     async def execute_orders(
         self,
@@ -141,6 +142,7 @@ class VirtualSimulatorBroker:
                     else uuid.uuid5(idempotency_key, f"leg:{leg_idx}:parent")
                 )
                 parent_row = VirtualOrderModel(
+                    account_id=self._account_id,
                     strategy_id=req.strategy_id,
                     idempotency_key=parent_key,
                     parent_order_id=req.parent_order_id,
@@ -190,6 +192,7 @@ class VirtualSimulatorBroker:
                     slice_qty = slice_lots * lot_size
                     child_key = uuid.uuid5(idempotency_key, f"leg:{leg_idx}:slice:{s_idx}")
                     child_row = VirtualOrderModel(
+                        account_id=self._account_id,
                         strategy_id=req.strategy_id,
                         idempotency_key=child_key,
                         parent_order_id=parent_row.id,
@@ -238,6 +241,7 @@ class VirtualSimulatorBroker:
                     else uuid.uuid5(idempotency_key, f"leg:{leg_idx}:single")
                 )
                 order_row = VirtualOrderModel(
+                    account_id=self._account_id,
                     strategy_id=req.strategy_id,
                     idempotency_key=row_key,
                     parent_order_id=req.parent_order_id,

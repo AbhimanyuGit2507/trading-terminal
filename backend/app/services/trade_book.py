@@ -348,6 +348,7 @@ class TradeBook:
         rows = (
             await session.scalars(
                 select(VirtualOrderModel).where(
+                    VirtualOrderModel.account_id.is_(None),
                     VirtualOrderModel.trading_mode == "PAPER_LIVE",
                     VirtualOrderModel.slice_index == 0,  # one row per order, not its slices
                     VirtualOrderModel.status == "FILLED",

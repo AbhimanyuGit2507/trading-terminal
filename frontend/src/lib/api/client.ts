@@ -1,6 +1,8 @@
 import { clearTerminalKey, getTerminalKey } from "@/lib/auth";
 import { logUiEvent } from "@/lib/devLogger";
 import type {
+  AccountCopy,
+  AccountPositions,
   AlertItem,
   AlertSettings,
   Approval,
@@ -8,6 +10,8 @@ import type {
   BacktestRunRequest,
   BacktestRunResponse,
   BatchOrderRequest,
+  BrokerAccount,
+  BrokerAccountUpdate,
   BrokerActionResponse,
   BrokerOrderRecord,
   BrokerPositionRecord,
@@ -84,6 +88,15 @@ export function wasRefused(err: unknown): boolean {
   return err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 409;
 }
 
+/** The server's own sentence, or what is wrong with each value it could not accept. */
+export function detailText(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail) && detail.every((d) => typeof d?.msg === "string")) {
+    return detail.map((d) => `${d.msg.replace(/^(Input|Value error,) ?/, "This value ").replace(/\.$/, "")}.`).join(" ");
+  }
+  return JSON.stringify(detail);
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const started = typeof performance !== "undefined" ? performance.now() : 0;
   const termKey = getTerminalKey();
@@ -121,7 +134,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     try {
       const errBody = await res.json();
       if (errBody?.detail) {
-        message = typeof errBody.detail === "string" ? errBody.detail : JSON.stringify(errBody.detail);
+        message = detailText(errBody.detail);
       }
     } catch {
       // ignore non-json body
@@ -653,4 +666,55 @@ export function createPriceAlert(alert: Pick<PriceAlert, "contract_ids" | "direc
 
 export function deletePriceAlert(id: string): Promise<void> {
   return apiFetch(`/api/v1/alerts/prices/${id}`, { method: "DELETE" });
+}
+
+export function listAccounts(): Promise<BrokerAccount[]> {
+  return apiFetch("/api/v1/accounts");
+}
+
+export function addAccount(req: { name: string; lot_multiplier: number }): Promise<BrokerAccount> {
+  return apiFetch("/api/v1/accounts", { method: "POST", body: JSON.stringify(req) });
+}
+
+export function updateAccount(id: string, change: Partial<BrokerAccountUpdate>): Promise<BrokerAccount> {
+  return apiFetch(`/api/v1/accounts/${id}`, { method: "PATCH", body: JSON.stringify(change) });
+}
+
+export function removeAccount(id: string): Promise<void> {
+  return apiFetch(`/api/v1/accounts/${id}`, { method: "DELETE" });
+}
+
+export function saveAccountToken(id: string, req: DhanTokenSaveRequest): Promise<BrokerAccount> {
+  return apiFetch(`/api/v1/accounts/${id}/token`, { method: "POST", body: JSON.stringify(req) });
+}
+
+export function generateAccountTotp(id: string, req: DhanTotpGenerateRequest): Promise<BrokerAccount> {
+  return apiFetch(`/api/v1/accounts/${id}/generate-totp`, { method: "POST", body: JSON.stringify(req) });
+}
+
+export function renewAllTokens(): Promise<{ accounts: AccountCopy[] }> {
+  return apiFetch("/api/v1/accounts/renew-tokens", { method: "POST" });
+}
+
+export function getAccountFunds(id: string): Promise<FundLimitResponse> {
+  return apiFetch(`/api/v1/accounts/${id}/funds`);
+}
+
+export function getAccountPositions(id: string, live: boolean): Promise<AccountPositions> {
+  return apiFetch(`/api/v1/accounts/${id}/positions?live=${live}`);
+}
+
+export function closeAccountTrades(id: string, live: boolean): Promise<AccountCopy> {
+  return apiFetch(`/api/v1/accounts/${id}/close?live=${live}`, { method: "POST" });
+}
+
+export function stopAccount(id: string): Promise<AccountCopy> {
+  return apiFetch(`/api/v1/accounts/${id}/stop`, { method: "POST" });
+}
+
+export function unlockAccount(id: string): Promise<BrokerAccount> {
+  return apiFetch(`/api/v1/accounts/${id}/unlock`, {
+    method: "POST",
+    body: JSON.stringify({ confirmation_text: "UNLOCK" }),
+  });
 }
