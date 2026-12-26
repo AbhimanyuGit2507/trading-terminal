@@ -143,7 +143,9 @@ describe("Presets and Multi-Expiry Zustand Store", () => {
 
   it("says why there are no live prices, and stays quiet when there are", () => {
     const at = { asOf: "2026-12-24T15:29:00+05:30", replay: false, symbol: "NIFTY" };
-    expect(priceNotice({ ...at, feed: "LIVE_DHAN", hasPrices: true })).toBeNull();
+    const minutesLater = (n: number) => Date.parse(at.asOf) + n * 60_000;
+    expect(priceNotice({ ...at, feed: "LIVE_DHAN", hasPrices: true, now: minutesLater(1) })).toBeNull();
+    expect(priceNotice({ ...at, feed: "LIVE_DHAN", hasPrices: true, now: minutesLater(600) })?.title).toContain("Not live");
     expect(priceNotice({ ...at, feed: "DISCONNECTED", hasPrices: false })).toMatchObject({
       title: "No market prices right now.", action: "dhan", detail: "Dhan is not connected, so there are no live prices.",
     });

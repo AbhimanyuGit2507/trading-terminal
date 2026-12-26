@@ -30,7 +30,7 @@ from app.core.contracts import parse_contract_id
 from app.quant.mock_chain import MockChainData
 from app.quant.option_rows import SideQuote, chain_quotes, forward_from_prices, option_row
 from app.schemas.domain import IndexSymbol, LegQuoteSchema, OptionChainRowSchema, WsTickFrameSchema
-from app.services.historical_ingestor import recorded_bars, recorded_days_sql
+from app.services.historical_ingestor import one_version, recorded_bars, recorded_days_sql
 
 
 @dataclass(slots=True)
@@ -79,7 +79,7 @@ class ParquetHistoricalProvider:
 
         session_open = datetime(bar_date.year, bar_date.month, bar_date.day, 9, 15, 0)
         session_last = datetime(bar_date.year, bar_date.month, bar_date.day, 15, 29, 0)
-        with duckdb.connect(":memory:") as con:
+        with one_version(part_path) as part_path, duckdb.connect(":memory:") as con:
             con.execute("SET memory_limit='96MB'; SET threads=1;")
             rows = con.execute(
                 f"""
@@ -122,9 +122,9 @@ class ParquetHistoricalProvider:
         cached = self._days_by_file.get(path)
         if cached is not None and cached[0] == mtime_ns:
             return cached[1]
-        with duckdb.connect(":memory:") as con:
+        with one_version(path) as pinned, duckdb.connect(":memory:") as con:
             con.execute("SET memory_limit='96MB'; SET threads=1;")
-            days = sorted(row[0] for row in con.execute(recorded_days_sql(con, path)).fetchall())
+            days = sorted(row[0] for row in con.execute(recorded_days_sql(con, pinned)).fetchall())
         self._days_by_file[path] = (mtime_ns, days)
         return days
 

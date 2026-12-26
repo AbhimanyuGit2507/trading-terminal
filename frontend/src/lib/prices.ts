@@ -47,6 +47,8 @@ export function whyNotLive(feed: FeedStatus): string {
   }
 }
 
+const OLD_AFTER_MS = 15 * 60_000;
+
 /** What to tell the user about the prices on screen, or null when they are live. */
 export function priceNotice(s: {
   feed: FeedStatus;
@@ -54,6 +56,7 @@ export function priceNotice(s: {
   asOf: string;
   replay: boolean;
   symbol: string;
+  now?: number;
 }): PriceNotice | null {
   if (s.replay) {
     if (s.hasPrices) return null;
@@ -68,7 +71,15 @@ export function priceNotice(s: {
   if (!s.hasPrices) {
     return { tone: "warn", title: "No market prices right now.", detail: whyNotLive(s.feed), action };
   }
-  if (s.feed === "LIVE_DHAN") return null;
+  if (s.feed === "LIVE_DHAN") {
+    if ((s.now ?? Date.now()) - Date.parse(s.asOf) < OLD_AFTER_MS) return null;
+    return {
+      tone: "info",
+      title: `Prices from ${formatIstShort(s.asOf)}. Not live.`,
+      detail: "Dhan is connected. New prices appear here once the market is open and Dhan sends them.",
+      action: null,
+    };
+  }
   return {
     tone: "info",
     title:

@@ -12,7 +12,8 @@ import threading
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -93,6 +94,20 @@ def chunk_date_windows(
 
 
 _PARTITION_WRITE_LOCK = threading.Lock()
+
+
+@contextmanager
+def one_version(path: Path) -> Iterator[Path]:
+    """The file as it is now, also if a download replaces it meanwhile.
+
+    DuckDB opens a file more than once, so a replacement half way would mix two versions.
+    """
+    pinned = path.with_name(f"{path.name}.{uuid.uuid4().hex}.reading")
+    os.link(path, pinned)
+    try:
+        yield pinned
+    finally:
+        pinned.unlink(missing_ok=True)
 
 
 def with_source_column(con: duckdb.DuckDBPyConnection, path: Path) -> str:
