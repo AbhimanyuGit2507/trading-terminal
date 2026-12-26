@@ -45,14 +45,12 @@ from app.services.condor import (
 from app.services.eod_history import EOD_FIRST_DAY, EodHistoryService, load_index_closes
 from app.services.market_schedule import get_market_schedule
 from app.services.paper_engine import chain_prices, previous_trading_day, trading_days_between
+from app.services.strategy_lab import heavy_work
 
 router = APIRouter(prefix="/automation", tags=["automation"])
 
 _LOG_LINES = 60
 
-# Reading years of prices takes memory the small server shares with the live terminal,
-# so these jobs wait for each other.
-_one_at_a_time = asyncio.Lock()
 
 
 @router.get("/history", response_model=EodHistoryStatusSchema)
@@ -87,7 +85,7 @@ async def condor_test(
     req: CondorTestRequest, history: EodHistoryService = Depends(get_eod_history)
 ) -> CondorTestResponse:
     try:
-        async with _one_at_a_time:
+        async with heavy_work:
             return await asyncio.to_thread(
                 run_condor_test, history.parquet_dir, req.rule, req.from_date, req.to_date
             )
@@ -112,7 +110,7 @@ async def sell_check(
     stored = await asyncio.to_thread(load_index_closes, history.parquet_dir)
     if not stored:
         raise HTTPException(status_code=404, detail="No daily NSE prices are stored yet.")
-    async with _one_at_a_time:
+    async with heavy_work:
         edges = await asyncio.to_thread(_edges, str(history.parquet_dir), stored[-1][0])
     if not edges:
         raise HTTPException(status_code=404, detail="Not enough daily prices are stored yet.")

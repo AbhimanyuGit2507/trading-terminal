@@ -1,9 +1,10 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Download, Pause, Play, RefreshCw, Trash2, XCircle } from "lucide-react";
+import { Download, Pause, Play, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { EdgeChart, ProfitChart } from "@/components/automation/charts";
-import { BUTTON, CARD, errorText, Fact, money, Problem, TH } from "@/components/ui/panel";
+import { MyStrategies } from "@/components/strategies/MyStrategies";
+import { BUTTON, CARD, errorText, Fact, money, Problem, TH, VerdictBox } from "@/components/ui/panel";
 import {
   deletePaperRule,
   downloadNseHistory,
@@ -15,29 +16,10 @@ import {
   startPaperRule,
 } from "@/lib/api/client";
 import type { CondorRule, CondorTestResponse, EodHistoryStatus, PaperRule, SellCheck } from "@/lib/api/types";
-import { DEFAULT_RULE, describeRule, PAPER_DAYS_NEEDED, sellVerdict, testVerdict, type Verdict } from "@/lib/automation";
+import { DEFAULT_RULE, describeRule, PAPER_DAYS_NEEDED, sellVerdict, testVerdict } from "@/lib/automation";
 import { formatInr, formatIstDateTime, formatIstShort, formatShortExpiry, formatSignedInr } from "@/lib/format";
 
 const REFRESH_MS = 60_000;
-
-const VERDICT_STYLE = {
-  good: { box: "border-emerald-500/40 bg-emerald-950/40", icon: <CheckCircle2 className="h-5 w-5 text-emerald-400" /> },
-  caution: { box: "border-amber-500/40 bg-amber-950/40", icon: <AlertTriangle className="h-5 w-5 text-amber-400" /> },
-  bad: { box: "border-rose-500/40 bg-rose-950/40", icon: <XCircle className="h-5 w-5 text-rose-400" /> },
-};
-
-function VerdictBox({ verdict }: { verdict: Verdict }) {
-  const style = VERDICT_STYLE[verdict.tone];
-  return (
-    <div className={`flex gap-2.5 rounded-lg border p-3 ${style.box}`}>
-      <span className="shrink-0">{style.icon}</span>
-      <div>
-        <div className="text-sm font-bold text-slate-100">{verdict.title}</div>
-        <p className="mt-0.5 text-xs leading-relaxed text-slate-300">{verdict.detail}</p>
-      </div>
-    </div>
-  );
-}
 
 export function AutomationPanel() {
   const [history, setHistory] = useState<EodHistoryStatus | null>(null);
@@ -72,11 +54,12 @@ export function AutomationPanel() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-3">
+      <MyStrategies />
       <div className={`${CARD} flex flex-wrap items-center justify-between gap-3`}>
         <div className="min-w-0 flex-1 basis-72">
-          <h2 className="text-sm font-bold text-slate-100">Automation</h2>
+          <h2 className="text-sm font-bold text-slate-100">Weekly condor on NSE closing prices</h2>
           <p className="mt-0.5 text-xs text-slate-400">
-            Test and practise only. Nothing on this page can place a real order.
+            A separate test with free daily prices since 2021. Nothing on this page can place a real order.
           </p>
           <p className="mt-1 text-xs text-slate-300">
             {history === null

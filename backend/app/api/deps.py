@@ -18,6 +18,7 @@ from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
 from app.services.discipline_guard import DisciplineGuard
 from app.services.eod_history import EOD_SYMBOL, EodHistoryService
+from app.services.live_strategies import StrategyRunner
 from app.services.notifier import Notifier
 from app.services.paper_engine import PaperEngine
 from app.services.parquet_persistence import save_parquet_dir_to_db
@@ -141,6 +142,16 @@ def get_eod_history() -> EodHistoryService:
             await save_parquet_dir_to_db(session, parquet_dir, symbol_filter=EOD_SYMBOL)
 
     return EodHistoryService(parquet_dir, back_up)
+
+
+@lru_cache
+def get_strategy_runner() -> StrategyRunner:
+    return StrategyRunner(
+        AsyncSessionLocal,
+        get_market_provider(),
+        get_settings().parquet_data_dir,
+        tell=lambda message: get_notifier().notify("PAPER", message),
+    )
 
 
 @lru_cache

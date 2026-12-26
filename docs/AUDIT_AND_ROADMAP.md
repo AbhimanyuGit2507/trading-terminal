@@ -9,15 +9,16 @@ Scores out of 10, by judgement, against that goal.
 | Area | Before | Now | What still holds it back |
 |---|---|---|---|
 | Strategy builder and simulator | 6 | 8 | Far expiries use estimated prices until real history is downloaded |
-| Backtester | 4 | 8 | No range breakout or parameter comparison |
+| Backtester | 4 | 8.5 | Only as good as the minute prices downloaded so far |
 | Live Dhan orders | 3 | 6.5 | Not yet proven on a real account |
 | Safety (loss limit, kill switch, stops) | 3 | 7 | Works only while the server is awake |
 | Status and error messages | 4 | 8 | |
-| Phone use | 2 | 6.5 | Works, but many controls are small |
+| Phone use | 2 | 7 | Works, but the Builder is still dense |
+| Ease of use | 3 | 7.5 | Home page, ready strategies and plain verdicts are in. Dad has not tried them yet |
 | Learning from your own trades | 0 | 7 | Dhan's real history format not yet seen |
 | Hosting | 3 | 3 | Free Render plan, see below |
-| Automation | 0 | 5 | Testing and paper trading work; no live orders on purpose |
-| **Overall** | **4** | **7** | The first live test, hosting, and the gaps in [COMPETITION.md](COMPETITION.md) |
+| Automation | 0 | 6 | Any tested strategy can run on paper, not yet seen on a live market day; no live orders on purpose |
+| **Overall** | **4** | **7.5** | The first live test, hosting, and the gaps in [COMPETITION.md](COMPETITION.md) |
 
 ## Before real money
 
@@ -54,7 +55,15 @@ Not yet proven: Dhan's real trade history (built from its documentation) and a r
 
 ## Automation: what is built
 
-The Automation tab has three parts. None of them can place an order.
+None of this can place an order.
+
+- **My strategies.** Any strategy from the Backtest page can be saved and run on paper on live Dhan prices. The same engine runs the test and the paper trading, so both follow the same rules. It looks at prices about every 20 seconds, survives a server restart, buys at the ask and sells at the bid, never guesses a missing price, and notes every decision. "Does paper match the test?" compares the days it traded.
+- **Compare settings.** Up to 24 variations, judged on the first 70% of the dates and checked on the rest.
+- **Test together.** Adds up several strategies by day and shows whether they lose on the same days.
+
+What the ready strategies did on five years of real prices is in [STRATEGY_STUDY.md](STRATEGY_STUDY.md).
+
+The weekly condor has its own three parts:
 
 - **Is it worth selling?** Compares what NIFTY options charge for movement with how much NIFTY really moved over the last 20 days.
 - **Condor test.** Every weekly expiry since 2021, on NSE's free daily files (all strikes, plus India VIX). Dhan's minute history only holds strikes near the money, too narrow for the hedges.
@@ -76,6 +85,8 @@ Limits: stops are checked once a day at the close, not during the day. Today's l
 ## Automation design
 
 **One rule format.** Use the backtester's rule (`BacktestRunRequest`: entry time, strikes, stops, re-entry, wait-and-trade) for live automation too, so what was tested is what trades.
+
+The first half is built: paper trading already uses this format and engine. Live orders are not.
 
 **The engine runs on the server**, never in the browser, on a paid always-on plan. Each minute it reads live prices, works out what the rule wants, and sends orders through the existing `DhanBroker`, so every limit, the kill switch and duplicate protection apply.
 

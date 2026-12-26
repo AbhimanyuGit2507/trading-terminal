@@ -688,13 +688,31 @@ class IngestJobStatusResponse(BaseModel):
     available_dates: list[date] = Field(default_factory=list)
 
 
+_HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+class BreakoutRule(BaseModel):
+    """Enter when a price leaves the range it kept from the strategy's entry time until `range_until`."""
+
+    # INDEX: the index decides and strikes are picked at the breakout.
+    # PREMIUM: strikes are picked at the entry time and each leg waits for its own premium.
+    watch: Literal["INDEX", "PREMIUM"] = "INDEX"
+    range_until: str = Field(default="09:45", pattern=_HHMM)
+    last_entry: str = Field(default="14:00", pattern=_HHMM)
+    buffer_pct: float = Field(default=0.0, ge=0.0, le=20.0)  # how far beyond the range counts
+    stop_at: Literal["NONE", "MIDDLE", "OTHER_SIDE"] = "NONE"
+    target_x: float | None = Field(default=None, gt=0.0, le=20.0)  # INDEX only, in range heights
+    max_trades: int = Field(default=1, ge=1, le=5)  # INDEX only, per day
+
+
 class BacktestLegRule(BaseModel):
     option_type: Literal["CE", "PE"]
     side: OptionSide
     lots: int = Field(default=1, ge=1, le=500)
-    strike_selection: Literal["ATM_OFFSET", "PREMIUM", "DELTA"] = "ATM_OFFSET"
+    strike_selection: Literal["ATM_OFFSET", "PREMIUM", "DELTA", "STRADDLE_WIDTH"] = "ATM_OFFSET"
     strike_offset: int = 0  # multiples of strike_step (e.g. +2 = ATM + 2*step)
-    target_value: float = 0.0  # premium or abs delta if strike_selection != ATM_OFFSET
+    # Premium, abs delta, or how many ATM straddle premiums out of the money.
+    target_value: float = 0.0
     stop_loss_pct: float | None = Field(default=None, gt=0.0, le=500.0)
     target_pct: float | None = Field(default=None, gt=0.0, le=500.0)
     trail_sl_pct: float | None = Field(default=None, gt=0.0, le=500.0)
@@ -703,6 +721,9 @@ class BacktestLegRule(BaseModel):
     # After a stop: COST waits for the original entry price, ASAP enters at once on a new strike.
     reentry: Literal["NONE", "COST", "ASAP"] = "NONE"
     max_reentries: int = Field(default=1, ge=1, le=10)
+    # With a breakout: which side this leg trades. For PREMIUM breakouts BOTH means the natural
+    # side, above the range for a buyer and below it for a seller.
+    when: Literal["BOTH", "UP", "DOWN"] = "BOTH"
 
 
 class BacktestRunRequest(BaseModel):
@@ -724,6 +745,10 @@ class BacktestRunRequest(BaseModel):
     move_sl_to_cost: bool = False  # after one leg's stop is hit, the other stops move to entry
     lock_profit_trigger_inr: float | None = Field(default=None, gt=0.0)
     lock_profit_floor_inr: float = Field(default=0.0, ge=0.0)
+    # For every further `step` of profit, raise the locked amount by `raise`.
+    lock_profit_step_inr: float | None = Field(default=None, gt=0.0)
+    lock_profit_raise_inr: float = Field(default=0.0, ge=0.0)
+    breakout: BreakoutRule | None = None
     allow_modelled: bool = False  # also test days that only have estimated prices
     # India VIX at the previous day's close, so the filter never knows the future.
     vix_min: float | None = Field(default=None, ge=0.0, le=200.0)
@@ -777,8 +802,72 @@ class BacktestRunResponse(BaseModel):
     days_tested: int = 0
     skipped_days: dict[str, int] = Field(default_factory=dict)  # reason -> number of days
     filtered_days: int = 0  # left out by the VIX and gap filters
+    worse_fills_pnl: float | None = None  # the same test with 1% more slippage on every fill
     warnings: list[str] = Field(default_factory=list)
     trades: list[BacktestTradeRecord]
+
+
+VaryField = Literal[
+    "entry_time", "exit_time", "range_until", "breakout_stop", "buffer_pct", "stop_loss_pct", "target_pct",
+    "strike_shift", "days_to_expiry", "overall_sl_inr", "overall_target_inr", "vix_max", "slippage_pct",
+]
+
+
+class Variation(BaseModel):
+    field: VaryField
+    values: list[float | str | None] = Field(min_length=1, max_length=12)  # None = off
+
+
+class CompareRequest(BaseModel):
+    base: BacktestRunRequest
+    vary: list[Variation] = Field(min_length=1, max_length=2)
+
+
+class PeriodStats(BaseModel):
+    trades: int
+    net_pnl: float
+    win_rate_pct: float
+    max_drawdown: float
+
+
+class CompareVariant(BaseModel):
+    values: list[float | str | None]  # one for each field that was varied
+    is_yours: bool  # the settings you started from
+    earlier: PeriodStats
+    later: PeriodStats  # dates not used to choose
+
+
+class CompareResponse(BaseModel):
+    fields: list[VaryField]
+    later_from: date | None  # None when nothing traded
+    variants: list[CompareVariant]
+    best_earlier: int | None  # index into variants
+    best_earlier_later_rank: int | None  # 1 = also the best on the later dates
+
+
+class NamedRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    request: BacktestRunRequest
+
+
+class TogetherRequest(BaseModel):
+    strategies: list[NamedRequest] = Field(min_length=2, max_length=8)
+    from_date: date
+    to_date: date
+
+
+class TogetherMember(BaseModel):
+    name: str
+    stats: PeriodStats
+    estimated_capital: float
+
+
+class TogetherResponse(BaseModel):
+    members: list[TogetherMember]
+    combined: PeriodStats  # counted by day: trades is the number of days with a result
+    # How much the daily results move alike: 1 = the same, 0 = unrelated, -1 = opposite.
+    likeness: list[list[float | None]]
+    equity_curve: list[BacktestEquityPoint]
 
 
 class RollingStraddlePoint(BaseModel):
@@ -1008,10 +1097,65 @@ class PaperRuleUpdate(BaseModel):
     active: bool
 
 
+class StrategyRuleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    request: BacktestRunRequest
+    paper: bool = False  # start paper trading right away
+
+
+class StrategyRuleUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    paper: bool | None = None
+
+
+class StrategyRuleTradeSchema(BaseModel):
+    opened_at: datetime
+    closed_at: datetime
+    record: BacktestTradeRecord
+
+
+class StrategyRuleLogSchema(BaseModel):
+    at: datetime
+    kind: Literal["ENTERED", "SKIPPED", "EXITED", "PROBLEM", "INFO"]
+    message: str
+
+
+class StrategyRuleSchema(BaseModel):
+    """A saved strategy, and how it has done on live prices without real orders."""
+
+    id: UUID
+    name: str
+    request: BacktestRunRequest
+    paper: bool
+    paper_since: datetime | None
+    trading_days: int  # completed since paper trading started
+    net_pnl: float
+    today: str  # what it is doing now, in words
+    open_pnl: float | None
+    open_legs: list[str]
+    marked_at: datetime | None
+    trades: list[StrategyRuleTradeSchema]
+    log: list[StrategyRuleLogSchema]
+
+
+class PaperCheckDay(BaseModel):
+    day: date
+    paper: float
+    tested: float
+
+
+class PaperCheckResponse(BaseModel):
+    """Paper results next to the backtest of the same days, on recorded prices."""
+
+    days: list[PaperCheckDay]
+    paper_total: float
+    tested_total: float
+    days_without_prices: int
+
+
 # ------------------------------------------------------------ journal and discipline
 
 TradeBookName = Literal["LIVE", "PAPER"]
-_HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
 class DisciplineRules(BaseModel):

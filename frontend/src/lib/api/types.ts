@@ -55,9 +55,17 @@ export interface IngestJobStatus {
   available_dates: string[];
 }
 export type BacktestLegRule = ApiSchemas["BacktestLegRule"];
-export type BacktestRunRequest = ApiSchemas["BacktestRunRequest"];
+export type BacktestRunRequest = ApiSchemas["BacktestRunRequest"] & { weekdays: number[] };
 export type BacktestRunResponse = ApiSchemas["BacktestRunResponse"];
 export type BacktestTradeRecord = ApiSchemas["BacktestTradeRecord"];
+export type BreakoutRule = ApiSchemas["BreakoutRule"];
+export type VaryField = ApiSchemas["Variation"]["field"];
+export type CompareRequest = ApiSchemas["CompareRequest"];
+export type CompareResponse = ApiSchemas["CompareResponse"];
+export type TogetherRequest = ApiSchemas["TogetherRequest"];
+export type TogetherResponse = ApiSchemas["TogetherResponse"];
+export type StrategyRule = Omit<ApiSchemas["StrategyRuleSchema"], "request"> & { request: BacktestRunRequest };
+export type PaperCheck = ApiSchemas["PaperCheckResponse"];
 export type CondorRule = Required<ApiSchemas["CondorRule"]>;
 export type CondorTestResponse = ApiSchemas["CondorTestResponse"];
 export type SellCheck = ApiSchemas["SellCheckSchema"];

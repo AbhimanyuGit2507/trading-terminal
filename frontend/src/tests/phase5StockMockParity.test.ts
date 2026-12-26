@@ -8,7 +8,7 @@ describe("Phase 5: Dark-Mode Lock, StockMock 5-Mode Navigation & Clean Offline S
     applyThemeToDocument();
     const ui = useUiStore.getState();
     expect(ui.theme).toBe("dark");
-    expect(ui.navMode).toBe("builder");
+    expect(ui.navMode).toBe("home");
 
     ui.setNavMode("backtest");
     expect(useUiStore.getState().navMode).toBe("backtest");

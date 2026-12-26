@@ -6,7 +6,7 @@ export type PnlUnit = "INR" | "POINTS";
 export type DisplayQtyMode = "lots" | "qty";
 export type StrikeWindow = 15 | 25 | 999;
 export type ActiveDrawer = null | "strategies" | "orders" | "dhan" | "ingest" | "admin" | "alerts";
-export type NavMode = "backtest" | "simulator" | "builder" | "portfolio" | "option_chain" | "charts" | "automation" | "journal";
+export type NavMode = "home" | "backtest" | "simulator" | "builder" | "portfolio" | "option_chain" | "charts" | "automation" | "journal";
 export type AtmBasis = "spot" | "fut" | "synth";
 export type PayoffRightTab =
   | "graph"
@@ -104,7 +104,7 @@ export interface UiState {
 
 export const useUiStore = create<UiState>((set) => ({
   theme: "dark",
-  navMode: "builder",
+  navMode: "home",
   chartsSubTab: "rolling_straddle",
   atmBasis: "spot",
   optionChainHidden: false,

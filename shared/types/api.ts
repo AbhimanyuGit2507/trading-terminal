@@ -502,6 +502,65 @@ export interface paths {
         patch: operations["update_paper_rule_api_v1_automation_paper__rule_id__patch"];
         trace?: never;
     };
+    "/api/v1/strategy-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Rules */
+        get: operations["list_rules_api_v1_strategy_rules_get"];
+        put?: never;
+        /** Save Rule */
+        post: operations["save_rule_api_v1_strategy_rules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategy-rules/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Rule */
+        delete: operations["delete_rule_api_v1_strategy_rules__rule_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Rule
+         * @description Rename, or start and stop paper trading. A stopped strategy still sees an open trade through.
+         */
+        patch: operations["update_rule_api_v1_strategy_rules__rule_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/strategy-rules/{rule_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Rule
+         * @description Paper results next to the backtest of the same days.
+         */
+        get: operations["check_rule_api_v1_strategy_rules__rule_id__check_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/backtest/run": {
         parameters: {
             query?: never;
@@ -513,6 +572,46 @@ export interface paths {
         put?: never;
         /** Run Backtest */
         post: operations["run_backtest_api_v1_backtest_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backtest/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare
+         * @description The same strategy with other settings, chosen on earlier dates and checked on later ones.
+         */
+        post: operations["compare_api_v1_backtest_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backtest/together": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Together
+         * @description Several strategies side by side, and whether they lose on the same days.
+         */
+        post: operations["together_api_v1_backtest_together_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1328,7 +1427,7 @@ export interface components {
              * @default ATM_OFFSET
              * @enum {string}
              */
-            strike_selection: "ATM_OFFSET" | "PREMIUM" | "DELTA";
+            strike_selection: "ATM_OFFSET" | "PREMIUM" | "DELTA" | "STRADDLE_WIDTH";
             /**
              * Strike Offset
              * @default 0
@@ -1358,6 +1457,12 @@ export interface components {
              * @default 1
              */
             max_reentries: number;
+            /**
+             * When
+             * @default BOTH
+             * @enum {string}
+             */
+            when: "BOTH" | "UP" | "DOWN";
         };
         /** BacktestRunRequest */
         BacktestRunRequest: {
@@ -1435,6 +1540,14 @@ export interface components {
              * @default 0
              */
             lock_profit_floor_inr: number;
+            /** Lock Profit Step Inr */
+            lock_profit_step_inr?: number | null;
+            /**
+             * Lock Profit Raise Inr
+             * @default 0
+             */
+            lock_profit_raise_inr: number;
+            breakout?: components["schemas"]["BreakoutRule"] | null;
             /**
              * Allow Modelled
              * @default false
@@ -1508,6 +1621,8 @@ export interface components {
              * @default 0
              */
             filtered_days: number;
+            /** Worse Fills Pnl */
+            worse_fills_pnl?: number | null;
             /** Warnings */
             warnings?: string[];
             /** Trades */
@@ -1586,6 +1701,46 @@ export interface components {
             as_of?: string | null;
             /** Legs */
             legs: components["schemas"]["OrderLegInstruction"][];
+        };
+        /**
+         * BreakoutRule
+         * @description Enter when a price leaves the range it kept from the strategy's entry time until `range_until`.
+         */
+        BreakoutRule: {
+            /**
+             * Watch
+             * @default INDEX
+             * @enum {string}
+             */
+            watch: "INDEX" | "PREMIUM";
+            /**
+             * Range Until
+             * @default 09:45
+             */
+            range_until: string;
+            /**
+             * Last Entry
+             * @default 14:00
+             */
+            last_entry: string;
+            /**
+             * Buffer Pct
+             * @default 0
+             */
+            buffer_pct: number;
+            /**
+             * Stop At
+             * @default NONE
+             * @enum {string}
+             */
+            stop_at: "NONE" | "MIDDLE" | "OTHER_SIDE";
+            /** Target X */
+            target_x?: number | null;
+            /**
+             * Max Trades
+             * @default 1
+             */
+            max_trades: number;
         };
         /** BrokerActionResponse */
         BrokerActionResponse: {
@@ -1779,6 +1934,34 @@ export interface components {
             closed_at: string;
             /** Entry Time */
             entry_time?: string | null;
+        };
+        /** CompareRequest */
+        CompareRequest: {
+            base: components["schemas"]["BacktestRunRequest"];
+            /** Vary */
+            vary: components["schemas"]["Variation"][];
+        };
+        /** CompareResponse */
+        CompareResponse: {
+            /** Fields */
+            fields: ("entry_time" | "exit_time" | "range_until" | "breakout_stop" | "buffer_pct" | "stop_loss_pct" | "target_pct" | "strike_shift" | "days_to_expiry" | "overall_sl_inr" | "overall_target_inr" | "vix_max" | "slippage_pct")[];
+            /** Later From */
+            later_from: string | null;
+            /** Variants */
+            variants: components["schemas"]["CompareVariant"][];
+            /** Best Earlier */
+            best_earlier: number | null;
+            /** Best Earlier Later Rank */
+            best_earlier_later_rank: number | null;
+        };
+        /** CompareVariant */
+        CompareVariant: {
+            /** Values */
+            values: (number | string | null)[];
+            /** Is Yours */
+            is_yours: boolean;
+            earlier: components["schemas"]["PeriodStats"];
+            later: components["schemas"]["PeriodStats"];
         };
         /** CondorLegSchema */
         CondorLegSchema: {
@@ -2817,6 +3000,12 @@ export interface components {
             /** Edge */
             edge: number;
         };
+        /** NamedRequest */
+        NamedRequest: {
+            /** Name */
+            name: string;
+            request: components["schemas"]["BacktestRunRequest"];
+        };
         /** NetGreeksSchema */
         NetGreeksSchema: {
             /** Delta */
@@ -3191,6 +3380,32 @@ export interface components {
             /** Trailing Jump */
             trailing_jump?: number | string | null;
         };
+        /** PaperCheckDay */
+        PaperCheckDay: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Paper */
+            paper: number;
+            /** Tested */
+            tested: number;
+        };
+        /**
+         * PaperCheckResponse
+         * @description Paper results next to the backtest of the same days, on recorded prices.
+         */
+        PaperCheckResponse: {
+            /** Days */
+            days: components["schemas"]["PaperCheckDay"][];
+            /** Paper Total */
+            paper_total: number;
+            /** Tested Total */
+            tested_total: number;
+            /** Days Without Prices */
+            days_without_prices: number;
+        };
         /** PaperLogSchema */
         PaperLogSchema: {
             /**
@@ -3366,6 +3581,17 @@ export interface components {
             expiry_pnl: number;
             /** Target Pnl */
             target_pnl: number;
+        };
+        /** PeriodStats */
+        PeriodStats: {
+            /** Trades */
+            trades: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Win Rate Pct */
+            win_rate_pct: number;
+            /** Max Drawdown */
+            max_drawdown: number;
         };
         /** PriceAlertCreate */
         PriceAlertCreate: {
@@ -3908,6 +4134,87 @@ export interface components {
              */
             updated_at: string;
         };
+        /** StrategyRuleCreate */
+        StrategyRuleCreate: {
+            /** Name */
+            name: string;
+            request: components["schemas"]["BacktestRunRequest"];
+            /**
+             * Paper
+             * @default false
+             */
+            paper: boolean;
+        };
+        /** StrategyRuleLogSchema */
+        StrategyRuleLogSchema: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ENTERED" | "SKIPPED" | "EXITED" | "PROBLEM" | "INFO";
+            /** Message */
+            message: string;
+        };
+        /**
+         * StrategyRuleSchema
+         * @description A saved strategy, and how it has done on live prices without real orders.
+         */
+        StrategyRuleSchema: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            request: components["schemas"]["BacktestRunRequest"];
+            /** Paper */
+            paper: boolean;
+            /** Paper Since */
+            paper_since: string | null;
+            /** Trading Days */
+            trading_days: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Today */
+            today: string;
+            /** Open Pnl */
+            open_pnl: number | null;
+            /** Open Legs */
+            open_legs: string[];
+            /** Marked At */
+            marked_at: string | null;
+            /** Trades */
+            trades: components["schemas"]["StrategyRuleTradeSchema"][];
+            /** Log */
+            log: components["schemas"]["StrategyRuleLogSchema"][];
+        };
+        /** StrategyRuleTradeSchema */
+        StrategyRuleTradeSchema: {
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /**
+             * Closed At
+             * Format: date-time
+             */
+            closed_at: string;
+            record: components["schemas"]["BacktestTradeRecord"];
+        };
+        /** StrategyRuleUpdate */
+        StrategyRuleUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Paper */
+            paper?: boolean | null;
+        };
         /** StrategyUpdateRequest */
         StrategyUpdateRequest: {
             /** Name */
@@ -3933,6 +4240,39 @@ export interface components {
         TelegramTokenRequest: {
             /** Token */
             token: string;
+        };
+        /** TogetherMember */
+        TogetherMember: {
+            /** Name */
+            name: string;
+            stats: components["schemas"]["PeriodStats"];
+            /** Estimated Capital */
+            estimated_capital: number;
+        };
+        /** TogetherRequest */
+        TogetherRequest: {
+            /** Strategies */
+            strategies: components["schemas"]["NamedRequest"][];
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * To Date
+             * Format: date
+             */
+            to_date: string;
+        };
+        /** TogetherResponse */
+        TogetherResponse: {
+            /** Members */
+            members: components["schemas"]["TogetherMember"][];
+            combined: components["schemas"]["PeriodStats"];
+            /** Likeness */
+            likeness: (number | null)[][];
+            /** Equity Curve */
+            equity_curve: components["schemas"]["BacktestEquityPoint"][];
         };
         /** TradeSyncRequest */
         TradeSyncRequest: {
@@ -3966,6 +4306,16 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** Variation */
+        Variation: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "entry_time" | "exit_time" | "range_until" | "breakout_stop" | "buffer_pct" | "stop_loss_pct" | "target_pct" | "strike_shift" | "days_to_expiry" | "overall_sl_inr" | "overall_target_inr" | "vix_max" | "slippage_pct";
+            /** Values */
+            values: (number | string | null)[];
         };
         /** WhatIfParamsSchema */
         WhatIfParamsSchema: {
@@ -5011,6 +5361,154 @@ export interface operations {
             };
         };
     };
+    list_rules_api_v1_strategy_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRuleSchema"][];
+                };
+            };
+        };
+    };
+    save_rule_api_v1_strategy_rules_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyRuleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRuleSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_rule_api_v1_strategy_rules__rule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_rule_api_v1_strategy_rules__rule_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyRuleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRuleSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_rule_api_v1_strategy_rules__rule_id__check_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperCheckResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_backtest_api_v1_backtest_run_post: {
         parameters: {
             query?: never;
@@ -5031,6 +5529,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BacktestRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_api_v1_backtest_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompareResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    together_api_v1_backtest_together_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TogetherRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TogetherResponse"];
                 };
             };
             /** @description Validation Error */
