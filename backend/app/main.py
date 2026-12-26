@@ -25,6 +25,7 @@ from app.api.deps import (
     get_notifier,
     get_paper_engine,
     get_risk_guard,
+    get_strategy_runner,
     get_token_manager,
     get_watcher,
 )
@@ -41,6 +42,7 @@ from app.api.v1 import (
     risk,
     simulator,
     strategies,
+    strategy_rules,
     system,
 )
 from app.api.ws import router as ws_router
@@ -205,6 +207,19 @@ async def _paper_trading_loop() -> None:
             logger.error("Paper trading check failed: %s", redact_secrets(str(exc)))
 
 
+async def _strategy_loop() -> None:
+    """Saved strategies on paper, during market hours. Never sends orders."""
+    runner = get_strategy_runner()
+    while True:
+        await asyncio.sleep(20.0)
+        try:
+            await runner.tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - this loop must keep running
+            logger.error("Paper strategies check failed: %s", redact_secrets(str(exc)))
+
+
 async def _nse_daily_prices_loop() -> None:
     """Keep NSE's daily closing prices current, once the user has downloaded them."""
     history = get_eod_history()
@@ -254,6 +269,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         auto_ingest_task = asyncio.create_task(_daily_auto_ingest_loop())
         automation_tasks = [
             asyncio.create_task(_paper_trading_loop()),
+            asyncio.create_task(_strategy_loop()),
             asyncio.create_task(get_notifier().run()),
             asyncio.create_task(_watch_loop()),
             asyncio.create_task(_nse_daily_prices_loop()),
@@ -449,6 +465,7 @@ app.include_router(alerts.router, prefix=settings.api_v1_prefix)
 app.include_router(journal.router, prefix=settings.api_v1_prefix)
 app.include_router(analytics.router, prefix=settings.api_v1_prefix)
 app.include_router(automation.router, prefix=settings.api_v1_prefix)
+app.include_router(strategy_rules.router, prefix=settings.api_v1_prefix)
 app.include_router(backtest.router, prefix=settings.api_v1_prefix)
 app.include_router(charts.router, prefix=settings.api_v1_prefix)
 app.include_router(orders.router, prefix=settings.api_v1_prefix)

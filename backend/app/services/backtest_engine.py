@@ -6,6 +6,10 @@ What the results assume, on purpose on the pessimistic side:
 - A day where any leg can't be priced is skipped and counted, never traded with a leg missing.
 - Days with only modelled prices are skipped unless asked for.
 - An entry that waits for a price fills at that price, or at the open if the price gapped past it.
+- An index breakout needs a minute to close outside the range. History holds one index price a minute.
+
+Paper trading runs this same engine on live prices, one minute at a time (see live_strategies.py),
+so what was tested is what trades.
 """
 
 from __future__ import annotations
@@ -16,11 +20,13 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 import duckdb
 
 from app.core.calendar import (
     IST,
+    ExpiryInfo,
     InstrumentSpec,
     get_expiries,
     get_instrument_spec,
@@ -38,17 +44,19 @@ from app.schemas.domain import (
     BacktestRunRequest,
     BacktestRunResponse,
     BacktestTradeRecord,
+    BreakoutRule,
 )
 from app.services.eod_history import load_index_closes
 from app.services.historical_ingestor import source_sql, with_source_column
 
 _OPEN_MIN = 9 * 60 + 15
+_CLOSE_MIN = 15 * 60 + 30
 _LAST_BARS_MIN = 15 * 60 + 25  # a stored day must reach this far to know its close
 _ENTRY_GRACE_MIN = 5  # accept the first bar up to this long after the entry time
 
 
 @dataclass(slots=True)
-class _Bar:
+class Bar:
     open: float
     high: float
     low: float
@@ -57,7 +65,7 @@ class _Bar:
 
 
 @dataclass(slots=True)
-class _Position:
+class Position:
     rule: BacktestLegRule
     strike: float
     lots: int
@@ -65,12 +73,15 @@ class _Position:
     cost: float  # screen price at entry, before slippage
     last_price: float
     last_iv: float
+    iv_unsolved: tuple[datetime, float] | None = None  # when and at which future last_price was seen
     reentries_left: int = 0
     entry_ts: datetime | None = None  # None: still waiting for its trigger price
     trigger: float = 0.0
     trigger_above: bool = False
     entry_price: float = 0.0
     best: float = 0.0
+    range_high: float = 0.0  # of its own premium, while a premium breakout forms its range
+    range_low: float = 0.0
     sl_level: float | None = None
     target_level: float | None = None
     exit_price: float | None = None
@@ -96,50 +107,85 @@ class _Position:
 
 
 @dataclass(slots=True)
-class _Trade:
+class OpenTrade:
     entry_ts: datetime
     expiry: date
     exit_day: date | None  # None: decided when the next trading day is reached (BTST)
     spot_entry: float
-    positions: list[_Position]
+    positions: list[Position]
     capital: float
     last_ts: datetime
     last_spot: float
     locked: bool = False
+    peak: float = 0.0
     estimated: bool = False
     exit_reason: str | None = None
+    direction: Literal["UP", "DOWN"] | None = None  # the side of an index breakout
+    index_stop: float | None = None
+    index_target: float | None = None
 
 
 @dataclass(slots=True)
-class _Day:
+class Watch:
+    """What the engine remembers about today's entries."""
+
+    day: date
+    expiry: date
+    last_min: int
+    high: float | None = None
+    low: float | None = None
+    ready: bool = False  # the range is complete
+    up_armed: bool = True
+    down_armed: bool = True
+    trades: int = 0
+    done: bool = False
+
+
+class DaySkipped(Exception):
+    """No trade today. `missing` when prices are missing, not when a filter said no."""
+
+    def __init__(self, reason: str, missing: bool = True) -> None:
+        super().__init__(reason)
+        self.missing = missing
+
+
+@dataclass(slots=True)
+class StoredDay:
     """One trading day held in a DuckDB temp table; only the needed contracts are pulled out."""
 
     con: duckdb.DuckDBPyConnection
     day: date
     recorded: dict[date, bool]
     index: dict[datetime, tuple[float, float]] = field(default_factory=dict)
+    _bars: dict[tuple[date, float, str], dict[datetime, Bar]] = field(default_factory=dict)
+    _chains: dict[tuple[datetime, date], list[tuple[float, str, float, float]]] = field(default_factory=dict)
+
+    def open_price(self) -> float | None:
+        first = min(self.index)
+        return self.index[first][0] if _minutes(first) <= _OPEN_MIN + _ENTRY_GRACE_MIN else None
 
     def chain_at(self, ts: datetime, expiry: date) -> list[tuple[float, str, float, float]]:
-        return self.con.execute(
-            "SELECT strike, option_type, close, iv FROM day WHERE timestamp_ist = ? AND expiry = ?",
-            [ts, expiry],
-        ).fetchall()
+        # Remembered, because comparing settings asks for the same prices again and again.
+        if (ts, expiry) not in self._chains:
+            self._chains[(ts, expiry)] = self.con.execute(
+                "SELECT strike, option_type, close, iv FROM day WHERE timestamp_ist = ? AND expiry = ?",
+                [ts, expiry],
+            ).fetchall()
+        return self._chains[(ts, expiry)]
 
-    def first_bar(self, expiry: date, from_minute: int) -> datetime | None:
-        row = self.con.execute(
-            "SELECT min(timestamp_ist) FROM day WHERE expiry = ? "
-            "AND hour(timestamp_ist) * 60 + minute(timestamp_ist) BETWEEN ? AND ?",
-            [expiry, from_minute, from_minute + _ENTRY_GRACE_MIN],
-        ).fetchone()
-        return row[0] if row else None
+    def has_prices(self, expiry: date, ts: datetime) -> bool:
+        return bool(self.chain_at(ts, expiry))
 
-    def contract(self, expiry: date, strike: float, opt: str) -> dict[datetime, _Bar]:
-        rows = self.con.execute(
-            "SELECT timestamp_ist, open, high, low, close, iv FROM day "
-            "WHERE expiry = ? AND strike = ? AND option_type = ? AND close > 0",
-            [expiry, strike, opt],
-        ).fetchall()
-        return {r[0]: _Bar(r[1], r[2], r[3], r[4], r[5] or 0.0) for r in rows}
+    def contract(self, expiry: date, strike: float, opt: str) -> dict[datetime, Bar]:
+        key = (expiry, strike, opt)
+        if key not in self._bars:
+            rows = self.con.execute(
+                "SELECT timestamp_ist, open, high, low, close, iv FROM day "
+                "WHERE expiry = ? AND strike = ? AND option_type = ? AND close > 0",
+                [expiry, strike, opt],
+            ).fetchall()
+            self._bars[key] = {r[0]: Bar(r[1], r[2], r[3], r[4], r[5] or 0.0) for r in rows}
+        return self._bars[key]
 
 
 def _hhmm_to_minutes(hhmm: str) -> int:
@@ -171,6 +217,14 @@ def _select_strike(
     if rule.strike_selection == "ATM_OFFSET":
         target = float(round(spot / step) * step + rule.strike_offset * step)
         row = next((r for r in candidates if r[0] == target), None)
+    elif rule.strike_selection == "STRADDLE_WIDTH":
+        atm = float(round(spot / step) * step)
+        straddle = [r[2] for r in chain if r[0] == atm and r[2] > 0]
+        if len(straddle) != 2:
+            return None
+        away = rule.target_value * sum(straddle) * (1 if rule.option_type == "CE" else -1)
+        target = float(round((atm + away) / step) * step)
+        row = next((r for r in candidates if r[0] == target), None)
     elif rule.strike_selection == "PREMIUM":
         row = min(candidates, key=lambda r: abs(r[2] - rule.target_value))
     else:
@@ -183,6 +237,10 @@ def _select_strike(
 
         row = min(candidates, key=delta_gap)
     return (row[0], row[2], row[3]) if row else None
+
+
+def _natural_side(rule: BacktestLegRule) -> Literal["UP", "DOWN"]:
+    return "UP" if rule.side == "BUY" else "DOWN"
 
 
 def _slip(price: float, side: str, pct: float) -> float:
@@ -204,7 +262,9 @@ def _month_files(sym_dir: Path, start: date, end: date) -> list[Path]:
     return files
 
 
-def _iter_days(sym_dir: Path, start: date, end: date) -> Iterator[_Day]:
+def iter_days(
+    sym_dir: Path, start: date, end: date, wanted: Callable[[date], bool] = lambda _: True
+) -> Iterator[StoredDay]:
     """Yield one day at a time so a year of history fits in a small server's memory."""
     for path in _month_files(sym_dir, start, end):
         with duckdb.connect(":memory:") as con:
@@ -216,6 +276,8 @@ def _iter_days(sym_dir: Path, start: date, end: date) -> Iterator[_Day]:
                 [start, end],
             ).fetchall()
             for (day,) in days:
+                if not wanted(day):
+                    continue
                 begin = datetime(day.year, day.month, day.day)
                 con.execute(
                     f"""
@@ -243,7 +305,7 @@ def _iter_days(sym_dir: Path, start: date, end: date) -> Iterator[_Day]:
                         "FROM day GROUP BY timestamp_ist ORDER BY timestamp_ist"
                     ).fetchall()
                 }
-                yield _Day(con, day, recorded, index)
+                yield StoredDay(con, day, recorded, index)
 
 
 def _trading_days_left(day: date, expiry: date) -> int:
@@ -252,7 +314,7 @@ def _trading_days_left(day: date, expiry: date) -> int:
     )
 
 
-class _Backtest:
+class StrategyEngine:
     def __init__(
         self, req: BacktestRunRequest, closes: dict[date, tuple[float, float]] | None = None
     ) -> None:
@@ -264,17 +326,48 @@ class _Backtest:
         self.exit_min = _hhmm_to_minutes(req.exit_time)
         if req.strategy_type == "intraday" and self.exit_min <= self.entry_min:
             raise ValueError("Exit time must be after entry time for an intraday strategy.")
-        self.open: list[_Trade] = []
+        self.range_until = self.last_entry = self.entry_min
+        if req.breakout is not None:
+            self._read_breakout(req.breakout)
+        self.open: list[OpenTrade] = []
         self.done: list[tuple[date, BacktestTradeRecord]] = []
         self.capitals: list[float] = []
         self.skipped: Counter[str] = Counter()
         self.days_tested = 0
         self.never_triggered = 0
+        self.no_breakout = 0
+        self.watch: Watch | None = None
+        # Rules on the whole trade use each minute's closing prices. Live trading also looks in
+        # between, for the legs' own stops, and turns this off then.
+        self.minute_closed = True
+
+    def _read_breakout(self, rule: BreakoutRule) -> None:
+        self.range_until, self.last_entry = _hhmm_to_minutes(rule.range_until), _hhmm_to_minutes(rule.last_entry)
+        if not self.entry_min < self.range_until <= self.last_entry:
+            raise ValueError("A breakout needs its range to start before it ends, and to end before the last entry.")
+        if self.last_entry >= _CLOSE_MIN:
+            raise ValueError("The last breakout entry must be before the market closes at 15:30.")
+        if self.req.strategy_type == "intraday" and self.last_entry >= self.exit_min:
+            raise ValueError("The last breakout entry must be before the exit time.")
+        if any(leg.wait_trade_pct for leg in self.req.legs):
+            raise ValueError("Use either a breakout or a wait percentage on a leg, not both.")
+        if rule.watch == "PREMIUM":
+            if rule.target_x is not None:
+                raise ValueError("A target in range heights needs a breakout of the index.")
+            if rule.stop_at != "NONE" and any(
+                leg.when not in ("BOTH", _natural_side(leg)) for leg in self.req.legs
+            ):
+                raise ValueError(
+                    "A stop at the range needs bought legs to enter above it and sold legs below it."
+                )
 
     # ------------------------------------------------------------- choosing
 
+    def _listed_expiries(self, day: date) -> list[ExpiryInfo]:
+        return get_expiries(self.req.symbol, day, count=12)
+
     def _pick_expiry(self, day: date) -> date:
-        listed = get_expiries(self.req.symbol, day, count=12)
+        listed = self._listed_expiries(day)
         if self.req.strategy_type != "intraday":
             listed = [e for e in listed if e.expiry_date > day]  # must survive the night
         if self.req.expiry_rule == "MONTHLY":
@@ -288,86 +381,158 @@ class _Backtest:
             return self.last_day[1]
         return None
 
-    def _passes_filters(self, day: _Day) -> bool:
+    def _check_filters(self, day: StoredDay) -> None:
         """The VIX and opening gap filters, from what was known when the market opened."""
         req = self.req
         before = shift_to_previous_trading_day(day.day - timedelta(days=1))
         if req.vix_min is not None or req.vix_max is not None:
             if before not in self.closes:
-                self.skipped["India VIX not stored for the day before"] += 1
-                return False
+                raise DaySkipped("India VIX not stored for the day before")
             vix = self.closes[before][1]
             if vix < (req.vix_min or 0.0) or vix > (req.vix_max or math.inf):
-                self.filtered += 1
-                return False
+                raise DaySkipped(f"India VIX closed at {vix:g} the day before", missing=False)
         if req.gap_min_pct is not None or req.gap_max_pct is not None:
-            close, first = self._previous_close(before), min(day.index)
-            if close is None or _minutes(first) > _OPEN_MIN + _ENTRY_GRACE_MIN:
-                self.skipped["Opening gap not known"] += 1
-                return False
-            gap = abs(day.index[first][0] / close - 1) * 100
+            close, opened = self._previous_close(before), day.open_price()
+            if close is None or opened is None:
+                raise DaySkipped("Opening gap not known")
+            gap = abs(opened / close - 1) * 100
             if gap < (req.gap_min_pct or 0.0) or (req.gap_max_pct is not None and gap > req.gap_max_pct):
-                self.filtered += 1
-                return False
-        return True
+                raise DaySkipped(f"The opening gap was {gap:.2f}%", missing=False)
 
-    def _try_enter(self, day: _Day) -> _Trade | None:
+    def entry_expiry(self, day: date) -> date | None:
+        """The expiry to trade on this day, or None on days the rule does not trade."""
         req = self.req
-        if day.day.weekday() not in req.weekdays:
+        if day.weekday() not in req.weekdays:
             return None
-        if req.strategy_type == "positional" and self.open:
+        expiry = self._pick_expiry(day)
+        if req.expiry_only and expiry != day:
             return None
-        expiry = self._pick_expiry(day.day)
-        if req.expiry_only and expiry != day.day:
+        if req.days_to_expiry and _trading_days_left(day, expiry) not in req.days_to_expiry:
             return None
-        if req.days_to_expiry and _trading_days_left(day.day, expiry) not in req.days_to_expiry:
-            return None
-        if not self._passes_filters(day):
-            return None
-        if expiry not in day.recorded:
-            self.skipped["No prices stored for that expiry"] += 1
-            return None
-        if not day.recorded[expiry] and not req.allow_modelled:
-            self.skipped["Only estimated prices stored"] += 1
-            return None
-        ts = day.first_bar(expiry, self.entry_min)
-        if ts is None:
-            self.skipped["No prices at the entry time"] += 1
-            return None
+        return expiry
 
+    def needs_day(self, day: date) -> bool:
+        """False when nothing can happen, so the day's prices need not be read."""
+        gap = self.req.gap_min_pct is not None or self.req.gap_max_pct is not None
+        return bool(self.open) or gap or self.entry_expiry(day) is not None
+
+    def plan_day(self, day: StoredDay) -> Watch | None:
+        """Whether to look for an entry today."""
+        req = self.req
+        expiry = self.entry_expiry(day.day)
+        if expiry is None:
+            return None
+        self._check_filters(day)
+        if expiry not in day.recorded:
+            raise DaySkipped("No prices stored for that expiry")
+        if not day.recorded[expiry] and not req.allow_modelled:
+            raise DaySkipped("Only estimated prices stored")
+        return Watch(day.day, expiry, self.entry_min)
+
+    def _look_for_entry(self, day: StoredDay, ts: datetime, watch: Watch) -> None:
+        rule, minute = self.req.breakout, _minutes(ts)
+        if minute < self.entry_min:
+            return
+        if rule is not None and rule.watch == "INDEX":
+            self._watch_index(day, ts, minute, watch, rule)
+            return
+        if self.req.strategy_type == "positional" and self.open:
+            watch.done = True
+            return
+        if minute > self.entry_min + _ENTRY_GRACE_MIN:
+            raise DaySkipped("No prices at the entry time")
+        if day.has_prices(watch.expiry, ts):
+            watch.done = True
+            self._open_trade(day, ts, watch, None)
+
+    def _watch_index(
+        self, day: StoredDay, ts: datetime, minute: int, watch: Watch, rule: BreakoutRule
+    ) -> None:
+        """Follow the range, then enter when a minute closes outside it."""
+        spot = day.index[ts][0]
+        before, watch.last_min = watch.last_min, minute
+        missed = minute - before > _ENTRY_GRACE_MIN
+        if before < self.range_until and missed:
+            raise DaySkipped("The range was not fully recorded")
+        if minute < self.range_until:
+            watch.high = max(watch.high or spot, spot)
+            watch.low = min(watch.low or spot, spot)
+            return
+        if watch.high is None or watch.low is None:
+            raise DaySkipped("The range was not fully recorded")
+        if not watch.ready:
+            watch.ready = True
+            self.days_tested += 1
+        up = spot > watch.high * (1 + rule.buffer_pct / 100)
+        down = spot < watch.low * (1 - rule.buffer_pct / 100)
+        # A side can be traded again only after the index came back. A breakout that happened
+        # while no prices arrived is not chased.
+        fresh_up, fresh_down = up and watch.up_armed and not missed, down and watch.down_armed and not missed
+        watch.up_armed, watch.down_armed = not up, not down
+        if minute > self.last_entry or watch.trades >= rule.max_trades:
+            watch.done = True
+            self.no_breakout += watch.trades == 0
+            return
+        busy = self.open if self.req.strategy_type == "positional" else [
+            t for t in self.open if t.entry_ts.date() == day.day
+        ]
+        side: Literal["UP", "DOWN"] | None = "UP" if fresh_up else "DOWN" if fresh_down else None
+        if side is None or busy or not any(leg.when in ("BOTH", side) for leg in self.req.legs):
+            return
+        trade = self._open_trade(day, ts, watch, side)
+        if trade is None:
+            return
+        height = watch.high - watch.low
+        edge, other, sign = (watch.high, watch.low, 1) if side == "UP" else (watch.low, watch.high, -1)
+        if rule.stop_at != "NONE":
+            trade.index_stop = other if rule.stop_at == "OTHER_SIDE" else (watch.high + watch.low) / 2
+        if rule.target_x is not None:
+            trade.index_target = edge + sign * rule.target_x * height
+
+    def _open_trade(
+        self, day: StoredDay, ts: datetime, watch: Watch, side: Literal["UP", "DOWN"] | None
+    ) -> OpenTrade | None:
+        req, expiry = self.req, watch.expiry
         spot, fut = day.index[ts]
         spec = get_instrument_spec(req.symbol, expiry)
         t_years = max(time_to_expiry_years(ts.replace(tzinfo=IST), expiry), 1.0 / (365.0 * 24.0))
         chain = day.chain_at(ts, expiry)
-        positions: list[_Position] = []
+        positions: list[Position] = []
         for rule in req.legs:
+            if side is not None and rule.when not in ("BOTH", side):
+                continue
             picked = _select_strike(rule, chain, spot, fut, t_years, spec.strike_step)
             if picked is None:
-                self.skipped["A leg's strike was not recorded"] += 1
-                return None
+                raise DaySkipped("A leg's strike was not recorded")
             strike, price, iv = picked
             pos = self._new_leg(rule, strike, price, iv, spec.lot_size, self._reentries(rule))
-            if rule.wait_trade_pct:
+            if req.breakout is not None and side is None:
+                pos.range_high = pos.range_low = price
+            elif rule.wait_trade_pct:
                 pos.trigger = price * (1 + rule.wait_trade_pct / 100)
                 pos.trigger_above = rule.wait_trade_pct > 0
             else:
                 self._fill(pos, price, ts)
             positions.append(pos)
-        self.days_tested += 1
+        if side is None:
+            self.days_tested += 1
+        watch.trades += 1
         capital = self._capital(positions, expiry, spot, fut, ts, spec)
         self.capitals.append(capital)
-        exit_day = {"intraday": day.day, "positional": expiry}.get(req.strategy_type)
-        return _Trade(
+        trade = OpenTrade(
             entry_ts=ts,
             expiry=expiry,
-            exit_day=exit_day,
+            exit_day={"intraday": day.day, "positional": expiry}.get(req.strategy_type),
             spot_entry=spot,
             positions=positions,
             capital=capital,
             last_ts=ts,
             last_spot=spot,
             estimated=not day.recorded[expiry],
+            direction=side,
         )
+        self.open.append(trade)
+        return trade
 
     @staticmethod
     def _reentries(rule: BacktestLegRule) -> int:
@@ -376,8 +541,8 @@ class _Backtest:
     @staticmethod
     def _new_leg(
         rule: BacktestLegRule, strike: float, price: float, iv: float, lot_size: int, reentries: int
-    ) -> _Position:
-        return _Position(
+    ) -> Position:
+        return Position(
             rule=rule,
             strike=strike,
             lots=rule.lots,
@@ -388,16 +553,27 @@ class _Backtest:
             reentries_left=reentries,
         )
 
-    def _fill(self, pos: _Position, price: float, ts: datetime) -> None:
+    def _price(self, pos: Position, price: float, side: str) -> float:
+        """What a trade at this price would really get. Live trading asks the order book instead."""
+        return _slip(price, side, self.req.slippage_pct)
+
+    def _fill(self, pos: Position, price: float, ts: datetime) -> None:
         rule = pos.rule
-        entry = _slip(price, rule.side, self.req.slippage_pct)
+        entry = self._price(pos, price, rule.side)
         pos.entry_ts, pos.cost, pos.entry_price, pos.best = ts, price, entry, entry
         if rule.stop_loss_pct:
             pos.sl_level = entry * (1 - pos.sign * rule.stop_loss_pct / 100)
         if rule.target_pct:
             pos.target_level = entry * (1 + pos.sign * rule.target_pct / 100)
+        breakout = self.req.breakout
+        if breakout is not None and breakout.watch == "PREMIUM" and breakout.stop_at != "NONE" and pos.range_high:
+            other = pos.range_low if pos.sign > 0 else pos.range_high
+            level = other if breakout.stop_at == "OTHER_SIDE" else (pos.range_high + pos.range_low) / 2
+            # With a percentage stop as well, the nearer one counts.
+            pick = max if pos.sign > 0 else min
+            pos.sl_level = level if pos.sl_level is None else pick(level, pos.sl_level)
 
-    def _reenter(self, trade: _Trade, old: _Position, day: _Day, ts: datetime, spot: float, fut: float) -> None:
+    def _reenter(self, trade: OpenTrade, old: Position, day: StoredDay, ts: datetime, spot: float, fut: float) -> None:
         """Open or queue the replacement for a leg that was just stopped out."""
         rule, left = old.rule, old.reentries_left - 1
         if rule.reentry == "COST":
@@ -415,7 +591,7 @@ class _Backtest:
             self._fill(pos, picked[1], ts)
         trade.positions.append(pos)
 
-    def _try_trigger(self, pos: _Position, bar: _Bar, ts: datetime) -> bool:
+    def _try_trigger(self, pos: Position, bar: Bar, ts: datetime) -> bool:
         if not (bar.high >= pos.trigger if pos.trigger_above else bar.low <= pos.trigger):
             return False
         pick = max if pos.trigger_above else min
@@ -424,7 +600,7 @@ class _Backtest:
 
     def _capital(
         self,
-        positions: list[_Position],
+        positions: list[Position],
         expiry: date,
         spot: float,
         fut: float,
@@ -452,73 +628,98 @@ class _Backtest:
 
     # -------------------------------------------------------------- running
 
-    def run_day(self, day: _Day) -> None:
-        for trade in list(self.open):
-            if trade.exit_day is None:
-                trade.exit_day = day.day  # BTST: out on the first trading day after entry
-            self._advance(trade, day)
-        # An overnight trade can end in the morning and a new one start the same day.
-        entered = self._try_enter(day)
-        if entered is not None:
-            self.open.append(entered)
-            self._advance(entered, day)
+    def run_day(self, day: StoredDay) -> None:
+        self.start_day(day)
+        for ts in day.index:
+            self.run_minute(day, ts)
+        self.end_day(day)
         last = max(day.index)
         self.last_day = (day.day, day.index[last][0]) if _minutes(last) >= _LAST_BARS_MIN else None
 
-    def _advance(self, trade: _Trade, day: _Day) -> None:
-        if trade.expiry < day.day:  # its expiry day is missing from the stored data
-            self._finish(trade, "Last stored price before expiry")
+    def start_day(self, day: StoredDay) -> None:
+        for trade in list(self.open):
+            if trade.exit_day is None:
+                trade.exit_day = day.day  # BTST: out on the first trading day after entry
+            if trade.expiry < day.day:  # its expiry day is missing from the stored data
+                self.finish(trade, "Last stored price before expiry")
+        try:
+            self.watch = self.plan_day(day)
+        except DaySkipped as skip:
+            self.watch = None
+            self.note_skip(skip)
+
+    def note_skip(self, skip: DaySkipped) -> None:
+        if skip.missing:
+            self.skipped[str(skip)] += 1
+        else:
+            self.filtered += 1
+
+    def run_minute(self, day: StoredDay, ts: datetime) -> None:
+        # Exits first: an overnight trade can end and a new one start in the same minute.
+        for trade in list(self.open):
+            self.advance(trade, day, ts)
+        if self.watch is not None and not self.watch.done:
+            try:
+                self._look_for_entry(day, ts, self.watch)
+            except DaySkipped as skip:
+                self.watch.done = True
+                self.note_skip(skip)
+
+    def end_day(self, day: StoredDay) -> None:
+        for trade in list(self.open):
+            if trade.exit_day == day.day:
+                self.finish(trade, "Last price of the day")
+        watch, self.watch = self.watch, None
+        if watch is None:
             return
-        series: dict[tuple[float, str], dict[datetime, _Bar]] = {}
+        if watch.ready and watch.trades == 0 and not watch.done:
+            self.no_breakout += 1
+        elif not watch.done and not watch.ready:
+            self.skipped["No prices at the entry time"] += 1
 
-        def bar_of(pos: _Position, at: datetime) -> _Bar | None:
-            key = (pos.strike, pos.rule.option_type)
-            if key not in series:
-                series[key] = day.contract(trade.expiry, *key)
-            return series[key].get(at)
-
-        is_exit_day = trade.exit_day == day.day
-        for ts, (spot, fut) in day.index.items():
-            if ts <= trade.entry_ts:
-                continue
-            trade.last_ts, trade.last_spot = ts, spot
-            leaving = is_exit_day and _minutes(ts) >= self.exit_min
-            self._step(trade, day, ts, spot, fut, bar_of, may_enter=not leaving)
-            if trade.exit_reason is not None:
-                self._finish(trade, trade.exit_reason)
-                return
-            if leaving:
-                self._finish(trade, f"Time Exit ({self.req.exit_time})")
-                return
-        if is_exit_day:
-            self._finish(trade, "Last price of the day")
+    def advance(self, trade: OpenTrade, day: StoredDay, ts: datetime) -> None:
+        spot, fut = day.index[ts]
+        trade.last_ts, trade.last_spot = ts, spot
+        leaving = trade.exit_day is not None and (
+            trade.exit_day < day.day or (trade.exit_day == day.day and _minutes(ts) >= self.exit_min)
+        )
+        self._step(trade, day, ts, spot, fut, may_enter=not leaving)
+        if trade.exit_reason is not None:
+            self.finish(trade, trade.exit_reason)
+        elif leaving:
+            self.finish(trade, f"Time Exit ({self.req.exit_time})")
 
     def _step(
         self,
-        trade: _Trade,
-        day: _Day,
+        trade: OpenTrade,
+        day: StoredDay,
         ts: datetime,
         spot: float,
         fut: float,
-        bar_of: Callable[[_Position, datetime], _Bar | None],
         may_enter: bool,
     ) -> None:
-        stopped: list[_Position] = []
+        stopped: list[Position] = []
+        pending_range = any(p.waiting and p.range_high for p in trade.positions)
         for pos in trade.positions:
             if pos.exit_price is not None:
                 continue
-            bar = bar_of(pos, ts)
+            bar = day.contract(trade.expiry, pos.strike, pos.rule.option_type).get(ts)
             if pos.waiting:
+                if self.req.breakout is not None and pos.range_high and not self._range_done(pos, bar, ts):
+                    continue
                 if bar is None or not may_enter or not self._try_trigger(pos, bar, ts):
                     continue
                 # Only the close is known to come after the entry within this minute.
-                bar = _Bar(bar.close, bar.close, bar.close, bar.close, bar.iv)
+                bar = Bar(bar.close, bar.close, bar.close, bar.close, bar.iv)
             if bar is None:
                 self._estimate(trade, pos, ts, fut)
-                bar = _Bar(pos.last_price, pos.last_price, pos.last_price, pos.last_price, 0.0)
+                bar = Bar(pos.last_price, pos.last_price, pos.last_price, pos.last_price, 0.0)
             else:
                 pos.last_price = bar.close
-                pos.last_iv = bar.iv if bar.iv > 0.01 else self._iv(pos, trade.expiry, ts, fut)
+                if bar.iv > 0.01:
+                    pos.last_iv, pos.iv_unsolved = bar.iv, None
+                else:
+                    pos.iv_unsolved = (ts, fut)  # worked out only if it is needed
             if self._check_leg(pos, bar):
                 stopped.append(pos)
         if stopped and self.req.move_sl_to_cost:
@@ -530,8 +731,12 @@ class _Backtest:
                 if pos.reentries_left > 0:
                     self._reenter(trade, pos, day, ts, spot, fut)
 
+        if pending_range and _minutes(ts) >= self.last_entry:
+            trade.positions = [p for p in trade.positions if not (p.waiting and p.range_high)]
         if all(p.exit_price is not None for p in trade.positions):
             trade.exit_reason = ", ".join(sorted({p.exit_reason or "Exited" for p in trade.positions}))
+            return
+        if not self.minute_closed:
             return
         mtm = sum(p.pnl() for p in trade.positions)
         req = self.req
@@ -539,12 +744,45 @@ class _Backtest:
             trade.exit_reason = "Portfolio Max Loss"
         elif req.overall_target_inr is not None and mtm >= req.overall_target_inr:
             trade.exit_reason = "Portfolio Target"
-        elif trade.locked and mtm <= req.lock_profit_floor_inr:
+        elif trade.locked and mtm <= self._locked_amount(trade):
             trade.exit_reason = "Locked Profit"
+        elif self._index_says_exit(trade, spot):
+            pass
         elif req.lock_profit_trigger_inr is not None and mtm >= req.lock_profit_trigger_inr:
             trade.locked = True
+        trade.peak = max(trade.peak, mtm)
 
-    def _check_leg(self, pos: _Position, bar: _Bar) -> bool:
+    def _locked_amount(self, trade: OpenTrade) -> float:
+        """The profit kept, raised for every further step the trade has gained."""
+        req = self.req
+        steps = 0
+        if req.lock_profit_step_inr and req.lock_profit_trigger_inr is not None:
+            steps = int(max(0.0, trade.peak - req.lock_profit_trigger_inr) // req.lock_profit_step_inr)
+        return req.lock_profit_floor_inr + steps * req.lock_profit_raise_inr
+
+    @staticmethod
+    def _index_says_exit(trade: OpenTrade, spot: float) -> bool:
+        sign = 1 if trade.direction == "UP" else -1
+        if trade.index_stop is not None and (spot - trade.index_stop) * sign <= 0:
+            trade.exit_reason = "Index Stop"
+        elif trade.index_target is not None and (spot - trade.index_target) * sign >= 0:
+            trade.exit_reason = "Index Target"
+        return trade.exit_reason is not None
+
+    def _range_done(self, pos: Position, bar: Bar | None, ts: datetime) -> bool:
+        """Follow a leg's own premium until its range is complete, then set its entry price."""
+        if _minutes(ts) < self.range_until:
+            if bar is not None:
+                pos.range_high, pos.range_low = max(pos.range_high, bar.high), min(pos.range_low, bar.low)
+            return False
+        if not pos.trigger:
+            buffer = (self.req.breakout.buffer_pct if self.req.breakout else 0.0) / 100
+            side = _natural_side(pos.rule) if pos.rule.when == "BOTH" else pos.rule.when
+            pos.trigger_above = side == "UP"
+            pos.trigger = pos.range_high * (1 + buffer) if side == "UP" else pos.range_low * (1 - buffer)
+        return True
+
+    def _check_leg(self, pos: Position, bar: Bar) -> bool:
         """Apply stop, trailing stop and target to one bar. True when a stop was hit."""
         long = pos.sign > 0
         worst, best = (bar.low, bar.high) if long else (bar.high, bar.low)
@@ -567,27 +805,29 @@ class _Backtest:
         pos.best = max(pos.best, best) if long else min(pos.best, best)
         return False
 
-    def _close(self, pos: _Position, price: float, reason: str) -> None:
+    def _close(self, pos: Position, price: float, reason: str) -> None:
         side = "SELL" if pos.sign > 0 else "BUY"
-        pos.exit_price = _slip(price, side, self.req.slippage_pct)
+        pos.exit_price = self._price(pos, price, side)
         pos.exit_reason = reason
 
     @staticmethod
-    def _iv(pos: _Position, expiry: date, ts: datetime, fut: float) -> float:
+    def _iv(pos: Position, expiry: date, ts: datetime, fut: float) -> float:
         t = max(time_to_expiry_years(ts.replace(tzinfo=IST), expiry), 1e-5)
         iv = implied_volatility_black76(pos.last_price, fut, pos.strike, t, pos.rule.option_type, r=0.0)
         return iv if iv > 0.01 else pos.last_iv
 
     @staticmethod
-    def _estimate(trade: _Trade, pos: _Position, ts: datetime, fut: float) -> None:
+    def _estimate(trade: OpenTrade, pos: Position, ts: datetime, fut: float) -> None:
         """The strike moved out of the recorded range: price it from its last known IV."""
         t = max(time_to_expiry_years(ts.replace(tzinfo=IST), trade.expiry), 0.0)
+        if pos.iv_unsolved is not None:
+            pos.last_iv, pos.iv_unsolved = StrategyEngine._iv(pos, trade.expiry, *pos.iv_unsolved), None
         iv = pos.last_iv if pos.last_iv > 0.01 else 0.14
         price = greeks_black76_scalar(fut, pos.strike, t, iv, pos.rule.option_type, r=0.0).price
         pos.last_price = round(max(0.05, price), 2)
         trade.estimated = True
 
-    def _finish(self, trade: _Trade, reason: str) -> None:
+    def finish(self, trade: OpenTrade, reason: str) -> None:
         self.open.remove(trade)
         filled = [p for p in trade.positions if p.entry_ts is not None]
         if not filled:
@@ -642,7 +882,7 @@ class _Backtest:
 
     def result(self) -> BacktestRunResponse:
         for trade in list(self.open):
-            self._finish(trade, "Still open at the end of the data")
+            self.finish(trade, "Still open at the end of the data")
         trades = [t for _, t in sorted(self.done, key=lambda item: item[0])]
 
         cum = peak = max_dd = 0.0
@@ -679,9 +919,10 @@ class _Backtest:
             warnings.append(f"{sum(self.skipped.values())} day(s) were skipped for missing data.")
         if self.never_triggered:
             warnings.append(
-                f"On {self.never_triggered} day(s) the wait-and-trade price was never reached, "
-                "so nothing was traded."
+                f"On {self.never_triggered} day(s) the entry price was never reached, so nothing was traded."
             )
+        if self.no_breakout:
+            warnings.append(f"On {self.no_breakout} day(s) the index stayed inside its range, so nothing was traded.")
         count = len(trades)
         return BacktestRunResponse(
             symbol=self.req.symbol,
@@ -711,17 +952,40 @@ class _Backtest:
 
 def run_parquet_backtest(parquet_dir: str | Path, req: BacktestRunRequest) -> BacktestRunResponse:
     """Run the rules over every stored trading day in the range."""
+    return run_many(parquet_dir, [req])[0]
+
+
+def check_request(req: BacktestRunRequest) -> None:
     if req.to_date < req.from_date:
         raise ValueError("The end date must not be before the start date.")
     for low, high in ((req.vix_min, req.vix_max), (req.gap_min_pct, req.gap_max_pct)):
         if low is not None and high is not None and low > high:
             raise ValueError("A filter's lowest value must not be above its highest value.")
-    filters = (req.vix_min, req.vix_max, req.gap_min_pct, req.gap_max_pct)
-    wants_closes = any(value is not None for value in filters)
-    closes = {
-        d: (spot, vix) for d, spot, vix in (load_index_closes(parquet_dir) if wants_closes else []) if spot and vix
-    }
-    test = _Backtest(req, closes)
-    for day in _iter_days(Path(parquet_dir) / f"symbol={req.symbol.upper()}", req.from_date, req.to_date):
-        test.run_day(day)
-    return test.result()
+
+
+def needs_closes(req: BacktestRunRequest) -> bool:
+    return any(v is not None for v in (req.vix_min, req.vix_max, req.gap_min_pct, req.gap_max_pct))
+
+
+def stored_closes(parquet_dir: str | Path) -> dict[date, tuple[float, float]]:
+    return {d: (spot, vix) for d, spot, vix in load_index_closes(parquet_dir) if spot and vix}
+
+
+def run_many(parquet_dir: str | Path, reqs: list[BacktestRunRequest]) -> list[BacktestRunResponse]:
+    """Run several strategies, reading each stored day only once per index."""
+    for req in reqs:
+        check_request(req)
+    closes = stored_closes(parquet_dir) if any(map(needs_closes, reqs)) else {}
+    engines = [StrategyEngine(req, closes) for req in reqs]
+    for symbol in dict.fromkeys(req.symbol for req in reqs):
+        same = [e for e in engines if e.req.symbol == symbol]
+        start, end = min(e.req.from_date for e in same), max(e.req.to_date for e in same)
+
+        def wanted(day: date, same: list[StrategyEngine] = same) -> bool:
+            return any(e.req.from_date <= day <= e.req.to_date and e.needs_day(day) for e in same)
+
+        for day in iter_days(Path(parquet_dir) / f"symbol={symbol.upper()}", start, end, wanted):
+            for engine in same:
+                if engine.req.from_date <= day.day <= engine.req.to_date:
+                    engine.run_day(day)
+    return [engine.result() for engine in engines]

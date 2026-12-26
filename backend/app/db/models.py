@@ -281,6 +281,52 @@ class PaperLogModel(Base):
     message: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class StrategyRuleModel(Base):
+    """A saved strategy in the backtester's format, which can also be paper traded."""
+
+    __tablename__ = "strategy_rules"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    request_json: Mapped[dict] = mapped_column(JSON_VARIANT, nullable=False)
+    paper: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    paper_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    state_json: Mapped[dict | None] = mapped_column(JSON_VARIANT, nullable=True)
+    # Two copies of the server can run during a deploy. Only the first to save a step keeps it.
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    __mapper_args__ = {"version_id_col": version}  # noqa: RUF012 - read once by SQLAlchemy
+
+
+class StrategyRuleTradeModel(Base):
+    __tablename__ = "strategy_rule_trades"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    rule_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("strategy_rules.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    closed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    record_json: Mapped[dict] = mapped_column(JSON_VARIANT, nullable=False)
+    net_pnl: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+
+
+class StrategyRuleLogModel(Base):
+    __tablename__ = "strategy_rule_log"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    rule_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("strategy_rules.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class BrokerTradeModel(Base):
     """An execution from Dhan's own trade history, wherever the order was placed."""
 
