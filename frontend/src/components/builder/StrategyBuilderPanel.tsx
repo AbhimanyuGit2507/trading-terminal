@@ -46,6 +46,7 @@ import { useRiskStore } from "@/stores/riskStore";
 import { CommitNumberInput } from "@/components/ui/CommitNumberInput";
 import {
   asPlan,
+  dropWarning,
   bookPnl,
   guardsAreBlind,
   holdsDhanWork,
@@ -227,6 +228,12 @@ export function StrategyBuilderPanel() {
   const guardsBlind =
     (dailyMaxLossLimit !== null || profitTarget !== null) &&
     guardsAreBlind(openLegs, activeLegQuotes);
+  const hasChain = useMarketStore((s) => s.spot > 0 && s.strikes.length > 0);
+  const watchedHere =
+    (openLegs.some((l) => l.placed_mode) && (dailyMaxLossLimit !== null || profitTarget !== null)) ||
+    openLegs.some(
+      (l) => l.placed_mode && !isDhanMode(l.placed_mode) && (l.stop_loss_price != null || l.target_price != null)
+    );
   const primaryLotSize = openLegs[0]?.lot_size ?? (lotSize || 65);
   const totalOpenLots = openLegs
     .filter((l) => l.enabled || l.placed_mode)
@@ -255,6 +262,8 @@ export function StrategyBuilderPanel() {
       );
       return;
     }
+    // With real trades on screen a preset is added beside them, so nothing is lost.
+    if (!holdsDhanWork(legs) && !confirmDrop(legs)) return;
     setIsLoadingPreset(true);
     try {
       let farSnap = null;
@@ -323,6 +332,7 @@ export function StrategyBuilderPanel() {
   };
 
   const handleLoadSavedPreset = async (saved: StrategyResponse) => {
+    if (saved.id !== strategyId && !holdsDhanWork(legs) && !confirmDrop(legs)) return;
     if (await openSavedStrategy(saved.id)) setSavedOriginName(saved.name);
   };
 
@@ -359,13 +369,8 @@ export function StrategyBuilderPanel() {
   };
 
   const confirmDrop = (dropped: StrategyLeg[]) => {
-    const atDhan = dropped.filter((l) => l.pending_action || isDhanMode(l.placed_mode));
-    return (
-      atDhan.length === 0 ||
-      window.confirm(
-        `${atDhan.map(legLabel).join(", ")} was sent to Dhan. Removing it here does NOT close it: the position stays open at Dhan. Remove it from this screen anyway?`
-      )
-    );
+    const warning = dropWarning(dropped);
+    return warning === null || window.confirm(warning);
   };
 
   const handleDuplicateLeg = (leg: StrategyLeg) => {
@@ -531,13 +536,11 @@ export function StrategyBuilderPanel() {
               >
                 <Minus className="h-2.5 w-2.5" />
               </button>
-              <input
-                type="number"
-                aria-label="Custom lot multiplier"
-                min={1}
-                max={100}
+              <CommitNumberInput
+                label="Custom lot multiplier"
+                step={1}
                 value={lotMultiplier}
-                onChange={(e) => setLotMultiplier(Number(e.target.value) || 1)}
+                onCommit={(v) => setLotMultiplier(Math.min(100, v ?? lotMultiplier))}
                 className="w-6 bg-transparent text-center font-mono text-[10px] font-semibold text-white focus:outline-none"
               />
               <button
@@ -643,8 +646,8 @@ export function StrategyBuilderPanel() {
         </div>
 
         {/* Execution Buttons */}
-        <div className="ml-auto flex shrink-0 flex-nowrap items-center gap-1">
-          {riskState?.daily_kill_switch_active ? (
+        <div className="touch-targets ml-auto flex shrink-0 flex-nowrap items-center gap-1">
+          {riskState?.daily_kill_switch_active && !isSim ? (
             <span className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold text-rose-300">
               <AlertTriangle className="h-3 w-3" />
               Halted
@@ -655,8 +658,12 @@ export function StrategyBuilderPanel() {
               onClick={handlePlaceOrders}
               disabled={isExecuting || planCount === 0}
               title={
-                planCount === 0
-                  ? "Every ticked leg is already executed"
+                openLegs.length === 0
+                  ? "Add a leg first: press B or S beside a strike"
+                  : planCount === 0
+                  ? openLegs.some(isPlan)
+                    ? "Tick the legs you want to place"
+                    : "Every leg is already placed"
                   : `Place ${planCount} planned leg(s)`
               }
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold text-white disabled:opacity-40 ${
@@ -721,6 +728,13 @@ export function StrategyBuilderPanel() {
         </p>
       )}
 
+      {workspaceMode === "builder" && watchedHere && (
+        <p className="shrink-0 border-b border-slate-800 bg-amber-950/30 px-2 py-1 text-[11px] text-amber-200">
+          These limits and paper stops are watched by this page, so they stop working when you close it. For an exit that
+          works without it, use Intraday.
+        </p>
+      )}
+
       {/* 2. Collapsible Ready-Made & Saved Presets Bar */}
       {presetsOpen && (
         <div className="pop-enter shrink-0 space-y-1.5 border-b border-slate-800 bg-[#0e1523] px-2 py-1.5">
@@ -728,11 +742,15 @@ export function StrategyBuilderPanel() {
             <span className="mr-1 text-[9px] font-semibold uppercase tracking-wider text-slate-500">
               Presets:
             </span>
+            {!hasChain && (
+              <span className="text-[10px] text-amber-300">These need option prices, and there are none right now.</span>
+            )}
             {STRATEGY_PRESETS.map((preset) => (
               <button
                 key={preset.key}
                 type="button"
-                disabled={isLoadingPreset || spot <= 0}
+                disabled={isLoadingPreset || !hasChain}
+                title={hasChain ? undefined : "There are no option prices right now"}
                 onClick={() => void handleApplyPreset(preset.key, preset.label)}
                 className="rounded border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-200 transition-colors hover:border-blue-500/50 hover:bg-blue-600/15 hover:text-blue-200 disabled:opacity-40"
               >
@@ -803,7 +821,7 @@ export function StrategyBuilderPanel() {
       )}
 
       {/* 3. Open Positions Table */}
-      <div className="terminal-scroll min-h-0 flex-1 overflow-auto">
+      <div className="touch-targets terminal-scroll min-h-0 flex-1 overflow-auto">
         {openLegs.length === 0 ? (
           <div className="px-4 py-6 text-center text-xs text-slate-400">
             No active legs yet. Click <span className="font-semibold text-emerald-400">B</span> /{" "}

@@ -68,7 +68,7 @@ from app.schemas.domain import (
 )
 from app.services.dhan_auth import DhanAuthError, DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
-from app.services.risk_guard import RiskGuardService, is_market_hours_ist
+from app.services.risk_guard import NOT_LOADED, RiskGuardService, is_market_hours_ist
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +173,16 @@ class _Share:
     whole: int = 1
 
 
+@dataclass(frozen=True, slots=True)
+class TradeOrders:
+    """The main account's orders of one Intraday trade. An exit with these closes only that trade's copies."""
+
+    entry: UUID
+    exits: tuple[UUID, ...]
+    account_ids: tuple[str, ...]
+    open_quantity: int  # in the main account, before this exit
+
+
 def _is_live(req: BatchOrderRequest) -> bool:
     return req.trading_mode in _LIVE_MODES
 
@@ -240,6 +250,7 @@ class AccountHub:
         self.settle_s = 10.0  # Dhan's position list may trail a fill by a moment
         self.confirm_s = 1.0  # wait before asking Dhan again whether a trade is really gone
         self.load_failed = False
+        self.main_holds = False  # real trades placed here are open in the main account
         self.accounts: dict[str, Account] = {}
         main_tokens.check_client = lambda client: self._refuse_taken(None, client)
         main_guard.on_stop = self._stop_all
@@ -280,6 +291,11 @@ class AccountHub:
 
     def _refuse_taken(self, account: Account | None, client_id: str) -> None:
         """One Dhan login per account, and an account never changes owner by a wrong paste."""
+        if account is None and self.main_holds and self._main_tokens.client_id not in (None, client_id):
+            raise DhanAuthError(
+                "This login belongs to another Dhan account, and real trades of the present one are still open "
+                "here. Close them first, or add the other account on the Accounts page. Nothing was changed."
+            )
         if account is not None:
             known = account.tokens.client_id
             if known and known != client_id:
@@ -311,8 +327,11 @@ class AccountHub:
             logger.error("Extra accounts could not be loaded: %s", exc.__class__.__name__)
             return
         self.accounts, self.load_failed = loaded, False
+        main = self._main_guard
+        # That the main settings can't be read yet is no reason to stop watching these losses.
+        stopped = main.daily_kill_switch_active and main.kill_switch_reason != NOT_LOADED
         for account in loaded.values():
-            if self._main_guard.daily_kill_switch_active and not account.guard.daily_kill_switch_active:
+            if stopped and not account.guard.daily_kill_switch_active:
                 account.guard.daily_kill_switch_active = True
                 account.guard.kill_switch_reason = ALL_STOPPED
             self._start_watcher(account)
@@ -470,7 +489,12 @@ class AccountHub:
         return uuid.uuid5(key, f"account:{account_id}")
 
     async def execute(
-        self, session: AsyncSession, req: BatchOrderRequest, key: UUID, main: ExecutionProvider
+        self,
+        session: AsyncSession,
+        req: BatchOrderRequest,
+        key: UUID,
+        main: ExecutionProvider,
+        own: TradeOrders | None = None,
     ) -> ExecutionResultSchema:
         """Place the main account's order, and the same trade in the other accounts."""
         exiting = req.action in EXIT_ACTIONS
@@ -483,7 +507,7 @@ class AccountHub:
             result.accounts = await self.report(key, result)
             return result
         if exiting:
-            return await self._execute_exit(session, req, key, main)
+            return await self._execute_exit(session, req, key, main, own)
 
         self._turn += 1
         turn = self._turn
@@ -508,7 +532,12 @@ class AccountHub:
             self._running.pop(key, None)
 
     async def _execute_exit(
-        self, session: AsyncSession, req: BatchOrderRequest, key: UUID, main: ExecutionProvider
+        self,
+        session: AsyncSession,
+        req: BatchOrderRequest,
+        key: UUID,
+        main: ExecutionProvider,
+        own: TradeOrders | None,
     ) -> ExecutionResultSchema:
         """A full exit goes to everyone at once. Part of a trade is closed in the main account
         first, so a refused attempt does not shrink the copies again and again."""
@@ -519,12 +548,14 @@ class AccountHub:
             leg.lots >= _lots(leg.contract_id, abs(ours.get(leg.contract_id, _Holding()).quantity))
             for leg in req.legs
         )
-        everyone = list(self.accounts.values())
+        if own is not None:
+            full = all(leg.lots >= _lots(leg.contract_id, own.open_quantity) for leg in req.legs)
+        everyone = self._holders(own)
         self._running[key] = everyone
 
         async def send(shares: dict[str, _Share]) -> list[AccountCopySchema]:
             return self._remember(
-                key, await asyncio.gather(*(self._copy(a, key, self._exit(a, req, key, shares)) for a in everyone))
+                key, await asyncio.gather(*(self._copy(a, key, self._exit(a, req, key, shares, own)) for a in everyone))
             )
 
         try:
@@ -543,10 +574,68 @@ class AccountHub:
             except (RuntimeError, ValueError) as exc:
                 exc.args = (f"{exc} Nothing was closed in the other accounts either.",)
                 raise
-            result.accounts = await send(await self._shares(req, result))
+            result.accounts = await send(await self._shares(req, result, own))
             return result
         finally:
             self._running.pop(key, None)
+
+    def _holders(self, own: TradeOrders | None) -> list[Account]:
+        return [a for a in self.accounts.values() if own is None or a.id in own.account_ids]
+
+    async def exit_copies(self, req: BatchOrderRequest, own: TradeOrders) -> list[AccountCopySchema]:
+        """Close a trade in the other accounts only. The main account has nothing to close, or can't."""
+        self._mark_closed(leg.contract_id for leg in req.legs)
+        key, everyone = uuid.uuid4(), self._holders(own)
+        self._running[key] = everyone
+        try:
+            done = await asyncio.gather(*(self._copy(a, key, self._exit(a, req, None, {}, own)) for a in everyone))
+            return self._remember(key, done)
+        finally:
+            self._running.pop(key, None)
+
+    async def still_open(self, contract_id: str, side: str, live: bool, own: TradeOrders) -> dict[str, str]:
+        """Which of these accounts still hold this trade, or may: id and name. Not sure counts as open."""
+        left: dict[str, str] = {}
+        way = 1 if side == "BUY" else -1
+        for account in self._holders(own):
+            async with self._sessions() as session:
+                if live:
+                    await self._settle(session, account.broker)
+                    waiting = await self._working(session, account, [(contract_id, "SELL" if way > 0 else "BUY")], own=own)
+                    unsure = await self._unsure(session, account, {contract_id})
+                    if waiting or unsure:
+                        left[account.id] = account.name
+                        continue
+                held = await self._holdings(session, account.id, live, {contract_id})
+                ours, _ = await self._copied(session, account, own, contract_id, live)
+            if min(held.get(contract_id, _Holding()).quantity * way, ours) > 0:
+                left[account.id] = account.name
+        return left
+
+    async def _copied(
+        self, session: AsyncSession, account: Account, own: TradeOrders, contract_id: str, live: bool
+    ) -> tuple[int, UUID]:
+        """How much of this one trade the account still holds, and a free key for an exit of only the copies."""
+        model: Any = LiveOrderModel if live else VirtualOrderModel
+        rows = await session.scalars(
+            select(model).where(model.account_id == account.id, model.contract_id == contract_id)
+        )
+        filled: dict[str, int] = {}
+        for row in rows.all():
+            if live and row.metadata_json.get("is_parent"):
+                continue
+            sent = str(row.metadata_json.get("batch_idempotency_key") if live else row.idempotency_key)
+            quantity = row.filled_qty if live else row.quantity * (row.status == "FILLED")
+            filled[sent] = filled.get(sent, 0) + quantity
+        number = 0
+        exits = list(own.exits)
+        while str(self._copy_key(only := uuid.uuid5(own.entry, f"copies:{number}"), account.id)) in filled:
+            exits.append(only)
+            number += 1
+        left = filled.get(str(self._copy_key(own.entry, account.id)), 0) - sum(
+            filled.get(str(self._copy_key(key, account.id)), 0) for key in exits
+        )
+        return max(0, left), only
 
     def _mark_closed(self, contracts: Iterable[str]) -> None:
         """A copy of an older entry that has not been sent yet must not open these any more."""
@@ -554,7 +643,9 @@ class AccountHub:
         for contract_id in contracts:
             self._closed_at[contract_id] = self._turn
 
-    async def _shares(self, req: BatchOrderRequest, result: ExecutionResultSchema) -> dict[str, _Share]:
+    async def _shares(
+        self, req: BatchOrderRequest, result: ExecutionResultSchema, own: TradeOrders | None
+    ) -> dict[str, _Share]:
         """Which part of its own trade the main account has just closed, per contract."""
         contracts = {leg.contract_id for leg in req.legs}
         sent, filled = dict.fromkeys(contracts, 0), dict.fromkeys(contracts, 0)
@@ -562,6 +653,8 @@ class AccountHub:
             if not f.is_parent and f.contract_id in contracts:
                 sent[f.contract_id] += f.filled_qty if f.status in _DEAD else f.quantity
                 filled[f.contract_id] += f.filled_qty
+        if own is not None:
+            return {c: _Share(sent[c], max(1, sent[c], own.open_quantity)) for c in contracts}
         async with self._sessions() as session:
             left = {
                 c: h.quantity for c, h in (await self._holdings(session, None, _is_live(req), contracts)).items()
@@ -662,25 +755,36 @@ class AccountHub:
         return account.says("WAITING" if waiting else "PROBLEM", result.message or "", lots)
 
     async def _exit(
-        self, account: Account, req: BatchOrderRequest, key: UUID, shares: dict[str, _Share]
+        self,
+        account: Account,
+        req: BatchOrderRequest,
+        key: UUID | None,
+        shares: dict[str, _Share],
+        own: TradeOrders | None = None,
     ) -> AccountCopySchema:
         """Close the copied trade in these contracts, or the given share of it."""
         async with account.lock:
-            return await self._exit_locked(account, req, key, shares)
+            return await self._exit_locked(account, req, key, shares, own)
 
     async def _exit_locked(
-        self, account: Account, req: BatchOrderRequest, key: UUID, shares: dict[str, _Share]
+        self,
+        account: Account,
+        req: BatchOrderRequest,
+        key: UUID | None,
+        shares: dict[str, _Share],
+        own: TradeOrders | None = None,
     ) -> AccountCopySchema:
         live = _is_live(req)
         wanted = {(leg.contract_id, leg.side): leg for leg in req.legs}
         contracts = {c for c, _ in wanted}
         problems: list[str] = []
+        blocked: set[str] = set()  # an earlier exit may still fill, so a second could sell twice
         stray: list[LiveOrderModel] = []
         async with self._sessions() as session:
             if live:
                 await self._settle(session, account.broker)
                 # An entry still waiting would open the trade after everyone has left it.
-                stray = await self._working(session, account, wanted)
+                stray = await self._working(session, account, wanted, own=own)
                 if stray and any(share.part < share.whole for share in shares.values()):
                     stray = []
                     problems.append("Its entry is still waiting at Dhan, so it may end up holding more than its share.")
@@ -691,6 +795,17 @@ class AccountHub:
                         problems.append(f"Could not cancel a waiting order: {_reason(exc)}")
                 if stray:
                     await self._settle(session, account.broker)
+                if all(share.part == share.whole for share in shares.values()):
+                    # An earlier exit that is still waiting is replaced, never added to.
+                    late = await self._working(session, account, wanted, exits=True, own=own)
+                    for row in late:
+                        try:
+                            await account.broker.cancel_order("LIVE", str(row.broker_order_id))
+                        except (DhanBrokerError, DhanAuthError) as exc:
+                            logger.warning("Replacing an exit: %s", _reason(exc))  # it may just have filled
+                    if late:
+                        await self._settle(session, account.broker)
+                blocked = await self._unsure(session, account, contracts, exits_only=True)
                 for contract_id in await self._unsure(session, account, contracts):
                     problems.append(
                         f"Dhan has not confirmed an earlier order in {contract_name(contract_id)}. It may be "
@@ -704,9 +819,20 @@ class AccountHub:
             for contract_id in open_now:
                 held[contract_id].quantity = _same_way(held[contract_id].quantity, real.get(contract_id, 0))
 
+        if own is not None:
+            async with self._sessions() as session:
+                for contract_id, side in wanted:
+                    ours, only = await self._copied(session, account, own, contract_id, live)
+                    key = key or only
+                    if contract_id in held:
+                        h = held[contract_id]
+                        h.quantity = _same_way(h.quantity, ours if side == "SELL" else -ours)
+
         legs: list[OrderLegInstruction] = []
         kept: list[str] = []
         for (contract_id, side), leg in wanted.items():
+            if contract_id in blocked:
+                continue
             mine = held.get(contract_id, _Holding())
             have = _lots(contract_id, mine.quantity if side == "SELL" else -mine.quantity)
             if have <= 0:
@@ -738,33 +864,42 @@ class AccountHub:
             if open_now:
                 return account.says("DONE", "Already closed.")
             raise _Skip("")
-        result = await self._send(account, req, legs, key)
+        result = await self._send(account, req, legs, key or uuid.uuid4())
         result.message = " ".join(m for m in (result.message, note, *problems) if m)
         if problems:
             result.status = "PROBLEM"
         return result
 
     async def _working(
-        self, session: AsyncSession, account: Account, wanted: Iterable[tuple[str, str]]
+        self, session: AsyncSession, account: Account, wanted: Iterable[tuple[str, str]], exits: bool = False,
+        own: TradeOrders | None = None,
     ) -> list[LiveOrderModel]:
-        """Entries of this account in these contracts that could still fill."""
-        entry_sides = {(c, "BUY" if side == "SELL" else "SELL") for c, side in wanted}
+        """Entries (or exits) of this account in these contracts that could still fill."""
+        sides = {(c, side if exits else "BUY" if side == "SELL" else "SELL") for c, side in wanted}
+        kind = LiveOrderModel.action.in_ if exits else LiveOrderModel.action.not_in
         rows = await session.scalars(
             select(LiveOrderModel).where(
                 LiveOrderModel.account_id == account.id,
                 LiveOrderModel.environment == "LIVE",
-                LiveOrderModel.action.not_in(tuple(EXIT_ACTIONS)),
-                LiveOrderModel.contract_id.in_({c for c, _ in entry_sides}),
+                kind(tuple(EXIT_ACTIONS)),
+                LiveOrderModel.contract_id.in_({c for c, _ in sides}),
                 LiveOrderModel.broker_order_id.is_not(None),
                 LiveOrderModel.status.in_(tuple(WORKING_STATUSES)),
             )
         )
-        return [r for r in rows.all() if (r.contract_id, r.side) in entry_sides]
+        found = [r for r in rows.all() if (r.contract_id, r.side) in sides]
+        if own is None or exits:
+            return found
+        entry = str(self._copy_key(own.entry, account.id))  # the Builder's waiting orders are not ours
+        return [r for r in found if r.metadata_json.get("batch_idempotency_key") == entry]
 
-    async def _unsure(self, session: AsyncSession, account: Account, contracts: set[str]) -> set[str]:
+    async def _unsure(
+        self, session: AsyncSession, account: Account, contracts: set[str], exits_only: bool = False
+    ) -> set[str]:
         """Contracts with an order whose fate at Dhan is not known."""
         rows = await session.scalars(
             select(LiveOrderModel.contract_id).where(
+                *([LiveOrderModel.action.in_(tuple(EXIT_ACTIONS))] if exits_only else []),
                 LiveOrderModel.account_id == account.id,
                 LiveOrderModel.environment == "LIVE",
                 LiveOrderModel.contract_id.in_(contracts),
@@ -776,7 +911,8 @@ class AccountHub:
 
     async def _at_dhan(self, broker: DhanExecutionProvider, contracts: set[str]) -> dict[str, int]:
         """Net quantity in the whole Dhan account. Fails rather than guess that nothing is open."""
-        await self._scrip.ensure_loaded()
+        async with self._sessions() as session:
+            await broker.know_contracts(session, contracts)
         for contract_id in contracts:
             known = self._scrip.to_dhan(contract_id)
             if known is None or self._scrip.to_contract(*known) != contract_id:
@@ -789,6 +925,13 @@ class AccountHub:
             if position.contract_id is not None:
                 real[position.contract_id] = real.get(position.contract_id, 0) + position.net_qty
         return real
+
+    async def holds_real_trades(self, session: AsyncSession, account_id: str | None) -> bool:
+        """Whether real trades placed from here are still open in this account (None: the main one)."""
+        return any(h.quantity for h in (await self._holdings(session, account_id, True)).values())
+
+    async def note_main_holdings(self, session: AsyncSession) -> None:
+        self.main_holds = await self.holds_real_trades(session, None)
 
     async def main_position(self, contract_id: str) -> int:
         """Net quantity the main account holds at Dhan. Fails rather than guess that it is nothing."""

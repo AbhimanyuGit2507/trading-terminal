@@ -1,7 +1,7 @@
 "use client";
 
 import { Download } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BASE, CATEGORY, Chart, GRID, INK, POSITIVE } from "@/components/automation/charts";
 import { RulesForm } from "@/components/journal/RulesForm";
 import { BUTTON, CARD, Choice, errorText, Fact, FIELD, money, Problem, QUIET_BUTTON, TH } from "@/components/ui/panel";
@@ -111,17 +111,23 @@ export function JournalPanel() {
   const [showAll, setShowAll] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
 
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++asked.current; // a slow answer for the other book must not land under this one
     try {
       const [j, f] = await Promise.all([getJournal(book, days), getFillQuality(days)]);
+      if (mine !== asked.current) return;
       setJournal(j);
       setFills(f);
       setError(null);
     } catch (err) {
-      setError(errorText(err));
+      if (mine === asked.current) setError(errorText(err));
     }
   }, [book, days]);
-  useEffect(() => void load(), [load]);
+  useEffect(() => {
+    setJournal(null);
+    void load();
+  }, [load]);
   useEffect(() => {
     getRules()
       .then((state) => {

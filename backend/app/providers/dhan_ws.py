@@ -11,7 +11,6 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from datetime import time as clock_time
 from typing import TYPE_CHECKING, Any
 
 import duckdb
@@ -25,6 +24,7 @@ from app.core.calendar import (
     future_contract_for,
     get_instrument_spec,
     has_expired,
+    last_bar,
     time_to_expiry_years,
     to_ist,
 )
@@ -86,6 +86,7 @@ _WS_TOKEN_INVALID = frozenset({807, 808, 809, 810})
 _WS_NO_DATA_PLAN = 806
 _WS_TOO_MANY = 805
 _WS_TOO_MANY_BACKOFF_S = 60.0
+_WS_SILENT_AFTER_S = 20.0  # an open market moves the index every second
 # A REST snapshot older than this must not be used to price a live order.
 _LIVE_SNAPSHOT_MAX_AGE_S = 15.0
 _VIX_CID = "IDX_I:INDIAVIX:SPOT"
@@ -263,6 +264,7 @@ class DhanLiveMarketProvider:
         self.candles: dict[str, MinuteCandle] = {}
         self._subscribed_keys: set[tuple[str, str]] = set()
         self._desired_contracts: set[str] = set()
+        self._pinned: set[str] = set()  # streamed whatever is on screen
         self._ws: Any = None
         self._ws_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
@@ -415,8 +417,8 @@ class DhanLiveMarketProvider:
             return
 
         cid = self.scrip_master.to_contract(pkt.exchange_segment, pkt.security_id)
-        if cid is None:
-            return
+        if cid is None or (self._connected_ws and self.scrip_master.to_dhan(cid) not in self._subscribed_keys):
+            return  # sent just before Dhan heard that we no longer want it: it would never change again
 
         sched = get_market_schedule()
         if (
@@ -483,11 +485,7 @@ class DhanLiveMarketProvider:
                     self._ws = ws
                     self._connected_ws = True
                     await self._send_subscription_diff(ws, self._desired_contracts)
-                    async for message in ws:
-                        if isinstance(message, bytes):
-                            self.process_binary_message(message)
-                        if self._stop_event.is_set():
-                            break
+                    await self._read(ws)
             except asyncio.CancelledError:
                 raise
             except (websockets.WebSocketException, OSError, TimeoutError) as exc:
@@ -504,6 +502,26 @@ class DhanLiveMarketProvider:
             self._ws_retry_after_s = 0.0
             backoff = min(30.0, backoff * 2.0)
 
+    @staticmethod
+    def _market_open() -> bool:
+        from app.services.market_schedule import get_market_schedule
+
+        return get_market_schedule().is_market_open_at(datetime.now(IST))[0]
+
+    async def _read(self, ws: Any) -> None:
+        """Take in prices until the feed ends, or stays silent while the market is open."""
+        while not self._stop_event.is_set():
+            try:
+                message = await asyncio.wait_for(ws.recv(), _WS_SILENT_AFTER_S)
+            except TimeoutError:
+                if self._subscribed_keys and self._market_open():
+                    # The connection answers, but its prices stand still: they must not pass for live.
+                    logger.warning("Dhan live feed sent nothing for %.0f s; connecting again", _WS_SILENT_AFTER_S)
+                    return
+                continue
+            if isinstance(message, bytes):
+                self.process_binary_message(message)
+
     def _update_desired_subscriptions(
         self, symbol: str, expiry: date, strikes: list[float], active_contracts: list[str]
     ) -> None:
@@ -517,7 +535,16 @@ class DhanLiveMarketProvider:
             desired.add(build_option_contract_id(spec.exchange, symbol, expiry, k, "CE"))
             desired.add(build_option_contract_id(spec.exchange, symbol, expiry, k, "PE"))
         desired.update(active_contracts)
+        self._stream(desired | self._pinned)
 
+    def keep_streaming(self, contract_ids: set[str]) -> None:
+        """Contracts whose price is watched on the server, also when no screen is open."""
+        pinned = contract_ids | {build_spot_contract_id(parse_contract_id(c).symbol) for c in contract_ids}
+        if pinned != self._pinned:
+            self._pinned = pinned
+            self._stream(self._desired_contracts | pinned)
+
+    def _stream(self, desired: set[str]) -> None:
         changed = desired != self._desired_contracts
         self._desired_contracts = desired
         if changed and self._ws is not None and self._connected_ws:
@@ -544,7 +571,7 @@ class DhanLiveMarketProvider:
                     "interval": "1",
                     "oi": False,
                     "fromDate": f"{today.isoformat()} 09:15:00",
-                    "toDate": f"{today.isoformat()} 15:30:00",
+                    "toDate": f"{today.isoformat()} 15:45:00",
                 },
             )
             if resp.status_code < 400:
@@ -714,12 +741,12 @@ class DhanLiveMarketProvider:
             ]
         return calendar_get_expiries(sym, now_ist, count=count)
 
-    async def _last_stored_moment(self, symbol: str) -> datetime | None:
+    async def _last_stored_moment(self, symbol: str, expiry: date | None = None) -> datetime | None:
         """The close of the newest stored day, which stands in for live prices while Dhan is off."""
         if self.parquet_provider is None:
             return None
         day = await asyncio.to_thread(self.parquet_provider.latest_date, symbol)
-        return datetime.combine(day, clock_time(15, 29, 59, 999999), tzinfo=IST) if day else None
+        return last_bar(day, expiry).replace(second=59, microsecond=999999, tzinfo=IST) if day else None
 
     async def get_option_chain(
         self, symbol: str, expiry: date | None = None, as_of: datetime | None = None
@@ -738,7 +765,9 @@ class DhanLiveMarketProvider:
 
         # 1. No live Dhan data: the last recorded day, else (tests only) the mock, else an empty chain
         if not self.token_manager.market_data_ready():
-            latest_dt = await self._last_stored_moment(sym)
+            latest_dt = await self._last_stored_moment(sym, expiry if as_of is not None else chosen_expiry)
+            if latest_dt is not None and as_of is not None and now_ist.date() == latest_dt.date():
+                latest_dt = min(latest_dt, now_ist)
             if self.parquet_provider is not None and latest_dt is not None:
                 try:
                     if as_of is not None:
@@ -764,7 +793,7 @@ class DhanLiveMarketProvider:
 
         if spot_tick is None or spot_tick.ltp <= 0:
             if resolve_effective_as_of(None)[1]:  # closed: the last session's recorded prices are the newest
-                latest_dt = await self._last_stored_moment(sym)
+                latest_dt = await self._last_stored_moment(sym, chosen_expiry)
                 if self.parquet_provider is not None and latest_dt is not None:
                     with suppress(FileNotFoundError, ValueError, duckdb.Error):
                         stored, _ = await self.parquet_provider.get_option_chain(

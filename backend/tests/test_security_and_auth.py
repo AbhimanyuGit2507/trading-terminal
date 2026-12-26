@@ -247,3 +247,24 @@ def test_auto_ingest_and_catchup_no_credentials_clean() -> None:
     assert res["reason"] == "no_credentials"
 
 
+
+
+def test_guesses_by_a_stranger_do_not_lock_the_owner_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from app import main
+    from app.api.v1 import system
+    from app.core.security import auth_rate_limiter
+
+    for module in (main, system):
+        monkeypatch.setattr(module, "verify_terminal_key", lambda key: key == "right")
+    monkeypatch.setattr(main, "is_auth_required", lambda: True)
+    client = TestClient(main.app)
+    try:
+        wrong = [client.post("/api/v1/system/auth-verify", json={"key": f"guess {i}"}) for i in range(20)]
+        assert wrong[-1].status_code == 429
+        assert client.get("/api/v1/nothing", headers={"X-Terminal-Key": "guess"}).status_code == 429
+        assert client.get("/api/v1/nothing", headers={"X-Terminal-Key": "right"}).status_code == 404
+        assert client.post("/api/v1/system/auth-verify", json={"key": "right"}).status_code == 200
+    finally:
+        auth_rate_limiter._failures.clear()

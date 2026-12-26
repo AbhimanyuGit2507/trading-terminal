@@ -25,7 +25,7 @@ export function formatDhanPill(
       ? ` · ${dhanStatus.account_name}`
       : "";
     return {
-      label: `Dhan Live (${timeSuffix})`,
+      label: wsStatus === "disconnected" ? "Dhan: Reconnecting" : `Dhan Live (${timeSuffix})`,
       tone: wsStatus === "connected" ? "emerald" : "amber",
       title: `Live Dhan prices${accountLabel} — WS ${wsStatus}. Click to manage token.`,
     };

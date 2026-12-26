@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import logging
+import time
 from collections.abc import Iterable, Iterator
 from datetime import date, datetime
 from itertools import islice
@@ -32,6 +34,9 @@ DEFAULT_INDEX_SECURITY_IDS: dict[str, tuple[str, str]] = {
     "IDX_I:INDIAVIX:SPOT": ("IDX_I", "21"),
 }
 
+logger = logging.getLogger(__name__)
+
+_RETRY_S = 120.0
 _SUPPORTED_UNDERLYINGS = frozenset({"NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"})
 
 # Dhan numeric ExchangeSegment codes in binary WS packets -> string segment
@@ -119,6 +124,7 @@ class DhanScripMaster:
         self.loaded_at: datetime | None = None
         self.listed_lots: dict[str, dict[date, int]] = {}
         self._load_lock = asyncio.Lock()
+        self._try_again_at = 0.0
 
     def is_fresh_today(self) -> bool:
         if not self.cache_path.exists():
@@ -129,7 +135,12 @@ class DhanScripMaster:
             DEFAULT_INDEX_SECURITY_IDS
         )
 
-    def load_from_csv_iter(self, lines: Any) -> int:
+    def learn(self, contract_id: str, segment: str, security_id: str) -> None:
+        """A contract this app has traded before, so that leaving it never waits for the full list."""
+        self.contract_to_dhan.setdefault(contract_id, (segment, security_id))
+        self.dhan_to_contract.setdefault((segment, security_id), contract_id)
+
+    def load_from_csv_iter(self, lines: Any, keep_if_worse: bool = False) -> int:
         c2d: dict[str, tuple[str, str]] = dict(DEFAULT_INDEX_SECURITY_IDS)
         d2c: dict[tuple[str, str], str] = {
             v: k for k, v in DEFAULT_INDEX_SECURITY_IDS.items()
@@ -205,6 +216,10 @@ class DhanScripMaster:
             d2c[key] = cid
             count += 1
 
+        fewest = max(len(DEFAULT_INDEX_SECURITY_IDS) + 1, len(self.contract_to_dhan) // 2)
+        if keep_if_worse and len(c2d) < fewest:
+            # An error page or half a file must not replace a list that works.
+            raise ValueError("Dhan's instrument list is incomplete.")
         self.contract_to_dhan = c2d
         self.dhan_to_contract = d2c
         self.listed_lots = lots
@@ -217,11 +232,20 @@ class DhanScripMaster:
     def _load_from_file_sync(self) -> int:
         with self.cache_path.open("r", encoding="utf-8", errors="ignore") as fh:
             count = self.load_from_csv_iter(_index_lines(fh))
-        file_day = datetime.fromtimestamp(self.cache_path.stat().st_mtime, tz=IST).date()
+        self.loaded_at = datetime.fromtimestamp(self.cache_path.stat().st_mtime, tz=IST)
+        file_day = self.loaded_at.date()
         # Only a full download is authoritative; ignore truncated or partial files.
         if len(self.listed_lots) == len(_SUPPORTED_UNDERLYINGS):
             register_listed_contracts(self.listed_lots, file_day)
         return count
+
+    def _take_download(self, tmp_path: Path) -> int:
+        with tmp_path.open("r", encoding="utf-8", errors="ignore") as fh:
+            self.load_from_csv_iter(_index_lines(fh), keep_if_worse=True)
+        tmp_path.replace(self.cache_path)
+        if len(self.listed_lots) == len(_SUPPORTED_UNDERLYINGS):  # only a full list is authoritative
+            register_listed_contracts(self.listed_lots, datetime.now(IST).date())
+        return len(self.contract_to_dhan)
 
     async def ensure_loaded(
         self,
@@ -242,10 +266,10 @@ class DhanScripMaster:
             if not force_refresh and self.cache_path.exists():
                 mtime_ist = to_ist(datetime.fromtimestamp(self.cache_path.stat().st_mtime, tz=IST))
                 if mtime_ist.date() == today_ist:
-                    if len(self.contract_to_dhan) > len(DEFAULT_INDEX_SECURITY_IDS):
-                        return len(self.contract_to_dhan)
                     return await asyncio.to_thread(self._load_from_file_sync)
 
+            if not force_refresh and time.monotonic() < self._try_again_at:
+                return len(self.contract_to_dhan)
             try:
                 if http_client is not None:
                     resp = await http_client.get(DHAN_SCRIP_MASTER_URL)
@@ -254,8 +278,7 @@ class DhanScripMaster:
                         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
                         tmp_path = self.cache_path.with_suffix(".tmp")
                         tmp_path.write_text(txt, encoding="utf-8")
-                        tmp_path.replace(self.cache_path)
-                        return self._load_from_file_sync()
+                        return self._take_download(tmp_path)
                     return await asyncio.to_thread(_write_and_parse, resp.text)
                 async with create_dhan_httpx_client(timeout=45.0, follow_redirects=True) as client:
                     self.cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -265,10 +288,11 @@ class DhanScripMaster:
                         with tmp_path.open("wb") as out_fh:
                             async for chunk in resp.aiter_bytes(chunk_size=65536):
                                 out_fh.write(chunk)
-                    tmp_path.replace(self.cache_path)
-                return await asyncio.to_thread(self._load_from_file_sync)
-            except (httpx.HTTPError, OSError, ValueError):
-                if self.cache_path.exists():
+                return await asyncio.to_thread(self._take_download, tmp_path)
+            except (httpx.HTTPError, OSError, ValueError) as exc:
+                logger.warning("Dhan's instrument list could not be loaded: %s", exc)
+                self._try_again_at = time.monotonic() + _RETRY_S
+                if self.cache_path.exists() and self.loaded_at is None:
                     return await asyncio.to_thread(self._load_from_file_sync)
                 return len(self.contract_to_dhan)
 

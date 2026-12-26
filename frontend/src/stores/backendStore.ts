@@ -30,6 +30,24 @@ export interface BackendLifecycleState {
   startKeepAlive: () => () => void;
 }
 
+interface Asked {
+  status: ReturnType<typeof getAuthStatus>;
+  verified: ReturnType<typeof verifyTerminalPasscode> | null;
+}
+
+/** What the server says about the passcode, or null when it didn't say anything. */
+async function answered({ status, verified }: Asked): Promise<Pick<BackendLifecycleState, "phase" | "authRequired"> | null> {
+  try {
+    if (!(await status).auth_required) return { phase: "ready", authRequired: false };
+    if (verified && (await verified).authenticated) return { phase: "ready", authRequired: true };
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status >= 500) return null;
+    // Only a real "wrong passcode" answer may forget it.
+    if (err.status === 401) clearTerminalKey();
+  }
+  return { phase: "locked", authRequired: true };
+}
+
 export const useBackendStore = create<BackendLifecycleState>((set, get) => ({
   phase: "checking",
   wakeAttempts: 0,
@@ -49,7 +67,7 @@ export const useBackendStore = create<BackendLifecycleState>((set, get) => ({
     let attempts = 0;
 
     // Ask everything at once: one round trip instead of three when the server is awake.
-    const ask = () => {
+    const ask = (): Asked => {
       const key = getTerminalKey();
       const status = getAuthStatus();
       const verified = key ? verifyTerminalPasscode(key) : null;
@@ -58,66 +76,28 @@ export const useBackendStore = create<BackendLifecycleState>((set, get) => ({
       verified?.catch(() => undefined);
       return { status, verified };
     };
-    let asked: ReturnType<typeof ask> | null = null;
+    let asked: Asked | null = null;
 
+    // Only the server can say that a passcode is needed. While it doesn't answer, keep trying.
     while (true) {
       attempts += 1;
       const ping = pingBackendHealth(8000);
       asked ??= ask();
-      const ok = await ping;
-      if (ok) {
-        if (attempts > 1) asked = ask(); // the first ones went to a sleeping server
-        break;
+      if (await ping) {
+        if (attempts > 1) asked = ask(); // the first ones went to a server that didn't answer
+        const phase = await answered(asked);
+        if (phase !== null) {
+          setBackendReadyForLogs(phase.phase === "ready");
+          set({ ...phase, authError: null, ...(phase.phase === "ready" ? { lastKeepAliveAt: Date.now() } : {}) });
+          return;
+        }
       }
-
       set({
         phase: "waking",
         wakeAttempts: attempts,
         wakeElapsedSec: Math.max(1, Math.round((Date.now() - startMs) / 1000)),
       });
       await new Promise((r) => setTimeout(r, 3000));
-    }
-
-    try {
-      const authStatus = await asked.status;
-      if (!authStatus.auth_required) {
-        setBackendReadyForLogs(true);
-        set({
-          phase: "ready",
-          authRequired: false,
-          authError: null,
-          lastKeepAliveAt: Date.now(),
-        });
-        return;
-      }
-
-      if (asked.verified) {
-        try {
-          const verified = await asked.verified;
-          if (verified.authenticated) {
-            setBackendReadyForLogs(true);
-            set({
-              phase: "ready",
-              authRequired: true,
-              authError: null,
-              lastKeepAliveAt: Date.now(),
-            });
-            return;
-          }
-        } catch (err) {
-          // Only a real "wrong passcode" answer may forget it, not a network hiccup.
-          if (err instanceof ApiError && err.status === 401) clearTerminalKey();
-        }
-      }
-
-      set({ phase: "locked", authRequired: true, authError: null });
-    } catch {
-      // Fail closed if auth-status probe fails so protected terminals never bypass lock screen
-      set({
-        phase: "locked",
-        authRequired: true,
-        authError: "Unable to verify terminal authentication. Retry or enter passcode.",
-      });
     }
   },
 

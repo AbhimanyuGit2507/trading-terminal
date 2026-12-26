@@ -12,7 +12,10 @@ from app.core.contracts import ExchangeSegment, build_future_contract_id
 
 IST = ZoneInfo("Asia/Kolkata")
 MARKET_OPEN_IST = time(9, 15)
+# The cash market's close. A contract stops trading and settles at this time on its expiry day.
 MARKET_CLOSE_IST = time(15, 30)
+# Other index options trade longer since the exchanges added a closing auction.
+_LONGER_SESSIONS = ((date(2026, 12, 7), time(15, 45)), (date(2026, 8, 3), time(15, 40)))
 SECONDS_PER_CALENDAR_YEAR = 365.0 * 86400.0
 
 IndexSymbol = Literal["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"]
@@ -237,6 +240,25 @@ def future_contract_for(symbol: str, expiry: date) -> str:
     """The future that trades beside this option expiry. Futures expire monthly, options weekly."""
     monthly = next((e.expiry_date for e in get_expiries(symbol, expiry) if e.is_monthly), expiry)
     return build_future_contract_id(get_instrument_spec(symbol, monthly).exchange, symbol, monthly)
+
+
+def options_close(day: date) -> time:
+    """When index options stop trading on this day, apart from those that expire on it."""
+    return next((close for since, close in _LONGER_SESSIONS if day >= since), MARKET_CLOSE_IST)
+
+
+def contract_close(expiry: date, day: date) -> time:
+    """When a contract with this expiry stops trading on this day."""
+    return MARKET_CLOSE_IST if expiry == day else options_close(day)
+
+
+def last_bar(day: date, expiry: date | None = None) -> datetime:
+    """The start of the day's last one-minute bar, as naive IST like the stored prices.
+
+    With an expiry: that contract's own last bar.
+    """
+    close = options_close(day) if expiry is None else contract_close(expiry, day)
+    return datetime.combine(day, close) - timedelta(minutes=1)
 
 
 def expiry_settlement_datetime(expiry_date: date) -> datetime:

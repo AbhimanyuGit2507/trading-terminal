@@ -5,7 +5,7 @@ import { Trash2, X } from "lucide-react";
 import { deleteStrategy, listStrategies } from "@/lib/api/client";
 import type { StrategyResponse } from "@/lib/api/types";
 import { formatIstDateTime, formatSignedInr } from "@/lib/format";
-import { holdsDhanWork } from "@/lib/orders/book";
+import { dropWarning, holdsDhanWork } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
 import { goTo } from "@/lib/navigation";
 import { useStrategyStore } from "@/stores/strategyStore";
@@ -16,8 +16,6 @@ export function StrategiesDrawer() {
   const activeDrawer = useUiStore((s) => s.activeDrawer);
   const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
   const openSavedStrategy = useStrategyStore((s) => s.openSavedStrategy);
-  const loadChain = useMarketStore((s) => s.loadChain);
-  const currentSymbol = useMarketStore((s) => s.symbol);
 
   const [items, setItems] = useState<StrategyResponse[]>([]);
   const [loading, setLoading] = useState(false);
@@ -52,15 +50,19 @@ export function StrategiesDrawer() {
 
   const handleLoad = async (strat: StrategyResponse) => {
     try {
-      if (strat.symbol !== currentSymbol) {
-        await loadChain(strat.symbol);
+      setError(null);
+      const { legs, strategyId } = useStrategyStore.getState();
+      const warning = strat.id !== strategyId && !holdsDhanWork(legs) ? dropWarning(legs) : null;
+      if (warning && !window.confirm(warning)) return;
+      if (!(await openSavedStrategy(strat.id))) {
+        setError(useStrategyStore.getState().lastExecutionNotice ?? "It could not be opened.");
+        return;
       }
-      if (!(await openSavedStrategy(strat.id))) return;
       handleClose();
       const page = useUiStore.getState().navMode;
       if (page !== "builder" && page !== "simulator") await goTo("builder"); // where its legs are shown
-    } catch {
-      // keep drawer open if chain load fails
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "It could not be opened.");
     }
   };
 
@@ -79,8 +81,8 @@ export function StrategiesDrawer() {
     try {
       await deleteStrategy(id);
       setItems((prev) => prev.filter((item) => item.id !== id));
-    } catch {
-      // leave item untouched on failure
+    } catch (err) {
+      setError(`"${strat?.name ?? "It"}" was not deleted: ${err instanceof Error ? err.message : "no answer from the server"}`);
     }
   };
 

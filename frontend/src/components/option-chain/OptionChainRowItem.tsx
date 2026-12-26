@@ -60,7 +60,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
       data-strike={strike}
       onMouseEnter={() => addons.showGreeksTooltip && onHoverStrike?.(strike)}
       onContextMenu={(e) => onRowContextMenu(e, strike)}
-      className={`group cursor-context-menu border-b border-slate-800/80 text-[11px] tabular-nums transition-colors hover:bg-slate-800/60 ${
+      className={`touch-targets group cursor-context-menu border-b border-slate-800/80 text-[11px] tabular-nums transition-colors hover:bg-slate-800/60 ${
         isAtm ? "ring-1 ring-inset ring-teal-500/50" : ""
       }`}
     >

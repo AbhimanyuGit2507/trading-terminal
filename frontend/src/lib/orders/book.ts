@@ -72,6 +72,20 @@ export function holdsDhanWork(legs: StrategyLeg[]): boolean {
   return legs.some((l) => Boolean(l.pending_action) || isDhanMode(l.placed_mode));
 }
 
+/**
+ * What the user must agree to before these legs leave the screen, or null when nothing is lost.
+ * Paper trades live only in the strategy on screen, so what was not saved is forgotten.
+ */
+export function dropWarning(legs: StrategyLeg[]): string | null {
+  const atDhan = legs.filter((l) => l.pending_action || isDhanMode(l.placed_mode));
+  if (atDhan.length > 0)
+    return `${atDhan.map(legLabel).join(", ")} was sent to Dhan. Removing it here does NOT close it: the position stays open at Dhan. Remove it from this screen anyway?`;
+  const paper = legs.filter((l) => l.placed_mode && l.status === "OPEN");
+  return paper.length > 0
+    ? `${paper.map(legLabel).join(", ")} is an open paper trade. What you have not saved is lost. Go on?`
+    : null;
+}
+
 /** A copy that is a plan again: nothing executed, pending or booked. */
 export function asPlan(leg: StrategyLeg): StrategyLeg {
   return {
@@ -293,6 +307,7 @@ export function applyResult(book: Book, key: string, result: ExecutionResult): B
         realized_pnl: pnl,
         closed_at: outcome.time,
         entry_time: leg.entry_time ?? null,
+        placed_mode: leg.placed_mode ?? null,
       });
     }
     if (leg.lots > filled) legs.push({ ...base, lots: leg.lots - filled });

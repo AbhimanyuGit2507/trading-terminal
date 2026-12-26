@@ -112,7 +112,7 @@ async def _fetch_today_intraday_straddle(
                     "interval": "1",
                     "oi": False,
                     "fromDate": f"{target_date.isoformat()} 09:15:00",
-                    "toDate": f"{target_date.isoformat()} 15:30:00",
+                    "toDate": f"{target_date.isoformat()} 15:45:00",
                 },
             )
             return _bars_by_epoch(resp.json()) if resp.status_code < 400 else {}

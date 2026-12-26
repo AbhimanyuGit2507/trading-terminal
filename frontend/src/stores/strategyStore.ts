@@ -454,6 +454,8 @@ async function sendBatch(
   }
 }
 
+const REAL_IN_REPLAY = "This strategy holds a real trade at Dhan. Open it in the Builder, not in the simulator.";
+
 export const useStrategyStore = create<StrategyState>()(
   subscribeWithSelector((set, get) => ({
     workspaceMode: "builder",
@@ -957,9 +959,15 @@ export const useStrategyStore = create<StrategyState>()(
       const start = get();
       const legs = getEffectiveLegs(start.legs, start.lotMultiplier);
       const groups = new Map<TradingMode, Map<string, number>>();
+      let real = false;
       for (const { legId, lots } of requests) {
         const leg = legs.find((l) => l.leg_id === legId);
         if (!leg || leg.pending_action || leg.status !== "OPEN") continue;
+        // Past prices must never close a trade at Dhan, or book it as closed while it is still open.
+        if (start.workspaceMode === "simulator" && isDhanMode(leg.placed_mode)) {
+          real = true;
+          continue;
+        }
         // An exit goes where the leg was opened, whatever mode the screen is in now.
         const mode: TradingMode =
           start.workspaceMode === "simulator"
@@ -972,7 +980,9 @@ export const useStrategyStore = create<StrategyState>()(
         groups.set(mode, group);
       }
       if (groups.size === 0) {
-        return { ok: false, pending: false, message: "There is nothing to exit." };
+        const message = real ? REAL_IN_REPLAY : "There is nothing to exit.";
+        if (real) get().setLastExecutionNotice(message, "err");
+        return { ok: false, pending: false, message };
       }
 
       set({ isExecuting: true, legs, lotMultiplier: 1 });
@@ -1107,6 +1117,10 @@ export const useStrategyStore = create<StrategyState>()(
 
     loadSavedStrategy: (saved) => {
       const cur = get();
+      if (cur.workspaceMode === "simulator" && holdsDhanWork(saved.legs ?? [])) {
+        cur.setLastExecutionNotice(REAL_IN_REPLAY, "err");
+        return false;
+      }
       if (saved.id === cur.strategyId && holdsDhanWork(cur.legs)) {
         // What is on screen is newer than any stored copy.
         cur.setLastExecutionNotice(`"${saved.name}" is already open.`, "info");
@@ -1141,9 +1155,9 @@ export const useStrategyStore = create<StrategyState>()(
         noticeTone: "ok",
         lastExecutionNotice: `Loaded "${saved.name}"`,
       }));
-      const market = useMarketStore.getState();
-      if (saved.symbol && saved.symbol !== market.symbol) {
-        void market.loadChain(saved.symbol);
+      if (saved.symbol && saved.symbol !== useMarketStore.getState().symbol) {
+        // The simulator needs past prices of that index, not today's.
+        void import("@/lib/switchIndex").then((m) => m.switchIndex(saved.symbol));
       }
       refreshQuotes((saved.legs ?? []).map((l) => l.contract_id));
       return true;

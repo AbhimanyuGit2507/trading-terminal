@@ -107,6 +107,10 @@ class DhanTokenManager:
     def register_reload_listener(self, cb: HotReloadCallback) -> None:
         self._listeners.append(cb)
 
+    async def announce(self) -> None:
+        """Tell everything that uses the login which one is in use now."""
+        await self._notify_listeners()
+
     async def _notify_listeners(self) -> None:
         active = not self.force_mock_override and bool(self.client_id and self.access_token)
         for cb in self._listeners:

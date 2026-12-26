@@ -37,7 +37,7 @@ async def ensure_recent_nifty_parquet(
     avail = await asyncio.to_thread(provider.get_available_dates, "NIFTY")
     now = datetime.now(IST)
     # A day is complete only after the close.
-    target_end = latest_trading_day(now.date() - timedelta(days=0 if now.time() >= time(15, 35) else 1))
+    target_end = latest_trading_day(now.date() - timedelta(days=0 if now.time() >= time(15, 50) else 1))
     if avail and avail[-1] >= target_end - timedelta(days=only_if_older_than_days):
         return 0
     from_date = target_end - timedelta(days=days)

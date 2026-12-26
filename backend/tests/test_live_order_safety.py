@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.calendar import IST, get_expiries, get_instrument_spec
 from app.core.contracts import build_option_contract_id
 from app.db.base import Base
-from app.db.models import LiveOrderModel
+from app.db.models import LiveOrderModel, RiskConfigModel
 from app.providers.dhan_broker import DhanBrokerError, DhanExecutionProvider
 from app.providers.margin_provider import StressMarginProvider
 from app.providers.mock_static import MockStaticProvider
@@ -303,11 +304,76 @@ async def test_kill_switch_waits_and_does_not_double_the_exit(desk: Desk) -> Non
     assert res.flat is False
     assert res.remaining_positions
     assert desk.guard.exit_incomplete is True
-    # The breaker loop keeps trying until Dhan says flat.
+    # The breaker loop keeps trying until Dhan says flat. An order that is closing it is left alone,
+    # because it may be the user's own, sent from the Dhan app.
     desk.dhan.on_exit_all = desk.dhan.positions.clear
     retry = await desk.guard.retry_incomplete_exit(desk.session)
+    assert retry is not None and retry.flat is False
+    assert desk.dhan.orders["X"]["orderStatus"] == "PENDING" and desk.dhan.posted == []
+    # But not for ever: at a price nobody pays, it would keep the position open.
+    desk.guard._left_alone = {url: since - 61 for url, since in desk.guard._left_alone.items()}
+    retry = await desk.guard.retry_incomplete_exit(desk.session)
     assert retry is not None and retry.flat is True
+    assert desk.dhan.orders["X"]["orderStatus"] == "CANCELLED"
     assert desk.guard.exit_incomplete is False
+
+
+async def test_a_restart_in_the_middle_of_an_emergency_exit_carries_on(desk: Desk) -> None:
+    desk.dhan.hold(CE, LOT)
+    seen: list[tuple[bool, bool]] = []
+
+    def exit_all() -> None:
+        desk.dhan.positions.clear()
+
+    real = desk.guard._flatten
+
+    async def flatten(*args: Any, **kwargs: Any) -> None:
+        await asyncio.sleep(0.05)
+        async with async_sessionmaker(desk.session.bind)() as other:
+            row = await other.get(RiskConfigModel, "global")
+            assert row is not None
+            seen.append((row.daily_kill_switch_active, row.exit_incomplete))
+        await real(*args, **kwargs)
+
+    desk.dhan.on_exit_all = exit_all
+    desk.guard._flatten = flatten  # type: ignore[method-assign]
+    assert (await desk.guard.trigger_kill_switch(desk.session, "test")).flat is True
+    assert seen == [(True, True)]
+    row = await desk.session.get(RiskConfigModel, "global")
+    assert row is not None and row.exit_incomplete is False
+
+
+async def test_an_expired_contract_does_not_keep_the_emergency_exit_going(desk: Desk) -> None:
+    desk.dhan.hold(CE, LOT)
+    desk.dhan.positions[0]["drvExpiryDate"] = (datetime.now(IST).date() - timedelta(days=1)).isoformat()
+    assert (await desk.guard.trigger_kill_switch(desk.session, "test")).flat is True
+
+
+async def test_a_hanging_database_does_not_hold_up_the_emergency_exit(desk: Desk) -> None:
+    desk.dhan.hold(CE, LOT)
+    desk.dhan.on_exit_all = desk.dhan.positions.clear
+    desk.guard.db_wait_s = 0.05
+
+    async def hangs(*_: Any, **__: Any) -> Any:
+        await asyncio.sleep(30)
+
+    desk.session.execute = hangs  # type: ignore[method-assign,assignment]
+    desk.session.get = hangs  # type: ignore[method-assign,assignment]
+    async with asyncio.timeout(5):
+        res = await desk.guard.trigger_kill_switch(desk.session, "test")
+    assert res.flat is True and desk.dhan.positions == []
+
+
+async def test_limits_that_were_never_read_are_not_written_over(desk: Desk) -> None:
+    await desk.guard.load_or_init(desk.session)
+    row = await desk.session.get(RiskConfigModel, "global")
+    assert row is not None
+    row.daily_max_loss_inr = 4321
+    await desk.session.commit()
+    fresh = RiskGuardService(desk.guard._tokens, desk.guard._market, desk.guard._margin)
+    fresh.daily_kill_switch_active = True  # as after a start without a database
+    state = await fresh.unlock_kill_switch(desk.session, "UNLOCK")
+    assert (state.daily_max_loss_inr, state.daily_kill_switch_active) == (4321, False)
 
 
 async def test_kill_switch_acts_on_live_from_paper_mode_after_restart(desk: Desk) -> None:
@@ -416,3 +482,24 @@ async def test_batch_status_follows_every_leg_without_sending_again(desk: Desk) 
     assert {f.contract_id: f.filled_qty for f in now.fills} == {CE: LOT, PE: 2 * LOT}
     assert len(desk.dhan.posted) == sent
     assert await desk.broker.batch_status(desk.session, uuid.uuid4()) is None
+
+
+@pytest.mark.parametrize("trouble", ["error", "hangs"])
+async def test_an_exit_goes_out_without_prices(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, trouble: str
+) -> None:
+    from app.providers import dhan_broker
+
+    await desk.send([leg(CE, "SELL")])
+    desk.dhan.hold(CE, -LOT)
+
+    async def no_quotes(*_: Any, **__: Any) -> Any:
+        if trouble == "hangs":
+            await asyncio.sleep(30)
+        raise TypeError("'NoneType' object is not iterable")  # Dhan answered {"data": null}
+
+    monkeypatch.setattr(dhan_broker, "_EXIT_PRICE_WAIT_S", 0.05)
+    monkeypatch.setattr(desk.broker._market, "get_contract_quotes", no_quotes)
+    async with asyncio.timeout(5):
+        await desk.send([leg(CE, "BUY", limit_price=None)], "SQUARE_OFF_ALL")
+    assert (desk.dhan.posted[-1]["transactionType"], desk.dhan.posted[-1]["orderType"]) == ("BUY", "MARKET")

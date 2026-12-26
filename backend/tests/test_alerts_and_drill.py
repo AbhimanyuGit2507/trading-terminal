@@ -381,7 +381,7 @@ async def test_watcher_reports_fills_losses_prices_and_the_token(
 
     desk.guard.breaker_error = "Loss limit is NOT being watched"
     broker.today.append(_record("b", "BUY", 90, now + timedelta(minutes=30)))
-    await watcher.tick(datetime.combine(TODAY, time(15, 45), IST))
+    await watcher.tick(datetime.combine(TODAY, time(15, 55), IST))
     await notifier.drain()
     summary = next(a.message for a in await _alerts(sessions) if a.kind == "SUMMARY")
     assert "1 trade closed, 1 won" in summary and "still open" in summary

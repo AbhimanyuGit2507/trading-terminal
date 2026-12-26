@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LegQuote, StrategyResponse } from "@/lib/api/types";
 import {
   evaluateStrategyPortfolio,
+  moneyKind,
   summarizePortfolio,
 } from "@/lib/portfolio/portfolioCalc";
 
@@ -131,5 +132,16 @@ describe("portfolioCalc", () => {
     const onlyS1 = summarizePortfolio([r1, r2], new Set(["s1"]));
     expect(onlyS1.includedStrategies).toBe(1);
     expect(onlyS1.totalPnl).toBe(1000);
+  });
+});
+
+describe("real and pretend money", () => {
+  it("tells them apart, also after everything is closed", () => {
+    const [leg] = makeStrategy().legs;
+    expect(moneyKind(makeStrategy())).toBe("PAPER");
+    expect(moneyKind(makeStrategy({ mode: "simulator" }))).toBe("PRACTICE");
+    expect(moneyKind(makeStrategy({ legs: [{ ...leg, placed_mode: "DHAN_LIVE" }] }))).toBe("REAL");
+    const closed = { ...leg, lots_closed: 1, exit_price: 90, realized_pnl: 1, closed_at: "2026-12-02T10:00:00Z", placed_mode: "DHAN_LIVE" };
+    expect(moneyKind(makeStrategy({ legs: [], closed_legs: [closed] as StrategyResponse["closed_legs"] }))).toBe("REAL");
   });
 });

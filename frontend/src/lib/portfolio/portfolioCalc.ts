@@ -1,4 +1,4 @@
-import { getEffectiveLegs } from "@/lib/orders/book";
+import { getEffectiveLegs, isRealMoney } from "@/lib/orders/book";
 import type { LegQuote, StrategyLeg, StrategyResponse } from "@/lib/api/types";
 import { isPriced } from "@/lib/prices";
 
@@ -134,6 +134,15 @@ export function evaluateStrategyPortfolio(
     pricedCount,
     isActive: openLegs.length > 0,
   };
+}
+
+export type MoneyKind = "REAL" | "PAPER" | "PRACTICE";
+
+/** Real money if anything in it was ever at Dhan, practice if it was traded on past days, else paper. */
+export function moneyKind(strategy: StrategyResponse): MoneyKind {
+  const legs = [...(strategy.legs ?? []), ...(strategy.closed_legs ?? [])];
+  if (legs.some((l) => isRealMoney(l.placed_mode))) return "REAL";
+  return strategy.mode === "simulator" ? "PRACTICE" : "PAPER";
 }
 
 export function summarizePortfolio(

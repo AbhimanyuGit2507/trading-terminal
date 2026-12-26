@@ -16,6 +16,7 @@ from app.core.security import redact_secrets
 from app.db.session import get_db_session
 from app.providers.virtual_broker import KillSwitchEngagedError, TradingModeMismatchError
 from app.schemas.domain import (
+    IntradayCloseRequest,
     IntradaySettingsSchema,
     IntradayStateSchema,
     IntradayTradeCreate,
@@ -96,9 +97,11 @@ async def change_intraday_trade(
 @router.post("/trades/{trade_id}/close", response_model=IntradayTradeSchema)
 async def close_intraday_trade(
     trade_id: UUID,
+    req: IntradayCloseRequest | None = None,
     session: AsyncSession = Depends(get_db_session),
     desk: IntradayDesk = Depends(get_intraday_desk),
 ) -> IntradayTradeSchema:
     with _explained():
-        await desk.close(trade_id, "Closed by you")
+        req = req or IntradayCloseRequest()
+        await desk.close(trade_id, "Closed by you", lots=req.lots, out_of=req.out_of)
         return await desk.show(session, trade_id)

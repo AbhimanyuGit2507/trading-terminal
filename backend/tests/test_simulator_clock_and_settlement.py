@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 
@@ -25,17 +25,20 @@ from app.services.historical_ingestor import HistoricalOptionBar, write_parquet_
 
 
 def test_simulator_clock_market_hours_rollover_and_holiday_skip() -> None:
-    # 2026-11-23 (Mon) 15:29 + 1m -> skips 2026-11-24 (configured holiday) -> 2026-11-25 09:15 IST
-    t1 = datetime(2026, 11, 23, 15, 29, tzinfo=IST)
+    # 2026-11-23 (Mon): options traded until 15:40 then. 11-24 is a holiday -> 2026-11-25 09:15 IST
+    t1 = datetime(2026, 11, 23, 15, 39, tzinfo=IST)
     nxt = advance_sim_clock(t1, "+1m")
     assert nxt == datetime(2026, 11, 25, 9, 15, tzinfo=IST)
 
-    # Rewinding 1m from 2026-11-25 09:15 -> 2026-11-23 15:29 IST
-    prv = advance_sim_clock(nxt, "-1m")
-    assert prv == datetime(2026, 11, 23, 15, 29, tzinfo=IST)
+    # Rewinding 1m from 2026-11-25 09:15 -> 2026-11-23 15:39 IST
+    assert advance_sim_clock(nxt, "-1m") == t1
 
-    # Weekend skip: Friday 15:25 + 15m -> Monday 09:25 IST
-    fri = datetime(2026, 11, 20, 15, 25, tzinfo=IST)
+    # Until July 2026 the session ended at 15:30, and since 7 December it ends at 15:45
+    assert advance_sim_clock(datetime(2026, 7, 6, 10, 0, tzinfo=IST), "EOD").time() == time(15, 29)
+    assert advance_sim_clock(datetime(2026, 12, 8, 10, 0, tzinfo=IST), "EOD").time() == time(15, 44)
+
+    # Weekend skip: Friday 15:35 + 15m -> Monday 09:25 IST
+    fri = datetime(2026, 11, 20, 15, 35, tzinfo=IST)
     mon = advance_sim_clock(fri, "+15m")
     assert mon == datetime(2026, 11, 23, 9, 25, tzinfo=IST)
 
@@ -145,7 +148,7 @@ def test_simulator_mtm_and_auto_expiry_settlement(tmp_path: Path) -> None:
                 "/api/v1/simulator/step",
                 json={
                     "symbol": "NIFTY",
-                    "current_as_of": datetime(2026, 11, 23, 15, 25, tzinfo=IST).isoformat(),
+                    "current_as_of": datetime(2026, 11, 23, 15, 35, tzinfo=IST).isoformat(),
                     "step": "+5m",
                     "chain_expiry": exp.isoformat(),
                     "active_contracts": [ce_cid, pe_cid],

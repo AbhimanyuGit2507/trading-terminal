@@ -143,6 +143,7 @@ export function TerminalWorkspace() {
 
   // Enforce Dark Mode + backend wake-up / single-user auth check
   useEffect(() => {
+    (window as { tfStarted?: boolean }).tfStarted = true; // layout.tsx offers a reload without this
     applyThemeToDocument();
     restorePage();
     void ensureBackendAwakeAndAuthed();
@@ -238,6 +239,25 @@ export function TerminalWorkspace() {
     };
   }, [backendPhase]);
 
+  // The market opens and closes while the page stays open.
+  useEffect(() => {
+    if (backendPhase !== "ready") return;
+    const look = () => !document.hidden && void useMarketStore.getState().loadMarketSchedule();
+    const timer = setInterval(look, 60_000);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [backendPhase]);
+
+  // Without a first answer there is no expiry to choose, so nothing on screen could ask again.
+  useEffect(() => {
+    if (backendPhase !== "ready" || simMode === "simulator" || !error || selectedChainExpiry) return;
+    const timer = setTimeout(() => void loadChain(symbol).catch(() => undefined), 10_000);
+    return () => clearTimeout(timer);
+  }, [backendPhase, simMode, error, selectedChainExpiry, symbol, loadChain]);
+
   // The kill switch and loss protection matter in every mode and at every hour.
   useEffect(() => {
     if (backendPhase !== "ready") return;
@@ -305,6 +325,7 @@ export function TerminalWorkspace() {
       }
       const sim = useSimulatorStore.getState();
       if (e.code === "Space") {
+        if (target?.closest("button, a, summary, [role='button']")) return; // Space presses that instead
         e.preventDefault();
         sim.togglePlay();
       } else if (e.key === "ArrowLeft") {
@@ -331,7 +352,18 @@ export function TerminalWorkspace() {
       <main className="flex shrink-0 flex-col lg:min-h-0 lg:flex-1 lg:overflow-hidden">
         {error && (
           <div className="shrink-0 border-b border-rose-500/40 bg-rose-950/40 px-3 py-1 text-[11px] text-rose-200">
-            Prices could not be loaded: {error}
+            Prices could not be loaded: {error}{" "}
+            <button
+              type="button"
+              onClick={() =>
+                simMode === "simulator"
+                  ? void useSimulatorStore.getState().jumpToDateTime(useSimulatorStore.getState().simDatetimeIso)
+                  : void loadChain(symbol, selectedChainExpiry || undefined).catch(() => undefined)
+              }
+              className="ml-2 rounded border border-rose-400/50 px-2 py-0.5 font-semibold hover:bg-rose-900/60"
+            >
+              Try again
+            </button>
           </div>
         )}
 

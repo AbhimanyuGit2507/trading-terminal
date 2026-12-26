@@ -32,6 +32,8 @@ import { asPlan, getEffectiveLegs, holdsDhanWork } from "@/lib/orders/book";
 import { squareOffSaved } from "@/lib/orders/portfolioExit";
 import {
   evaluateStrategyPortfolio,
+  type MoneyKind,
+  moneyKind,
   summarizePortfolio,
 } from "@/lib/portfolio/portfolioCalc";
 import { NO_PRICE, showWith } from "@/lib/prices";
@@ -40,6 +42,12 @@ import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
+
+const KINDS: Array<{ kind: MoneyKind; label: string }> = [
+  { kind: "REAL", label: "Real" },
+  { kind: "PAPER", label: "Paper" },
+  { kind: "PRACTICE", label: "Practice" },
+];
 
 const SYMBOL_FILTERS: Array<"ALL" | IndexSymbol> = [
   "ALL",
@@ -81,6 +89,7 @@ export function PortfolioPanel() {
 
   const [symbolFilter, setSymbolFilter] = useState<"ALL" | IndexSymbol>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "OPEN" | "CLOSED">("ALL");
+  const [kindFilter, setKindFilter] = useState<"ALL" | MoneyKind>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set());
@@ -186,6 +195,7 @@ export function PortfolioPanel() {
     const q = searchQuery.trim().toLowerCase();
     return evaluatedRows.filter((row) => {
       if (symbolFilter !== "ALL" && row.strategy.symbol !== symbolFilter) return false;
+      if (kindFilter !== "ALL" && moneyKind(row.strategy) !== kindFilter) return false;
       if (statusFilter === "OPEN" && !row.isActive) return false;
       if (statusFilter === "CLOSED" && row.isActive) return false;
       if (q) {
@@ -194,7 +204,7 @@ export function PortfolioPanel() {
       }
       return true;
     });
-  }, [evaluatedRows, searchQuery, statusFilter, symbolFilter]);
+  }, [evaluatedRows, kindFilter, searchQuery, statusFilter, symbolFilter]);
 
   const includedSet = useMemo(() => {
     const set = new Set<string>();
@@ -208,6 +218,16 @@ export function PortfolioPanel() {
 
   const summary = useMemo(
     () => summarizePortfolio(filteredRows, includedSet),
+    [filteredRows, includedSet]
+  );
+
+  // Real and pretend money must never look like one result.
+  const byKind = useMemo(
+    () =>
+      KINDS.map(({ kind, label }) => {
+        const rows = filteredRows.filter((r) => includedSet.has(r.strategy.id) && moneyKind(r.strategy) === kind);
+        return { label, count: rows.length, total: rows.reduce((sum, r) => sum + r.totalPnl, 0) };
+      }).filter((k) => k.count > 0),
     [filteredRows, includedSet]
   );
 
@@ -367,6 +387,11 @@ export function PortfolioPanel() {
               >
                 {formatSignedInr(summary.totalPnl, 0)}
               </div>
+              {byKind.length > 1 && (
+                <div className="text-[11px] tabular-nums text-slate-300">
+                  {byKind.map((k) => `${k.label} ${formatSignedInr(k.total, 0)}`).join(" · ")}
+                </div>
+              )}
             </div>
 
             {/* Unrealized */}
@@ -458,6 +483,23 @@ export function PortfolioPanel() {
                   }`}
                 >
                   {sym}
+                </button>
+              ))}
+            </div>
+
+            {/* Real, paper or practice */}
+            <div role="group" aria-label="Kind of money" className="flex items-center rounded-md border border-slate-800 bg-slate-950 p-0.5">
+              {[{ kind: "ALL" as const, label: "All money" }, ...KINDS].map(({ kind, label }) => (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-pressed={kindFilter === kind}
+                  onClick={() => setKindFilter(kind)}
+                  className={`rounded px-2 py-1 text-[11px] font-medium transition ${
+                    kindFilter === kind ? "bg-teal-500/20 text-teal-300" : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {label}
                 </button>
               ))}
             </div>
@@ -607,8 +649,14 @@ export function PortfolioPanel() {
                         <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300">
                           {strategy.symbol}
                         </span>
-                        <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] uppercase text-slate-400">
-                          {strategy.mode}
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                            moneyKind(strategy) === "REAL"
+                              ? "border-rose-500/50 bg-rose-950/60 text-rose-200"
+                              : "border-slate-700 bg-slate-900 text-slate-300"
+                          }`}
+                        >
+                          {KINDS.find((k) => k.kind === moneyKind(strategy))?.label}
                         </span>
                         {row.isActive ? (
                           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">

@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import httpx
@@ -24,6 +24,8 @@ from app.core.calendar import (
     get_expiries,
     get_instrument_spec,
     is_trading_day,
+    last_bar,
+    options_close,
     to_ist,
 )
 from app.core.config import get_settings
@@ -61,9 +63,6 @@ from app.services.parquet_persistence import save_parquet_dir_to_db
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/simulator", tags=["simulator"])
 
-LAST_BAR_IST = time(15, 29)
-SETTLEMENT_CLOCK_IST = time(15, 30)
-
 _MINUTE_STEPS: dict[SimulatorStepSize, int] = {
     "-2h": -120,
     "-1h": -60,
@@ -90,17 +89,17 @@ def _shift_trading_days(d: date, direction: int) -> date:
 def _clamp_session_bar(dt_ist: datetime) -> datetime:
     d = dt_ist.date()
     open_dt = datetime.combine(d, MARKET_OPEN_IST, tzinfo=IST)
-    last_dt = datetime.combine(d, LAST_BAR_IST, tzinfo=IST)
+    last_dt = last_bar(d).replace(tzinfo=IST)
     return max(open_dt, min(last_dt, dt_ist.replace(second=0, microsecond=0)))
 
 
 def advance_sim_clock(current: datetime, step: SimulatorStepSize) -> datetime:
-    """Advance/rewind simulator clock respecting 09:15..15:29 IST session boundaries."""
+    """Advance/rewind simulator clock within the hours options traded on each day."""
     cur = to_ist(current).replace(second=0, microsecond=0)
     if step == "SOD":
         return datetime.combine(cur.date(), MARKET_OPEN_IST, tzinfo=IST)
     if step == "EOD":
-        return datetime.combine(cur.date(), LAST_BAR_IST, tzinfo=IST)
+        return last_bar(cur.date()).replace(tzinfo=IST)
     if step == "+1d":
         nxt_d = _shift_trading_days(cur.date(), 1)
         return _clamp_session_bar(datetime.combine(nxt_d, cur.time(), tzinfo=IST))
@@ -111,7 +110,7 @@ def advance_sim_clock(current: datetime, step: SimulatorStepSize) -> datetime:
     mins = _MINUTE_STEPS[step]
     nxt = cur + timedelta(minutes=mins)
     open_dt = datetime.combine(cur.date(), MARKET_OPEN_IST, tzinfo=IST)
-    settle_dt = datetime.combine(cur.date(), SETTLEMENT_CLOCK_IST, tzinfo=IST)
+    settle_dt = datetime.combine(cur.date(), options_close(cur.date()), tzinfo=IST)
 
     if nxt >= settle_dt:
         overflow = nxt - settle_dt
@@ -121,7 +120,7 @@ def advance_sim_clock(current: datetime, step: SimulatorStepSize) -> datetime:
         underflow = open_dt - nxt
         prev_day = _shift_trading_days(cur.date(), -1)
         return _clamp_session_bar(
-            datetime.combine(prev_day, SETTLEMENT_CLOCK_IST, tzinfo=IST) - underflow
+            datetime.combine(prev_day, options_close(prev_day), tzinfo=IST) - underflow
         )
     return nxt
 
@@ -144,11 +143,11 @@ def _snap_to_available_date(
             if avail > d:
                 return datetime.combine(avail, MARKET_OPEN_IST, tzinfo=IST), False
         # Past end of available Parquet data -> clamp to final bar of last available day
-        return datetime.combine(available_dates[-1], LAST_BAR_IST, tzinfo=IST), True
+        return last_bar(available_dates[-1]).replace(tzinfo=IST), True
     else:
         for avail in reversed(available_dates):
             if avail < d:
-                return datetime.combine(avail, LAST_BAR_IST, tzinfo=IST), False
+                return last_bar(avail).replace(tzinfo=IST), False
         return datetime.combine(available_dates[0], MARKET_OPEN_IST, tzinfo=IST), True
 
 

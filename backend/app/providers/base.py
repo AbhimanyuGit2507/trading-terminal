@@ -38,6 +38,9 @@ class MarketDataProvider(Protocol):
         self, contract_ids: list[str], as_of: datetime | None = None
     ) -> dict[str, LegQuoteSchema]: ...
 
+    def keep_streaming(self, contract_ids: set[str]) -> None:
+        """Contracts whose price is watched on the server, also when no screen is open."""
+
     async def build_tick_frame(
         self,
         symbol: IndexSymbol,

@@ -71,7 +71,7 @@ async def execute_orders(
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Order conflict / duplicate idempotency key.") from exc
     except SQLAlchemyError as exc:
-        raise HTTPException(status_code=503, detail=f"Order database unavailable: {exc}") from exc
+        raise HTTPException(status_code=503, detail="The order database is not available right now.") from exc
 
 
 @router.get("/batch/{idempotency_key}", response_model=ExecutionResultSchema)

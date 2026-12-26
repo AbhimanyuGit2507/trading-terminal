@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/api/client";
 import type { ExecutionResult, LegQuote, OptionChainRow, StrategyLeg } from "@/lib/api/types";
 import { formatIstShort } from "@/lib/format";
-import { applyResult, bookPnl, getEffectiveLegs, guardsAreBlind, legsToSquareOff, touchedExit } from "@/lib/orders/book";
+import { applyResult, bookPnl, dropWarning, getEffectiveLegs, guardsAreBlind, legsToSquareOff, touchedExit } from "@/lib/orders/book";
 import { estimateLegCharges } from "@/lib/quant/charges";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
@@ -452,4 +452,30 @@ it("charges the tax rate that applied on the trade date", () => {
   const on = (date: string) => estimateLegCharges(100, 1000, "SELL", "CE", "NSE_FNO", 1, date);
   expect(on("2026-12-01") - on("2025-12-01")).toBeCloseTo(50, 0);
   expect(on("2025-12-01") - on("2024-01-01")).toBeCloseTo(37.5, 0);
+});
+
+describe("a real trade in the simulator", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("can't be opened there, and is never booked as closed at a past price", async () => {
+    const send = vi.spyOn(api, "executeOrders");
+    const real = leg({ placed_mode: "DHAN_LIVE" });
+    useStrategyStore.setState({ workspaceMode: "simulator", legs: [], isExecuting: false, strategyId: null });
+    const saved = { id: "s", name: "Mine", symbol: "NIFTY", legs: [real], closed_legs: [], realized_pnl: "0" };
+    expect(useStrategyStore.getState().loadSavedStrategy(saved as never)).toBe(false);
+    expect(useStrategyStore.getState().legs).toEqual([]);
+
+    useStrategyStore.setState({ legs: [real] });
+    const res = await useStrategyStore.getState().squareOffAll();
+    expect(res.ok).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(useStrategyStore.getState().legs).toEqual([real]);
+    useStrategyStore.setState({ workspaceMode: "builder", legs: [] });
+  });
+
+  it("asks before open trades leave the screen", () => {
+    expect(dropWarning([leg()])).toBeNull();
+    expect(dropWarning([leg({ placed_mode: "PAPER_LIVE" })])).toContain("paper trade");
+    expect(dropWarning([leg({ placed_mode: "DHAN_LIVE" })])).toContain("stays open at Dhan");
+  });
 });

@@ -62,6 +62,24 @@ describe("TradeFastly Backend Wake-Up, Auth Gate & Keep-Alive", () => {
     expect(useBackendStore.getState().phase).toBe("ready");
   });
 
+  it("keeps trying when the answer gets lost, instead of asking for the passcode", async () => {
+    vi.useFakeTimers();
+    const ok = (body: object) => new Response(JSON.stringify(body), { status: 200 });
+    let lost = true;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/health")) return ok({ status: "ok" });
+      if (lost) throw new TypeError("network down");
+      return ok({ auth_required: false, environment: "production" });
+    }));
+    const done = useBackendStore.getState().ensureBackendAwakeAndAuthed();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(useBackendStore.getState().phase).toBe("waking");
+    lost = false;
+    await vi.advanceTimersByTimeAsync(3100);
+    await done;
+    expect(useBackendStore.getState().phase).toBe("ready");
+  });
+
   it("asks for everything at once instead of one answer at a time", async () => {
     const storage = { getItem: () => "my-passcode", setItem: () => undefined, removeItem: () => undefined };
     vi.stubGlobal("window", { sessionStorage: storage, localStorage: storage });

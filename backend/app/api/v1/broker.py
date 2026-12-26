@@ -72,8 +72,10 @@ async def save_dhan_token(
     req: DhanTokenSaveRequest,
     session: AsyncSession = Depends(get_db_session),
     manager: DhanTokenManager = Depends(get_token_manager),
+    hub: AccountHub = Depends(get_account_hub),
 ) -> DhanStatusResponse:
     try:
+        await hub.note_main_holdings(session)
         status = await manager.validate_and_save_token(
             session=session,
             client_id=req.client_id,
@@ -103,8 +105,10 @@ async def generate_dhan_totp_token(
     req: DhanTotpGenerateRequest,
     session: AsyncSession = Depends(get_db_session),
     manager: DhanTokenManager = Depends(get_token_manager),
+    hub: AccountHub = Depends(get_account_hub),
 ) -> DhanStatusResponse:
     try:
+        await hub.note_main_holdings(session)
         status = await manager.generate_totp_token(
             session=session,
             client_id=req.client_id,

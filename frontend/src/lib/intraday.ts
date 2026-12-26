@@ -1,11 +1,15 @@
-import type { IntradaySettings, IntradayTrade, MinuteCandle, ProductType } from "@/lib/api/types";
-import { getIstDateStr } from "@/lib/format";
+import type { IntradaySettings, IntradayTrade, MinuteCandle, OptionSide, ProductType } from "@/lib/api/types";
+import { formatInr, getIstDateStr } from "@/lib/format";
 
 /** Dhan closes MIS trades itself at 15:25, so ours must be done before that. */
 export const LATEST_MIS_EXIT = "15:20";
-export const EXIT_RANGE = { min: "09:20", max: "15:29" };
 
-const LIVE = new Set(["OPENING", "WAITING", "OPEN", "CLOSING"]);
+/** Options trade until 3:45 PM, but one that expires today only until 3:30 PM. The server checks too. */
+export function exitRange(expiresToday: boolean): { min: string; max: string } {
+  return { min: "09:20", max: expiresToday ? "15:29" : "15:44" };
+}
+
+const LIVE = new Set(["OPENING", "WAITING", "OPEN", "CLOSING", "COPIES"]);
 
 export function isOpenTrade(trade: IntradayTrade): boolean {
   return LIVE.has(trade.status);
@@ -77,6 +81,8 @@ export function statusText(trade: IntradayTrade): string {
       return "Waiting to fill";
     case "CLOSING":
       return "Closing";
+    case "COPIES":
+      return "Closed in your account, still open in another";
     case "CLOSED":
       return trade.exit_reason ?? "Closed";
     case "FAILED":
@@ -84,4 +90,54 @@ export function statusText(trade: IntradayTrade): string {
     default:
       return trade.auto_exit ? `Closes at ${clockText(istClock(trade.exit_at))}` : "No timed exit";
   }
+}
+
+const TICK = 0.05;
+
+export function toTick(price: number): number {
+  return Math.max(TICK, Math.round(Math.round(price / TICK) * TICK * 100) / 100);
+}
+
+/** A stop or target as the user gave it: a price, or a percentage that follows the option's price. */
+export type Level = { price: number } | { pct: number } | null;
+
+/** A bought option loses when it falls, a sold one when it rises. */
+export function levelPrice(kind: "stop" | "target", side: OptionSide, price: number, level: Level): number | null {
+  if (!level) return null;
+  if ("price" in level) return level.price;
+  const up = (side === "BUY") === (kind === "target");
+  return toTick(price * (1 + ((up ? 1 : -1) * level.pct) / 100));
+}
+
+/** What the trade makes (or loses, below 0) when it closes at that price. */
+export function resultAt(side: OptionSide, entry: number, exit: number, quantity: number): number {
+  return (side === "BUY" ? exit - entry : entry - exit) * quantity;
+}
+
+/** How many lots keep a loss at the stop within the user's limit. */
+export function lotsWithin(maxLoss: number, side: OptionSide, entry: number, stop: number, lotSize: number): number {
+  const perLot = -resultAt(side, entry, stop, lotSize);
+  return perLot > 0 ? Math.floor(maxLoss / perLot) : 0;
+}
+
+const price = (value: number) => formatInr(value, Number.isInteger(value) ? 0 : 2);
+
+/** "Stop loss ₹80, target ₹150", or an empty text without either. */
+export function exitsText(trade: Pick<IntradayTrade, "stop_price" | "target_price" | "trail_by">): string {
+  const parts = [];
+  if (trade.stop_price != null) parts.push(`stop loss ${price(trade.stop_price)}`);
+  if (trade.trail_by != null) parts.push(`stop follows ${price(trade.trail_by)} behind the best price`);
+  if (trade.target_price != null) parts.push(`target ${price(trade.target_price)}`);
+  const text = parts.join(", ");
+  return text && text[0].toUpperCase() + text.slice(1);
+}
+
+/** What to say beside the button when a trade did not simply open. */
+export function openingProblem(trade: IntradayTrade): string | null {
+  if (trade.status === "FAILED") return `Nothing was opened. ${trade.message ?? "The order was not filled."}`;
+  if (trade.status === "WAITING")
+    return "The order is waiting to fill. If nobody takes it within a minute, it is cancelled.";
+  if (trade.status === "OPEN" && trade.filled_lots < trade.lots)
+    return `Only ${trade.filled_lots} of ${trade.lots} lots were filled.`;
+  return null;
 }

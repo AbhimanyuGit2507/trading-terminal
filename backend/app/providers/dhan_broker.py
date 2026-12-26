@@ -10,11 +10,12 @@ Rules this module keeps, because real money depends on them:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, get_args
 from uuid import UUID
@@ -67,6 +68,30 @@ WORKING_STATUSES = frozenset({"PENDING", "TRANSIT", "PART_TRADED"})
 _EXIT_BUFFER_FRACTION = 0.01
 # Dhan allows 10 order requests per second.
 _MIN_ORDER_GAP_S = 0.11
+# An order that is not in Dhan's order book this long after it was sent never arrived.
+_LOST_AFTER = timedelta(seconds=20)
+_EXIT_PRICE_WAIT_S = 3.0
+_PRICE_WITHIN = timedelta(minutes=5)  # Dhan may report a fill a moment before its price
+
+
+def _age(moment: datetime) -> timedelta:
+    return datetime.now(UTC) - (moment if moment.tzinfo else moment.replace(tzinfo=UTC))
+
+
+def _never_arrived(row: LiveOrderModel, book: list[BrokerOrderRecordSchema]) -> bool:
+    """Dhan's complete order book does not hold this order, nor one that could be it."""
+    if row.broker_order_id or row.status in FINAL_STATUSES or _age(row.created_at) < _LOST_AFTER:
+        return False
+    return not any(
+        o.correlation_id == row.correlation_id
+        or (
+            not o.correlation_id
+            and o.security_id == row.security_id
+            and o.transaction_type == row.side
+            and o.quantity == row.quantity
+        )
+        for o in book
+    )
 
 
 class DhanBrokerError(RuntimeError):
@@ -388,6 +413,9 @@ class DhanExecutionProvider:
                 ).date()
                 if placed_day < today:  # day orders never survive the session
                     row.status = "EXPIRED"
+                    updated += 1
+                elif _never_arrived(row, orders):
+                    row.status, row.oms_error = "REJECTED", "Dhan never received this order."
                     updated += 1
         for row in rows:
             if row.metadata_json.get("is_parent") and row.id in parents:
@@ -960,7 +988,8 @@ class DhanExecutionProvider:
     ) -> list[LiveOrderModel]:
         rows = await self._batch_rows(session, key)
         for row in rows:
-            if row.status in FINAL_STATUSES:
+            unpriced = row.filled_qty and not row.fill_price and _age(row.created_at) < _PRICE_WITHIN
+            if row.status in FINAL_STATUSES and not unpriced:
                 continue
             try:
                 state = await self._lookup(
@@ -975,6 +1004,12 @@ class DhanExecutionProvider:
                 self._apply_state(row, state)
             elif row.status == "SUBMITTING":
                 row.status = "UNKNOWN"
+        if any(not r.broker_order_id and r.status == "UNKNOWN" and _age(r.created_at) >= _LOST_AFTER for r in rows):
+            with contextlib.suppress(DhanBrokerError, DhanAuthError):
+                book = await self.fetch_orders(env)
+                for row in rows:
+                    if _never_arrived(row, book):
+                        row.status, row.oms_error = "REJECTED", "Dhan never received this order."
         await session.commit()
         return rows
 
@@ -1003,6 +1038,7 @@ class DhanExecutionProvider:
                     lots=row.lots,
                     quantity=row.quantity,
                     fill_price=row.fill_price or row.limit_price or Decimal(0),
+                    price_known=bool(row.fill_price),
                     filled_qty=row.filled_qty,
                     status=status,
                     broker_order_id=row.broker_order_id,
@@ -1038,6 +1074,20 @@ class DhanExecutionProvider:
             complete=not problems and not unsent,
             message=message,
         )
+
+    async def know_contracts(self, session: AsyncSession, contracts: set[str]) -> None:
+        """Dhan's ids for contracts we hold. From our own orders when the full list is not there yet."""
+        missing = {c for c in contracts if self._scrip.to_dhan(c) is None}
+        if missing:
+            rows = await session.execute(
+                select(LiveOrderModel.contract_id, LiveOrderModel.exchange_segment, LiveOrderModel.security_id)
+                .where(LiveOrderModel.environment == "LIVE", LiveOrderModel.contract_id.in_(missing))
+                .distinct()
+            )
+            for contract_id, segment, security_id in rows.all():
+                self._scrip.learn(contract_id, segment, security_id)
+        if any(self._scrip.to_dhan(c) is None for c in contracts):
+            await self._scrip.ensure_loaded()
 
     async def _known_ids(self, session: AsyncSession, req: BatchOrderRequest) -> tuple[Any, Any]:
         """Unknown strategy/parent links are dropped so a database error can't follow a live order."""
@@ -1076,11 +1126,19 @@ class DhanExecutionProvider:
             else:  # things may have changed while the checks ran
                 self._risk_guard.check_entries_allowed(env)
 
-        await self._scrip.ensure_loaded()
         now_ist = datetime.now(IST)
-        quotes = await self._market.get_contract_quotes(
-            [leg.contract_id for leg in req.legs], as_of=now_ist
-        )
+        wanted = [leg.contract_id for leg in req.legs]
+        quotes: dict[str, LegQuoteSchema] = {}
+        if is_exit:
+            await self.know_contracts(session, set(wanted))
+            try:  # without a price it goes out as a market order
+                async with asyncio.timeout(_EXIT_PRICE_WAIT_S):
+                    quotes = await self._market.get_contract_quotes(wanted, as_of=now_ist)
+            except Exception as exc:  # noqa: BLE001 - whatever is wrong with prices, an exit goes on
+                logger.warning("Exit without a price: %s", exc.__class__.__name__)
+        else:
+            await self._scrip.ensure_loaded()
+            quotes = await self._market.get_contract_quotes(wanted, as_of=now_ist)
         plans = await self._plan_legs(req, env, quotes, now_ist)
         if is_exit:
             await self._check_exits(plans, env)
@@ -1296,13 +1354,8 @@ class CompositeExecutionProvider:
     ) -> ExecutionResultSchema:
         if req.trading_mode in ("DHAN_SANDBOX", "SANDBOX", "DHAN_LIVE", "LIVE"):
             return await self._dhan.execute_orders(session, req, idempotency_key)
-        if self._risk_guard is not None:
-            if req.trading_mode == "PAPER_LIVE":
-                await self._risk_guard.validate_paper_trade(req)
-                if self._risk_guard.discipline is not None and req.action not in EXIT_ACTIONS:
-                    await self._risk_guard.discipline.check(session, req, live=False)
-            elif self._risk_guard.daily_kill_switch_active and req.action not in EXIT_ACTIONS:
-                raise KillSwitchEngagedError(
-                    "Execution blocked: Daily Kill Switch is active. Unlock manually to resume."
-                )
+        if self._risk_guard is not None and req.trading_mode == "PAPER_LIVE":
+            await self._risk_guard.validate_paper_trade(req)
+            if self._risk_guard.discipline is not None and req.action not in EXIT_ACTIONS:
+                await self._risk_guard.discipline.check(session, req, live=False)
         return await self._virtual.execute_orders(session, req, idempotency_key)

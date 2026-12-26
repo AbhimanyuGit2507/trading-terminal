@@ -30,13 +30,14 @@ export function AdminMarketModal() {
   const isOpen = activeDrawer === "admin";
 
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false); // saving before that would wipe the holidays
   const [saving, setSaving] = useState(false);
   const [runningIngest, setRunningIngest] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [marketOpenIst, setMarketOpenIst] = useState("09:15");
-  const [marketCloseIst, setMarketCloseIst] = useState("15:30");
+  const [marketCloseIst, setMarketCloseIst] = useState("15:45");
   const [tradingWeekdays, setTradingWeekdays] = useState<number[]>([0, 1, 2, 3, 4]);
   const [holidays, setHolidays] = useState<string[]>([]);
   const [newHoliday, setNewHoliday] = useState("");
@@ -49,6 +50,7 @@ export function AdminMarketModal() {
   > | null>(null);
 
   const applyResponse = (res: MarketScheduleResponse) => {
+    setLoaded(true);
     setMarketOpenIst(res.market_open_ist);
     setMarketCloseIst(res.market_close_ist);
     setTradingWeekdays(res.trading_weekdays);
@@ -70,6 +72,7 @@ export function AdminMarketModal() {
     if (isOpen) {
       if (!dialog.open) dialog.showModal();
       setLoading(true);
+      setLoaded(false);
       setError(null);
       setNotice(null);
       void getMarketSchedule()
@@ -371,7 +374,8 @@ export function AdminMarketModal() {
         </button>
         <button
           type="button"
-          disabled={saving}
+          disabled={saving || !loaded}
+          title={loaded ? undefined : "The present settings could not be loaded. Close this and open it again."}
           onClick={() => void handleSave()}
           className="rounded border border-teal-500/50 bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-500 disabled:opacity-40"
         >

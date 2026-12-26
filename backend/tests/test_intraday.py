@@ -44,19 +44,25 @@ class Room:
     def __init__(self, home: Family) -> None:
         self.home, self.now = home, _day_before_expiry()
         self.told: list[tuple[str, str]] = []
-        self.live = True
+        self.live, self.price = True, 100.0
         market = home.broker._market
         original = market.get_contract_quotes
 
         async def quotes(contract_ids: list[str], as_of: datetime | None = None) -> Any:
             found = await original(contract_ids, as_of=as_of)
             return {
-                c: q.model_copy(update={"is_live": self.live, "ltp": 100.0, "bid": 99.0, "ask": 101.0})
+                c: q.model_copy(update={"is_live": self.live, "ltp": self.price, "bid": self.price - 1, "ask": self.price + 1})
                 for c, q in found.items()
             }
 
         market.get_contract_quotes = quotes  # type: ignore[method-assign]
         self.desk = self.new_desk()
+
+    async def add(self, name: str, client_id: str, **extra: Any) -> Any:
+        """Another account, with a login that lasts past the test's own clock."""
+        account = await self.home.add(name, client_id, **extra)
+        account.tokens.expires_at = self.now + timedelta(days=5)
+        return account
 
     def new_desk(self) -> IntradayDesk:
         home = self.home
@@ -111,7 +117,7 @@ async def test_default_times_and_the_users_own(room: Room) -> None:
     async with room.home.sessions() as session:
         await room.desk.save_settings(session, IntradaySettingsSchema(exit_time="15:10", expiry_exit_time="13:00"))
         with pytest.raises(IntradayError, match="between"):
-            await room.desk.save_settings(session, IntradaySettingsSchema(exit_time="15:40"))
+            await room.desk.save_settings(session, IntradaySettingsSchema(exit_time="15:50"))
     paper = await room.open(PE, mode="PAPER_LIVE")
     assert paper.exit_at.astimezone(IST).time() == time(13, 0)
     assert (await room.trade(normal)).exit_at.replace(tzinfo=None) == normal.exit_at.replace(tzinfo=None)
@@ -268,7 +274,7 @@ async def test_a_waiting_entry_is_cancelled_at_exit_time(room: Room) -> None:
 
 
 async def test_copied_accounts_leave_too(room: Room) -> None:
-    mum = await room.home.add("Mum", MUM, size="2")
+    mum = await room.add("Mum", MUM, size="2")
     trade = await room.open(account_ids=[mum.id])
     assert trade.accounts[0].status == "DONE" and room.home.mum.net(CE) == 2 * LOT
     room.at(15, 25)
@@ -379,7 +385,8 @@ def test_api(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:
     try:
         with TestClient(app) as http:
             base = "/api/v1/intraday"
-            assert http.get(base).json()["settings"] == {"exit_time": "15:25", "expiry_exit_time": "14:25"}
+            settings = http.get(base).json()["settings"]
+            assert (settings["exit_time"], settings["expiry_exit_time"]) == ("15:25", "14:25")
             assert http.put(f"{base}/settings", json={"exit_time": "25:99"}).status_code == 422
             assert http.put(f"{base}/settings", json={"exit_time": "08:00"}).status_code == 400
             body = {
