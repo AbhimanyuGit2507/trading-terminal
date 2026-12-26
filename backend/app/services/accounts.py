@@ -790,6 +790,10 @@ class AccountHub:
                 real[position.contract_id] = real.get(position.contract_id, 0) + position.net_qty
         return real
 
+    async def main_position(self, contract_id: str) -> int:
+        """Net quantity the main account holds at Dhan. Fails rather than guess that it is nothing."""
+        return (await self._at_dhan(self._main_broker, {contract_id})).get(contract_id, 0)
+
     async def _settle(self, session: AsyncSession, broker: DhanExecutionProvider) -> None:
         """Bring our record of this account's orders up to date before counting what it holds."""
         if not await broker.has_unsettled_orders(session, "LIVE"):

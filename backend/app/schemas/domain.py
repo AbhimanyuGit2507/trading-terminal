@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -482,6 +482,17 @@ class WsSubscribeMessage(BaseModel):
     token: str | None = None
 
 
+class MinuteCandleSchema(BaseModel):
+    """The one-minute candle that is still forming."""
+
+    start: datetime
+    open: float
+    high: float
+    low: float
+    last: float
+    whole: bool  # False when prices began to arrive during this minute, so `open` is only the first seen
+
+
 class WsTickFrameSchema(BaseModel):
     type: Literal["tick", "pong", "error"]
     feed_status: FeedStatus = "DISCONNECTED"
@@ -495,6 +506,7 @@ class WsTickFrameSchema(BaseModel):
     atm_strike: float | None = None
     chain_deltas: list[OptionChainRowSchema] = Field(default_factory=list)
     leg_quotes: dict[str, LegQuoteSchema] = Field(default_factory=dict)
+    candles: dict[str, MinuteCandleSchema] = Field(default_factory=dict)  # index and active contracts
     message: str | None = None
 
 
@@ -1465,3 +1477,59 @@ class AccountPositionsSchema(BaseModel):
 
 class AccountActionResponse(BaseModel):
     accounts: list[AccountCopySchema]
+
+
+IntradayTime = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+IntradayMode = Literal["PAPER_LIVE", "DHAN_LIVE"]
+
+
+class IntradaySettingsSchema(BaseModel):
+    """When a trade with a timed exit closes, in Indian time."""
+
+    exit_time: IntradayTime = "15:25"
+    expiry_exit_time: IntradayTime = "14:25"  # on the day the option expires
+
+
+class IntradayTradeCreate(BaseModel):
+    id: UUID  # made by the screen, so the same request can never open two trades
+    contract_id: str
+    side: OptionSide
+    lots: int = Field(ge=1)
+    trading_mode: IntradayMode
+    product_type: ProductType = "MARGIN"
+    auto_exit: bool = False
+    exit_time: IntradayTime | None = None  # empty: the time from the settings
+    account_ids: list[str] = Field(default_factory=list, max_length=20)
+
+
+class IntradayTradeUpdate(BaseModel):
+    auto_exit: bool
+    exit_time: IntradayTime | None = None  # empty: keep the trade's own time
+
+
+class IntradayTradeSchema(BaseModel):
+    id: UUID
+    contract_id: str
+    name: str
+    side: OptionSide
+    lots: int
+    open_lots: int
+    trading_mode: IntradayMode
+    product_type: ProductType
+    auto_exit: bool
+    exit_at: datetime
+    status: Literal["OPENING", "WAITING", "OPEN", "CLOSING", "CLOSED", "FAILED"]
+    entry_price: float | None = None
+    exit_price: float | None = None
+    last_price: float | None = None  # empty without a live price
+    pnl: float | None = None  # before charges; empty when a price is not known
+    exit_reason: str | None = None
+    message: str | None = None
+    opened_at: datetime
+    closed_at: datetime | None = None
+    accounts: list[AccountCopySchema] = Field(default_factory=list)
+
+
+class IntradayStateSchema(BaseModel):
+    settings: IntradaySettingsSchema
+    trades: list[IntradayTradeSchema]  # everything open, and what was closed today

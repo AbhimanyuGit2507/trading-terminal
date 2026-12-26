@@ -1992,6 +1992,205 @@
         }
       }
     },
+    "/api/v1/intraday": {
+      "get": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Get Intraday",
+        "operationId": "get_intraday_api_v1_intraday_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayStateSchema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intraday/settings": {
+      "put": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Save Intraday Settings",
+        "operationId": "save_intraday_settings_api_v1_intraday_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntradaySettingsSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradaySettingsSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intraday/trades": {
+      "post": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Open Intraday Trade",
+        "operationId": "open_intraday_trade_api_v1_intraday_trades_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntradayTradeCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayTradeSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intraday/trades/{trade_id}": {
+      "patch": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Change Intraday Trade",
+        "operationId": "change_intraday_trade_api_v1_intraday_trades__trade_id__patch",
+        "parameters": [
+          {
+            "name": "trade_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Trade Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntradayTradeUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayTradeSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intraday/trades/{trade_id}/close": {
+      "post": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Close Intraday Trade",
+        "operationId": "close_intraday_trade_api_v1_intraday_trades__trade_id__close_post",
+        "parameters": [
+          {
+            "name": "trade_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Trade Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayTradeSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/accounts": {
       "get": {
         "tags": [
@@ -7760,6 +7959,323 @@
         ],
         "title": "IntradayMtmResponse"
       },
+      "IntradaySettingsSchema": {
+        "properties": {
+          "exit_time": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Exit Time",
+            "default": "15:25"
+          },
+          "expiry_exit_time": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Expiry Exit Time",
+            "default": "14:25"
+          }
+        },
+        "type": "object",
+        "title": "IntradaySettingsSchema",
+        "description": "When a trade with a timed exit closes, in Indian time."
+      },
+      "IntradayStateSchema": {
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/IntradaySettingsSchema"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/IntradayTradeSchema"
+            },
+            "type": "array",
+            "title": "Trades"
+          }
+        },
+        "type": "object",
+        "required": [
+          "settings",
+          "trades"
+        ],
+        "title": "IntradayStateSchema"
+      },
+      "IntradayTradeCreate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "contract_id": {
+            "type": "string",
+            "title": "Contract Id"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side"
+          },
+          "lots": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Lots"
+          },
+          "trading_mode": {
+            "type": "string",
+            "enum": [
+              "PAPER_LIVE",
+              "DHAN_LIVE"
+            ],
+            "title": "Trading Mode"
+          },
+          "product_type": {
+            "type": "string",
+            "enum": [
+              "MARGIN",
+              "INTRADAY"
+            ],
+            "title": "Product Type",
+            "default": "MARGIN"
+          },
+          "auto_exit": {
+            "type": "boolean",
+            "title": "Auto Exit",
+            "default": false
+          },
+          "exit_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Time"
+          },
+          "account_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Account Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "contract_id",
+          "side",
+          "lots",
+          "trading_mode"
+        ],
+        "title": "IntradayTradeCreate"
+      },
+      "IntradayTradeSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "contract_id": {
+            "type": "string",
+            "title": "Contract Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side"
+          },
+          "lots": {
+            "type": "integer",
+            "title": "Lots"
+          },
+          "open_lots": {
+            "type": "integer",
+            "title": "Open Lots"
+          },
+          "trading_mode": {
+            "type": "string",
+            "enum": [
+              "PAPER_LIVE",
+              "DHAN_LIVE"
+            ],
+            "title": "Trading Mode"
+          },
+          "product_type": {
+            "type": "string",
+            "enum": [
+              "MARGIN",
+              "INTRADAY"
+            ],
+            "title": "Product Type"
+          },
+          "auto_exit": {
+            "type": "boolean",
+            "title": "Auto Exit"
+          },
+          "exit_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Exit At"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPENING",
+              "WAITING",
+              "OPEN",
+              "CLOSING",
+              "CLOSED",
+              "FAILED"
+            ],
+            "title": "Status"
+          },
+          "entry_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Price"
+          },
+          "exit_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Price"
+          },
+          "last_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Price"
+          },
+          "pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl"
+          },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountCopySchema"
+            },
+            "type": "array",
+            "title": "Accounts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "contract_id",
+          "name",
+          "side",
+          "lots",
+          "open_lots",
+          "trading_mode",
+          "product_type",
+          "auto_exit",
+          "exit_at",
+          "status",
+          "opened_at"
+        ],
+        "title": "IntradayTradeSchema"
+      },
+      "IntradayTradeUpdate": {
+        "properties": {
+          "auto_exit": {
+            "type": "boolean",
+            "title": "Auto Exit"
+          },
+          "exit_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "auto_exit"
+        ],
+        "title": "IntradayTradeUpdate"
+      },
       "JournalDaySchema": {
         "properties": {
           "day": {
@@ -12086,6 +12602,46 @@
         ],
         "title": "WhatIfParamsSchema"
       },
+      "MinuteCandleSchema": {
+        "description": "The one-minute candle that is still forming.",
+        "properties": {
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "open": {
+            "title": "Open",
+            "type": "number"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "last": {
+            "title": "Last",
+            "type": "number"
+          },
+          "whole": {
+            "title": "Whole",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "start",
+          "open",
+          "high",
+          "low",
+          "last",
+          "whole"
+        ],
+        "title": "MinuteCandleSchema",
+        "type": "object"
+      },
       "WsSubscribeMessage": {
         "properties": {
           "action": {
@@ -12288,6 +12844,13 @@
               "$ref": "#/components/schemas/LegQuoteSchema"
             },
             "title": "Leg Quotes",
+            "type": "object"
+          },
+          "candles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MinuteCandleSchema"
+            },
+            "title": "Candles",
             "type": "object"
           },
           "message": {

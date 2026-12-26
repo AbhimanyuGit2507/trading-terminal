@@ -86,6 +86,7 @@ The weekly condor has its own three parts:
 
 - **Is it worth selling?** Compares what NIFTY options charge for movement with how much NIFTY really moved over the last 20 days.
 - **Condor test.** Every weekly expiry since 2021, on NSE's free daily files (all strikes, plus India VIX). Dhan's minute history only holds strikes near the money, too narrow for the hedges.
+- **Intraday page.** One call or put, closed by the server at a set time (15:25, or 14:25 on expiry day; both can be changed). It works on paper and, only for trades where the user switches it on, on real positions. This is the one exception to "automation never sends real orders". It needs the server to be awake at that time.
 - **Paper trading.** Follows a rule on live Dhan prices, decides between 15:20 and 15:29, settles at NSE's official close, and shows the test's result for the same week beside its own.
 
 First result, 1 lot, 1 Jan 2021 to 24 Dec 2026, with settings fixed before the test was run (3 trading days before expiry, 1.5x expected move, 200-point hedges, stop at 2x premium, only when options cost more than recent movement):

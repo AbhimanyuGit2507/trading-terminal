@@ -19,6 +19,7 @@ from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
 from app.services.discipline_guard import DisciplineGuard
 from app.services.eod_history import EOD_SYMBOL, EodHistoryService
+from app.services.intraday import IntradayDesk
 from app.services.live_strategies import StrategyRunner
 from app.services.notifier import Notifier
 from app.services.paper_engine import PaperEngine
@@ -145,6 +146,19 @@ def get_account_hub() -> AccountHub:
         get_margin_provider(),
         get_dhan_broker(),
         tell=lambda kind, message, key: get_notifier().notify(kind, message, key=key),  # type: ignore[arg-type]
+    )
+
+
+@lru_cache
+def get_intraday_desk() -> IntradayDesk:
+    return IntradayDesk(
+        AsyncSessionLocal,
+        get_account_hub(),
+        get_execution_provider(),
+        get_dhan_broker(),
+        get_market_provider(),
+        get_token_manager(),
+        tell=lambda kind, message, key: get_notifier().notify(kind, message, key=key),
     )
 
 

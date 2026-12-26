@@ -28,6 +28,7 @@ const SYMBOLS: IndexSymbol[] = ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"];
 
 const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
   { key: "home", label: "Home" },
+  { key: "intraday", label: "Intraday" },
   { key: "builder", label: "Builder" },
   { key: "backtest", label: "Backtest" },
   { key: "simulator", label: "Simulator" },
@@ -40,7 +41,7 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
 ];
 
 /** Pages that choose their own index, or need none. */
-const OWN_INDEX: NavMode[] = ["home", "backtest", "automation", "journal", "accounts"];
+const OWN_INDEX: NavMode[] = ["home", "intraday", "backtest", "automation", "journal", "accounts"];
 
 export function TopBar() {
   const [chartsDropdownOpen, setChartsDropdownOpen] = useState(false);
@@ -298,7 +299,7 @@ export function TopBar() {
 
         {/* Right: Execution Environment + Kill Switch + Saved + Orders + Dhan Token */}
         <div className="flex flex-wrap items-center gap-2">
-          {navMode !== "simulator" && (navMode === "home" || !OWN_INDEX.includes(navMode)) && (
+          {navMode !== "simulator" && (navMode === "home" || navMode === "intraday" || !OWN_INDEX.includes(navMode)) && (
             <div
               className="flex items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5"
               role="group"

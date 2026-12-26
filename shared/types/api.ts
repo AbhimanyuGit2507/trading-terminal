@@ -732,6 +732,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intraday": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Intraday */
+        get: operations["get_intraday_api_v1_intraday_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Intraday Settings */
+        put: operations["save_intraday_settings_api_v1_intraday_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/trades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open Intraday Trade */
+        post: operations["open_intraday_trade_api_v1_intraday_trades_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/trades/{trade_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Intraday Trade */
+        patch: operations["change_intraday_trade_api_v1_intraday_trades__trade_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/intraday/trades/{trade_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close Intraday Trade */
+        post: operations["close_intraday_trade_api_v1_intraday_trades__trade_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/accounts": {
         parameters: {
             query?: never;
@@ -2992,6 +3077,136 @@ export interface components {
             /** Points */
             points: components["schemas"]["IntradayMtmPoint"][];
         };
+        /**
+         * IntradaySettingsSchema
+         * @description When a trade with a timed exit closes, in Indian time.
+         */
+        IntradaySettingsSchema: {
+            /**
+             * Exit Time
+             * @default 15:25
+             */
+            exit_time: string;
+            /**
+             * Expiry Exit Time
+             * @default 14:25
+             */
+            expiry_exit_time: string;
+        };
+        /** IntradayStateSchema */
+        IntradayStateSchema: {
+            settings: components["schemas"]["IntradaySettingsSchema"];
+            /** Trades */
+            trades: components["schemas"]["IntradayTradeSchema"][];
+        };
+        /** IntradayTradeCreate */
+        IntradayTradeCreate: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Contract Id */
+            contract_id: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Lots */
+            lots: number;
+            /**
+             * Trading Mode
+             * @enum {string}
+             */
+            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /**
+             * Product Type
+             * @default MARGIN
+             * @enum {string}
+             */
+            product_type: "MARGIN" | "INTRADAY";
+            /**
+             * Auto Exit
+             * @default false
+             */
+            auto_exit: boolean;
+            /** Exit Time */
+            exit_time?: string | null;
+            /** Account Ids */
+            account_ids?: string[];
+        };
+        /** IntradayTradeSchema */
+        IntradayTradeSchema: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Contract Id */
+            contract_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Lots */
+            lots: number;
+            /** Open Lots */
+            open_lots: number;
+            /**
+             * Trading Mode
+             * @enum {string}
+             */
+            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /**
+             * Product Type
+             * @enum {string}
+             */
+            product_type: "MARGIN" | "INTRADAY";
+            /** Auto Exit */
+            auto_exit: boolean;
+            /**
+             * Exit At
+             * Format: date-time
+             */
+            exit_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "OPENING" | "WAITING" | "OPEN" | "CLOSING" | "CLOSED" | "FAILED";
+            /** Entry Price */
+            entry_price?: number | null;
+            /** Exit Price */
+            exit_price?: number | null;
+            /** Last Price */
+            last_price?: number | null;
+            /** Pnl */
+            pnl?: number | null;
+            /** Exit Reason */
+            exit_reason?: string | null;
+            /** Message */
+            message?: string | null;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Closed At */
+            closed_at?: string | null;
+            /** Accounts */
+            accounts?: components["schemas"]["AccountCopySchema"][];
+        };
+        /** IntradayTradeUpdate */
+        IntradayTradeUpdate: {
+            /** Auto Exit */
+            auto_exit: boolean;
+            /** Exit Time */
+            exit_time?: string | null;
+        };
         /** JournalDaySchema */
         JournalDaySchema: {
             /**
@@ -4648,6 +4863,27 @@ export interface components {
              */
             iv_shift_pct: number;
         };
+        /**
+         * MinuteCandleSchema
+         * @description The one-minute candle that is still forming.
+         */
+        MinuteCandleSchema: {
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /** Open */
+            open: number;
+            /** High */
+            high: number;
+            /** Low */
+            low: number;
+            /** Last */
+            last: number;
+            /** Whole */
+            whole: boolean;
+        };
         /** WsSubscribeMessage */
         WsSubscribeMessage: {
             /**
@@ -4732,6 +4968,10 @@ export interface components {
             /** Leg Quotes */
             leg_quotes?: {
                 [key: string]: components["schemas"]["LegQuoteSchema"];
+            };
+            /** Candles */
+            candles?: {
+                [key: string]: components["schemas"]["MinuteCandleSchema"];
             };
             /**
              * Message
@@ -6103,6 +6343,158 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrderAuditLogSchema"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_intraday_api_v1_intraday_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStateSchema"];
+                };
+            };
+        };
+    };
+    save_intraday_settings_api_v1_intraday_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradaySettingsSchema"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradaySettingsSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_intraday_trade_api_v1_intraday_trades_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayTradeCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayTradeSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_intraday_trade_api_v1_intraday_trades__trade_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trade_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayTradeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayTradeSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_intraday_trade_api_v1_intraday_trades__trade_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trade_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayTradeSchema"];
                 };
             };
             /** @description Validation Error */

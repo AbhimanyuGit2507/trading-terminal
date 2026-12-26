@@ -45,6 +45,7 @@ from app.schemas.domain import (
     FeedStatus,
     IndexSymbol,
     LegQuoteSchema,
+    MinuteCandleSchema,
     OptionChainRowSchema,
     WsTickFrameSchema,
 )
@@ -229,6 +230,18 @@ class LiveQuoteCacheEntry:
     updated_at: datetime | None = None
 
 
+@dataclass(slots=True)
+class MinuteCandle:
+    """The current one-minute candle, built from every price Dhan sends."""
+
+    start: datetime
+    open: float
+    high: float
+    low: float
+    last: float
+    whole: bool  # False when the feed began during this minute, so the true open is not known
+
+
 class DhanLiveMarketProvider:
     """MarketDataProvider backed by DhanHQ v2 REST Option Chain + Binary WS + Parquet archive."""
 
@@ -247,6 +260,7 @@ class DhanLiveMarketProvider:
         self._http_client = http_client
 
         self.ticks: dict[str, LiveQuoteCacheEntry] = {}
+        self.candles: dict[str, MinuteCandle] = {}
         self._subscribed_keys: set[tuple[str, str]] = set()
         self._desired_contracts: set[str] = set()
         self._ws: Any = None
@@ -307,6 +321,7 @@ class DhanLiveMarketProvider:
         self._connected_ws = False
         self._subscribed_keys.clear()
         self.ticks.clear()
+        self.candles.clear()
 
     async def stop(self) -> None:
         self._stop_event.set()
@@ -361,6 +376,7 @@ class DhanLiveMarketProvider:
                     stale_cid = self.scrip_master.to_contract(*key)
                     if stale_cid is not None:
                         self.ticks.pop(stale_cid, None)
+                        self.candles.pop(stale_cid, None)
 
             for batch_start in range(0, len(to_add), 100):
                 chunk = to_add[batch_start : batch_start + 100]
@@ -422,14 +438,31 @@ class DhanLiveMarketProvider:
         ask = _finite_pos(pkt.best_ask, prev.ask if prev else 0.0)
         oi = int(pkt.oi) if pkt.oi is not None else (prev.oi if prev else 0)
         vol = int(pkt.volume) if pkt.volume is not None else (prev.volume if prev else 0)
+        now = datetime.now(IST)
+        # A changed bid or ask alone is not a trade, so it must not start a candle.
+        if pkt.ltp is not None and ltp > 0 and (prev is None or pkt.volume is None or vol != prev.volume):
+            self._add_to_candle(cid, ltp, now, watched=prev is not None)
         self.ticks[cid] = LiveQuoteCacheEntry(
             ltp=ltp,
             bid=bid,
             ask=ask,
             oi=oi,
             volume=vol,
-            updated_at=datetime.now(IST),
+            updated_at=now,
         )
+
+    def _add_to_candle(self, cid: str, price: float, now: datetime, watched: bool) -> None:
+        start = now.replace(second=0, microsecond=0)
+        candle = self.candles.get(cid)
+        if candle is None or candle.start != start:
+            self.candles[cid] = MinuteCandle(start, price, price, price, price, whole=watched)
+            return
+        candle.high, candle.low, candle.last = max(candle.high, price), min(candle.low, price), price
+
+    def current_candles(self, contract_ids: list[str]) -> dict[str, MinuteCandle]:
+        """This minute's candle of each contract that has traded in it."""
+        start = datetime.now(IST).replace(second=0, microsecond=0)
+        return {c: k for c in contract_ids if (k := self.candles.get(c)) is not None and k.start == start}
 
     async def _ws_loop(self, client_id: str, access_token: str) -> None:
         backoff = 1.0
@@ -974,4 +1007,10 @@ class DhanLiveMarketProvider:
                 for r in chain.rows
             ],
             leg_quotes=leg_quotes,
+            candles={
+                cid: MinuteCandleSchema.model_validate(candle, from_attributes=True)
+                for cid, candle in self.current_candles(
+                    [build_spot_contract_id(symbol), *active_contracts]
+                ).items()
+            },
         )
