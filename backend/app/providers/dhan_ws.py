@@ -14,6 +14,7 @@ from datetime import date, datetime
 from datetime import time as clock_time
 from typing import TYPE_CHECKING, Any
 
+import duckdb
 import httpx
 import websockets
 
@@ -48,7 +49,7 @@ from app.schemas.domain import (
     WsTickFrameSchema,
 )
 from app.services.dhan_auth import DhanTokenManager
-from app.services.dhan_errors import DATA_PLAN_MESSAGE
+from app.services.dhan_errors import DATA_PLAN_MESSAGE, parse_dhan_error
 from app.services.dhan_scrip_master import BINARY_SEG_CODE_TO_NAME, DhanScripMaster
 
 if TYPE_CHECKING:
@@ -259,6 +260,7 @@ class DhanLiveMarketProvider:
         self._rest_chain_cache: dict[tuple[str, date], tuple[float, MockChainData]] = {}
         self._rest_chain_cooldown_until: dict[tuple[str, date], float] = {}
         self._rest_chain_locks: dict[tuple[str, date], asyncio.Lock] = {}
+        self._rest_chain_problem: dict[str, str] = {}
         self._day_open_cache: dict[tuple[str, date], tuple[float, float]] = {}
         self._sub_diff_lock = asyncio.Lock()
 
@@ -554,16 +556,17 @@ class DhanLiveMarketProvider:
                         "Expiry": chosen_expiry.isoformat(),
                     },
                 )
-            except httpx.HTTPError:
+            except httpx.HTTPError as exc:
+                self._note_no_chain(cache_key, exc.__class__.__name__)
                 return cached[1] if cached else None
 
             if resp.status_code >= 400:
+                self._note_no_chain(cache_key, f"HTTP {resp.status_code} {parse_dhan_error(resp).code}")
                 verdict = await self.token_manager.handle_rejection(
                     resp, data_api=True, http_client=self._http_client
                 )
                 if verdict in ("TOKEN_EXPIRED", "DATA_BLOCKED"):
                     return None
-                self._rest_chain_cooldown_until[cache_key] = time.monotonic() + 5.0
                 return cached[1] if cached else None
             self.token_manager.mark_data_ok()
 
@@ -575,6 +578,8 @@ class DhanLiveMarketProvider:
             spot_val = float(data.get("last_price") or 0.0)
             oc_map = data.get("oc") or {}
             if not isinstance(oc_map, dict) or not oc_map or spot_val <= 0:
+                count = len(oc_map) if isinstance(oc_map, dict) else 0
+                self._note_no_chain(cache_key, f"{count} strikes, index at {spot_val:g}")
                 return None
 
             # Sort numeric strikes from Dhan /v2/optionchain and keep ATM ± 30 window
@@ -605,7 +610,15 @@ class DhanLiveMarketProvider:
                 day_open=await self._fetch_day_open_rest(sym, now_ist.date()),
             )
             self._rest_chain_cache[cache_key] = (now_mono, chain_obj)
+            self._rest_chain_problem.pop(sym, None)
             return chain_obj
+
+    def _note_no_chain(self, key: tuple[str, date], why: str) -> None:
+        """Say once in the log why Dhan gave no option chain, and wait a little before asking again."""
+        self._rest_chain_cooldown_until[key] = time.monotonic() + 5.0
+        if self._rest_chain_problem.get(key[0]) != why:
+            self._rest_chain_problem[key[0]] = why
+            logger.warning("Dhan sent no option chain for %s %s (%s)", key[0], key[1], why)
 
     async def get_instrument_spec(
         self, symbol: str, as_of: datetime | date | None = None
@@ -716,6 +729,14 @@ class DhanLiveMarketProvider:
             return rest_chain, expiries
 
         if spot_tick is None or spot_tick.ltp <= 0:
+            if resolve_effective_as_of(None)[1]:  # closed: the last session's recorded prices are the newest
+                latest_dt = await self._last_stored_moment(sym)
+                if self.parquet_provider is not None and latest_dt is not None:
+                    with suppress(FileNotFoundError, ValueError, duckdb.Error):
+                        stored, _ = await self.parquet_provider.get_option_chain(
+                            sym, expiry=chosen_expiry, as_of=latest_dt
+                        )
+                        return stored, expiries
             if self.mock_fallback is not None:
                 chain, _ = await self.mock_fallback.get_option_chain(sym, expiry=chosen_expiry, as_of=now_ist)
                 return chain, expiries

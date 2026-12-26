@@ -29,7 +29,7 @@ from app.schemas.domain import (
     RollingStraddlePoint,
     RollingStraddleResponse,
 )
-from app.services.historical_ingestor import recorded_bars
+from app.services.historical_ingestor import one_version, recorded_bars
 
 router = APIRouter(prefix="/charts", tags=["charts"])
 
@@ -44,9 +44,9 @@ def _query_day(
     if not part_path.exists():
         return []
     start = datetime.combine(trade_date, time.min)
-    with duckdb.connect(":memory:") as con:
+    with one_version(part_path) as path, duckdb.connect(":memory:") as con:
         con.execute("SET memory_limit='96MB'; SET threads=1;")
-        bars = recorded_bars(con, part_path, "timestamp_ist >= ? AND timestamp_ist < ? AND expiry >= ?")
+        bars = recorded_bars(con, path, "timestamp_ist >= ? AND timestamp_ist < ? AND expiry >= ?")
         return con.execute(
             f"SELECT {columns} FROM {bars} ORDER BY timestamp_ist, expiry",
             [start, start + timedelta(days=1), min_expiry],

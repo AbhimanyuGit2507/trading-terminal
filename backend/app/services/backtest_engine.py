@@ -47,7 +47,7 @@ from app.schemas.domain import (
     BreakoutRule,
 )
 from app.services.eod_history import load_index_closes
-from app.services.historical_ingestor import recorded_bars, recorded_days_sql
+from app.services.historical_ingestor import one_version, recorded_bars, recorded_days_sql
 
 _OPEN_MIN = 9 * 60 + 15
 _CLOSE_MIN = 15 * 60 + 30
@@ -268,8 +268,8 @@ def iter_days(
     sym_dir: Path, start: date, end: date, wanted: Callable[[date], bool] = lambda _: True
 ) -> Iterator[StoredDay]:
     """Yield one day at a time so a year of history fits in a small server's memory."""
-    for path in _month_files(sym_dir, start, end):
-        with duckdb.connect(":memory:") as con:
+    for month in _month_files(sym_dir, start, end):
+        with one_version(month) as path, duckdb.connect(":memory:") as con:
             con.execute("SET memory_limit='96MB'; SET threads=1;")
             days = con.execute(
                 f"SELECT day FROM ({recorded_days_sql(con, path)}) WHERE day BETWEEN ? AND ? ORDER BY day",

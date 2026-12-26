@@ -17,7 +17,11 @@ from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.services import market_schedule
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
-from app.services.historical_ingestor import HistoricalOptionBar, write_parquet_partitions
+from app.services.historical_ingestor import (
+    HistoricalOptionBar,
+    one_version,
+    write_parquet_partitions,
+)
 
 DEC_24, DEC_29, DEC_31 = date(2026, 12, 24), date(2026, 12, 29), date(2026, 12, 31)
 LAST_BAR = datetime(2026, 12, 24, 15, 29)
@@ -129,3 +133,53 @@ async def test_a_replay_of_the_expiry_day_still_shows_that_expiry(
         chain, expiries = await provider.get_option_chain("SENSEX", as_of=replay)
         assert chain.expiry == expiries[0].expiry_date == DEC_24
         assert chain.rows[0].ce_ltp == 5.0
+
+
+@pytest.mark.parametrize("answer", ["empty", "refused", "unreachable"])
+async def test_last_session_is_shown_when_dhan_is_on_but_sends_nothing_off_hours(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, answer: str
+) -> None:
+    tokens = DhanTokenManager()
+    tokens.client_id, tokens.access_token = "1", "t"
+    tokens.expires_at = datetime.now(UTC) + timedelta(hours=5)
+    write_parquet_partitions(tmp_path / "p", _bars("NIFTY", DEC_29, 120.0))
+    asked = 0
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        if not request.url.path.endswith("optionchain"):
+            return httpx.Response(500)
+        asked += 1
+        if answer == "unreachable":
+            raise httpx.ConnectError("down")
+        return httpx.Response(200, json={"data": {}}) if answer == "empty" else httpx.Response(500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+        provider = DhanLiveMarketProvider(
+            tokens, DhanScripMaster(tmp_path / "s.csv"), None, ParquetHistoricalProvider(tmp_path / "p"),
+            http_client=client,
+        )
+        cid = build_option_contract_id("NSE_FNO", "NIFTY", DEC_29, 85000, "CE")
+        _set_clock(monkeypatch, datetime(2026, 12, 26, 20, 0))
+        for _ in range(3):
+            chain, _unused = await provider.get_option_chain("NIFTY")
+            assert chain.rows[0].ce_ltp == 120.0 and chain.as_of.date() == DEC_24
+        quote = (await provider.get_contract_quotes([cid]))[cid]
+        assert quote.ltp == 120.0 and quote.is_live is False
+        assert asked == 1  # Dhan is not asked again and again
+        assert caplog.text.count("Dhan sent no option chain") == 1
+
+        # While the market is open an old price must never stand in for a live one.
+        _set_clock(monkeypatch, datetime(2026, 12, 28, 11, 0))
+        chain, _unused = await provider.get_option_chain("NIFTY")
+        assert chain.rows == [] and await provider.get_contract_quotes([cid]) == {}
+
+
+def test_a_read_keeps_its_version_while_a_download_replaces_the_file(tmp_path: Path) -> None:
+    write_parquet_partitions(tmp_path, _bars("NIFTY", DEC_29, 1.0))
+    path = next(tmp_path.rglob("data.parquet"))
+    before = path.read_bytes()
+    with one_version(path) as pinned:
+        write_parquet_partitions(tmp_path, _bars("NIFTY", DEC_29, 2.0))
+        assert pinned.read_bytes() == before != path.read_bytes()
+    assert [f.name for f in path.parent.iterdir()] == ["data.parquet"]
