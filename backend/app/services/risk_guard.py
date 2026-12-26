@@ -9,7 +9,7 @@ import math
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal, Protocol
 
@@ -18,7 +18,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.calendar import IST, get_instrument_spec, to_ist
+from app.core.calendar import IST, expiry_settlement_datetime, get_instrument_spec, to_ist
 from app.core.config import get_settings
 from app.core.contracts import contract_name, parse_contract_id
 from app.core.network import create_dhan_httpx_client
@@ -57,6 +57,8 @@ class RiskLimitError(RuntimeError):
 
 class DisciplineCheck(Protocol):
     async def check(self, session: AsyncSession, req: BatchOrderRequest, live: bool) -> None: ...
+
+_CLOSING_MAY_TAKE_S = 60.0
 
 
 def is_market_hours_ist(now_ist: datetime | None = None) -> bool:
@@ -97,7 +99,17 @@ def _lot_size_guess(trading_symbol: str) -> int:
 
 async def _safe_rollback(session: AsyncSession) -> None:
     with contextlib.suppress(SQLAlchemyError, OSError):
-        await session.rollback()
+        async with asyncio.timeout(3.0):
+            await session.rollback()
+
+
+def _still_trades(pos: dict[str, Any]) -> bool:
+    """False for a contract that has expired. Dhan may list it until the evening, but nobody can close it."""
+    try:
+        expiry = date.fromisoformat(str(pos.get("drvExpiryDate") or "")[:10])
+    except ValueError:
+        return True
+    return expiry.year < 2000 or expiry_settlement_datetime(expiry) > datetime.now(IST)
 
 
 class RiskGuardService:
@@ -136,11 +148,14 @@ class RiskGuardService:
         self.live_armed: bool = False
         self.breaker_error: str | None = None
         self.exit_incomplete: bool = False
+        self.loaded = False  # the saved limits have been read
+        self.db_wait_s: float = 3.0  # an emergency never waits longer for the database
         self.exit_wait_s: float = 6.0
         self.exit_poll_s: float = 1.0
         self.orders_in_flight: int = 0  # orders on their way to Dhan right now
         self._exit_epoch = 0  # goes up on unlock, so an exit still running knows it was called off
         self._watch_until = 0.0
+        self._left_alone: dict[str, float] = {}  # orders already closing a position, and since when
         self.discipline: DisciplineCheck | None = None  # the trader's own rules
         self.on_stop: Callable[[str], None] | None = None  # told at once, before anything is closed
         self.on_kill: Callable[[KillSwitchTriggerResponse], None] | None = None  # told afterwards
@@ -184,9 +199,20 @@ class RiskGuardService:
             self.max_daily_trades = int(row.max_daily_trades)
             self.product_type = row.product_type  # type: ignore[assignment]
             self.limit_buffer_ticks = int(row.limit_buffer_ticks)
+        self.loaded = True
         return row
 
-    async def _sync_row(self, session: AsyncSession) -> RiskConfigModel:
+    async def _sync_row(self, session: AsyncSession, unfinished: bool | None = None) -> RiskConfigModel:
+        if not self.loaded:  # never write the built-in limits over the user's own
+            now = (
+                self.active_execution_mode, self.daily_kill_switch_active, self.kill_switch_reason,
+                self.kill_switch_engaged_at, self.exit_incomplete,
+            )
+            await self.load_or_init(session)
+            (
+                self.active_execution_mode, self.daily_kill_switch_active, self.kill_switch_reason,
+                self.kill_switch_engaged_at, self.exit_incomplete,
+            ) = now
         row = await session.get(RiskConfigModel, self._row_id)
         if row is None:
             row = await self.load_or_init(session)
@@ -194,7 +220,7 @@ class RiskGuardService:
         row.daily_kill_switch_active = self.daily_kill_switch_active
         row.kill_switch_reason = self.kill_switch_reason
         row.kill_switch_engaged_at = self.kill_switch_engaged_at
-        row.exit_incomplete = self.exit_incomplete
+        row.exit_incomplete = self.exit_incomplete if unfinished is None else unfinished
         row.daily_max_loss_inr = Decimal(f"{self.daily_max_loss_inr:.2f}")
         row.max_lots_per_order = self.max_lots_per_order
         row.max_open_lots = self.max_open_lots
@@ -266,6 +292,8 @@ class RiskGuardService:
     async def update_config(
         self, session: AsyncSession, patch: RiskConfigUpdateRequest
     ) -> RiskStateResponse:
+        if not self.loaded:
+            await self.load_or_init(session)
         if patch.daily_max_loss_inr is not None:
             self.daily_max_loss_inr = float(patch.daily_max_loss_inr)
         if patch.max_lots_per_order is not None:
@@ -523,7 +551,8 @@ class RiskGuardService:
 
         errors: list[str] = []
         try:
-            await self.refresh_live_armed(session)
+            async with asyncio.timeout(self.db_wait_s):
+                await self.refresh_live_armed(session)
         except (SQLAlchemyError, OSError) as exc:
             # Can't tell whether live orders exist. In an emergency, assume they do.
             await _safe_rollback(session)
@@ -553,15 +582,24 @@ class RiskGuardService:
                 "in the Dhan app now."
             )
         else:
+            # A restart in the middle of this must carry on closing, so it is written down meanwhile.
+            note = asyncio.create_task(self._sync_row(session, unfinished=True)) if first_at is None else None
             async with self._kill_lock:
                 for item in envs:
-                    await self._flatten(item, summary, epoch)
+                    await self._flatten(item, summary, epoch, again=first_at is not None)
+            if note is not None:
+                await asyncio.wait({note}, timeout=self.db_wait_s)
+                if not note.done():
+                    note.cancel()
+                with contextlib.suppress(asyncio.CancelledError, SQLAlchemyError, OSError):
+                    await note
         errors += summary.errors
         if self._exit_epoch == epoch:  # otherwise the user unlocked while this was running
             self.exit_incomplete = bool(envs) and not summary.flat
 
         try:  # money first, bookkeeping second
-            await self._sync_row(session)
+            async with asyncio.timeout(self.db_wait_s):
+                await self._sync_row(session)
         except (SQLAlchemyError, OSError) as exc:
             await _safe_rollback(session)
             errors.append(
@@ -601,14 +639,16 @@ class RiskGuardService:
         return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
 
     async def _flatten(
-        self, env: Literal["SANDBOX", "LIVE"], out: _ExitSummary, epoch: int
+        self, env: Literal["SANDBOX", "LIVE"], out: _ExitSummary, epoch: int, again: bool = False
     ) -> None:
+        """`again`: an earlier try did not get flat. The user may be closing it in the Dhan app by now."""
         base = base_url_for_env(env)
         # An order already on its way to Dhan would otherwise fill after everything was closed.
         deadline = time.monotonic() + self.exit_wait_s
         while self.orders_in_flight > 0 and time.monotonic() < deadline:
             await asyncio.sleep(0.02)
-        await self._cancel_everything(env, base, out)
+        closing = await self._closing_orders(base) if again else set()
+        await self._cancel_everything(env, base, out, closing)
 
         before: list[dict[str, Any]] | None = None
         try:
@@ -616,7 +656,11 @@ class RiskGuardService:
         except (httpx.HTTPError, ValueError) as exc:
             out.errors.append(f"Could not read positions: {redact_secrets(str(exc))}")
         left = before
-        if before != []:
+        if before and closing:
+            # Dhan's exit-all would cancel those orders or close beside them.
+            await self._exit_uncovered(base, out)
+            left = await self._wait_until_flat(base)
+        elif before != []:
             # Dhan closes everything itself; it answers before the exits have filled.
             try:
                 resp = await self._http_req("DELETE", f"{base}/positions", self._headers())
@@ -711,10 +755,34 @@ class RiskGuardService:
             errors.append(f"Could not list orders: {redact_secrets(str(exc))}")
         return targets
 
+    async def _closing_orders(self, base: str) -> set[str]:
+        """Cancel URLs of waiting orders that only make an open position smaller.
+
+        Each gets a minute to fill. After that it is probably a price nobody pays.
+        """
+        try:
+            orders = await self._list(f"{base}/orders")
+            room = {str(p.get("securityId")): _net_qty(p) for p in await self._open_positions(base)}
+        except (httpx.HTTPError, ValueError):
+            return set()
+        found = set()
+        for order in orders:
+            security_id = str(order.get("securityId"))
+            way = 1 if order.get("transactionType") == "SELL" else -1
+            size = int(float(order.get("quantity") or 0)) - int(float(order.get("filledQty") or 0))
+            if normalize_status(order.get("orderStatus")) in WORKING_STATUSES and 0 < size <= way * room.get(security_id, 0):
+                room[security_id] -= way * size
+                found.add(f"{base}/orders/{order.get('orderId')}")
+        now = time.monotonic()
+        self._left_alone = {url: self._left_alone.get(url, now) for url in found}
+        return {url for url, since in self._left_alone.items() if now - since < _CLOSING_MAY_TAKE_S}
+
     async def _cancel_everything(
-        self, env: Literal["SANDBOX", "LIVE"], base: str, out: _ExitSummary
+        self, env: Literal["SANDBOX", "LIVE"], base: str, out: _ExitSummary, keep: set[str]
     ) -> None:
         for url in await self._working_orders(env, base, out.errors):
+            if url in keep:
+                continue
             try:
                 resp = await self._http_req("DELETE", url, self._headers())
             except httpx.HTTPError as exc:
@@ -729,7 +797,7 @@ class RiskGuardService:
         return [
             p
             for p in await self._list(f"{base}/positions")
-            if _net_qty(p) != 0 and str(p.get("productType") or "").upper() != "CNC"
+            if _net_qty(p) != 0 and _still_trades(p) and str(p.get("productType") or "").upper() != "CNC"
         ]
 
     async def _wait_until_flat(self, base: str) -> list[dict[str, Any]] | None:

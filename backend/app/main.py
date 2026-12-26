@@ -78,6 +78,7 @@ from app.services.parquet_persistence import (
 )
 from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
 from app.services.risk_guard import RiskGuardService, is_market_hours_ist
+from app.services.stay_connected import stay_connected_loop
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -112,7 +113,7 @@ async def _watch_losses(
             if now >= next_arm_check:
                 next_arm_check = now + 30.0
                 try:
-                    async with AsyncSessionLocal() as session:
+                    async with asyncio.timeout(5.0), AsyncSessionLocal() as session:
                         await risk_guard.refresh_live_armed(session)
                 except Exception as exc:  # noqa: BLE001
                     # The loss limit needs only Dhan. Keep the last known answer and carry on.
@@ -266,6 +267,39 @@ async def _nse_daily_prices_loop() -> None:
         await asyncio.sleep(1200.0)
 
 
+_NOT_LOADED = "the saved settings could not be read yet. It is tried again every few seconds."
+
+
+async def _load_state() -> bool:
+    """The Dhan login, the user's limits and the market hours."""
+    try:
+        async with asyncio.timeout(30.0), AsyncSessionLocal() as session:
+            await get_token_manager().load_on_startup(session)
+            await get_risk_guard().load_or_init(session)
+            await get_market_schedule().load_from_db(session)
+    except (OSError, SQLAlchemyError) as exc:
+        logger.warning("The saved state could not be read: %s", exc.__class__.__name__)
+        return False
+    return True
+
+
+async def _load_state_later() -> None:
+    """Without the saved state there is no loss limit, so a failed start must not stay that way."""
+    guard = get_risk_guard()
+    while not guard.loaded:
+        await asyncio.sleep(5.0)
+        pressed = guard.kill_switch_reason != _NOT_LOADED and guard.daily_kill_switch_active
+        why, since = guard.kill_switch_reason, guard.kill_switch_engaged_at
+        if not await _load_state():
+            continue
+        if pressed:  # the user, or the loss limit, meant it
+            guard.daily_kill_switch_active, guard.kill_switch_reason, guard.kill_switch_engaged_at = True, why, since
+        elif guard.kill_switch_reason == _NOT_LOADED:
+            guard.daily_kill_switch_active, guard.kill_switch_reason = False, None
+        guard.breaker_error = None
+        await get_token_manager().announce()
+
+
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     token_mgr = get_token_manager()
@@ -280,30 +314,30 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
 
         Path(settings.parquet_data_dir).mkdir(parents=True, exist_ok=True)
         Path(settings.scrip_master_cache_path).parent.mkdir(parents=True, exist_ok=True)
-        try:
-            async with AsyncSessionLocal() as session:
-                await token_mgr.load_on_startup(session)
-                await risk_guard.load_or_init(session)
-                await get_market_schedule().load_from_db(session)
-                await restore_parquet_from_db(session, settings.parquet_data_dir)
-        except (OSError, SQLAlchemyError) as exc:
-            logger.warning("Skipping startup DB state load: %s", exc)
-            if settings.environment == "production":
-                risk_guard.daily_kill_switch_active = True
-                risk_guard.kill_switch_reason = "Startup PostgreSQL state unavailable; fail-safe engaged"
+        if not await _load_state() and settings.environment == "production":
+            risk_guard.daily_kill_switch_active = True
+            risk_guard.kill_switch_reason = _NOT_LOADED
+            risk_guard.breaker_error = f"Loss limit is NOT being watched: {_NOT_LOADED}"
+            automation_tasks.append(asyncio.create_task(_load_state_later()))
         await get_account_hub().load()
         get_account_hub().start(_watch_losses)
         risk_guard.on_kill = _tell_kill_switch
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
         auto_ingest_task = asyncio.create_task(_daily_auto_ingest_loop())
-        automation_tasks = [
+        automation_tasks += [
             asyncio.create_task(_paper_trading_loop()),
             asyncio.create_task(_strategy_loop()),
             asyncio.create_task(_timed_exit_loop()),
             asyncio.create_task(get_notifier().run()),
             asyncio.create_task(_watch_loop()),
+            asyncio.create_task(stay_connected_loop(get_token_manager(), get_account_hub(), get_notifier())),
             asyncio.create_task(_nse_daily_prices_loop()),
         ]
+
+        # After the loss limit and the exits have started: with years of prices this takes a while.
+        with contextlib.suppress(OSError, SQLAlchemyError):
+            async with AsyncSessionLocal() as session:
+                await restore_parquet_from_db(session, settings.parquet_data_dir)
 
         async def _startup_sync_and_catchup() -> None:
             # Readers skip calculated prices anyway, so clearing them must not hold up the first page.
@@ -407,15 +441,17 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
         and is_auth_required()
     ):
         client_ip = get_client_ip(request)
-        if auth_rate_limiter.is_blocked(client_ip):
+        candidate = _extract_terminal_key(request)
+        # The right passcode always works: a stranger's guesses must not lock the owner out.
+        known = verify_terminal_key(candidate)
+        if not known and auth_rate_limiter.is_blocked(client_ip):
             access_logger.warning("req=%s AUTH_RATE_LIMIT %s %s ip=%s", req_id, request.method, path, client_ip)
             return JSONResponse(
                 status_code=429,
                 content={"detail": "Too many invalid authentication attempts. Wait 60 seconds and retry."},
                 headers={"X-Request-ID": req_id},
             )
-        candidate = _extract_terminal_key(request)
-        if not verify_terminal_key(candidate):
+        if not known:
             if candidate:  # a request without any passcode is not a guess
                 auth_rate_limiter.record_failure(client_ip, candidate)
             access_logger.warning("req=%s 401 UNAUTHORIZED %s %s ip=%s", req_id, request.method, path, client_ip)

@@ -47,12 +47,13 @@ async def get_auth_status() -> AuthStatusResponse:
 @router.post("/auth-verify", response_model=AuthVerifyResponse)
 async def verify_auth(req: AuthVerifyRequest, request: Request) -> AuthVerifyResponse:
     client_ip = get_client_ip(request)
-    if auth_rate_limiter.is_blocked(client_ip):
+    known = verify_terminal_key(req.key)
+    if not known and auth_rate_limiter.is_blocked(client_ip):
         raise HTTPException(
             status_code=429,
             detail="Too many invalid passcode attempts. Wait 60 seconds and retry.",
         )
-    if not verify_terminal_key(req.key):
+    if not known:
         auth_rate_limiter.record_failure(client_ip, req.key)
         raise HTTPException(status_code=401, detail="Invalid terminal passcode")
     auth_rate_limiter.reset(client_ip)

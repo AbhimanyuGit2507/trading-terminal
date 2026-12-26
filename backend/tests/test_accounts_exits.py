@@ -178,29 +178,20 @@ async def test_stop_unlock_stop_ends_stopped(family: Family) -> None:  # noqa: F
 # --- Not sure is never "nothing open" --------------------------------------------------------------
 
 
-async def test_exit_right_after_a_restart_waits_for_the_contract_list(family: Family) -> None:  # noqa: F811
+async def test_exit_right_after_a_restart_does_not_need_the_contract_list(family: Family) -> None:  # noqa: F811
     mum = await family.add("Mum", MUM)
     await family.send([leg(CE, "SELL", 2)])
     scrip = family.hub._scrip
-    there, back = dict(scrip.contract_to_dhan), dict(scrip.dhan_to_contract)
     scrip.contract_to_dhan.clear()
     scrip.dhan_to_contract.clear()
 
     async def never(*_: Any, **__: Any) -> int:
         return 0
 
-    async def slowly(*_: Any, **__: Any) -> int:
-        await asyncio.sleep(0.1)
-        scrip.contract_to_dhan.update(there)
-        scrip.dhan_to_contract.update(back)
-        return len(there)
-
     scrip.ensure_loaded = never  # type: ignore[method-assign]
     async with family.sessions() as session:
-        with pytest.raises(AccountError, match="could not be checked"):
+        with pytest.raises(AccountError, match="still has real trades"):
             await family.hub.remove(session, mum)
-    assert (await family.hub.close_copied(mum, live=True)).status == "PROBLEM"
-    scrip.ensure_loaded = slowly  # type: ignore[method-assign]
     res = await family.send([leg(CE, "BUY", 2)], "SQUARE_OFF_ALL")
     assert _by_name(res) == {"Mum": ("DONE", 2)} and family.mum.net(CE) == 0
 

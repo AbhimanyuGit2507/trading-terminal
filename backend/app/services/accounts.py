@@ -240,6 +240,7 @@ class AccountHub:
         self.settle_s = 10.0  # Dhan's position list may trail a fill by a moment
         self.confirm_s = 1.0  # wait before asking Dhan again whether a trade is really gone
         self.load_failed = False
+        self.main_holds = False  # real trades placed here are open in the main account
         self.accounts: dict[str, Account] = {}
         main_tokens.check_client = lambda client: self._refuse_taken(None, client)
         main_guard.on_stop = self._stop_all
@@ -280,6 +281,11 @@ class AccountHub:
 
     def _refuse_taken(self, account: Account | None, client_id: str) -> None:
         """One Dhan login per account, and an account never changes owner by a wrong paste."""
+        if account is None and self.main_holds and self._main_tokens.client_id not in (None, client_id):
+            raise DhanAuthError(
+                "This login belongs to another Dhan account, and real trades of the present one are still open "
+                "here. Close them first, or add the other account on the Accounts page. Nothing was changed."
+            )
         if account is not None:
             known = account.tokens.client_id
             if known and known != client_id:
@@ -823,7 +829,8 @@ class AccountHub:
 
     async def _at_dhan(self, broker: DhanExecutionProvider, contracts: set[str]) -> dict[str, int]:
         """Net quantity in the whole Dhan account. Fails rather than guess that nothing is open."""
-        await self._scrip.ensure_loaded()
+        async with self._sessions() as session:
+            await broker.know_contracts(session, contracts)
         for contract_id in contracts:
             known = self._scrip.to_dhan(contract_id)
             if known is None or self._scrip.to_contract(*known) != contract_id:
@@ -836,6 +843,13 @@ class AccountHub:
             if position.contract_id is not None:
                 real[position.contract_id] = real.get(position.contract_id, 0) + position.net_qty
         return real
+
+    async def holds_real_trades(self, session: AsyncSession, account_id: str | None) -> bool:
+        """Whether real trades placed from here are still open in this account (None: the main one)."""
+        return any(h.quantity for h in (await self._holdings(session, account_id, True)).values())
+
+    async def note_main_holdings(self, session: AsyncSession) -> None:
+        self.main_holds = await self.holds_real_trades(session, None)
 
     async def main_position(self, contract_id: str) -> int:
         """Net quantity the main account holds at Dhan. Fails rather than guess that it is nothing."""

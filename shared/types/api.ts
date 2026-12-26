@@ -3025,6 +3025,11 @@ export interface components {
              */
             effective_from: string;
         };
+        /** IntradayCloseRequest */
+        IntradayCloseRequest: {
+            /** Lots */
+            lots?: number | null;
+        };
         /** IntradayMtmPoint */
         IntradayMtmPoint: {
             /**
@@ -3092,6 +3097,12 @@ export interface components {
              * @default 14:25
              */
             expiry_exit_time: string;
+            /** Stop Pct */
+            stop_pct?: number | null;
+            /** Target Pct */
+            target_pct?: number | null;
+            /** Max Loss Inr */
+            max_loss_inr?: number | null;
         };
         /** IntradayStateSchema */
         IntradayStateSchema: {
@@ -3133,6 +3144,12 @@ export interface components {
             auto_exit: boolean;
             /** Exit Time */
             exit_time?: string | null;
+            /** Stop Price */
+            stop_price?: number | null;
+            /** Target Price */
+            target_price?: number | null;
+            /** Trail By */
+            trail_by?: number | null;
             /** Account Ids */
             account_ids?: string[];
         };
@@ -3177,7 +3194,18 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "OPENING" | "WAITING" | "OPEN" | "CLOSING" | "CLOSED" | "FAILED";
+            status: "OPENING" | "WAITING" | "OPEN" | "CLOSING" | "COPIES" | "CLOSED" | "FAILED";
+            /**
+             * Filled Lots
+             * @default 0
+             */
+            filled_lots: number;
+            /** Stop Price */
+            stop_price?: number | null;
+            /** Target Price */
+            target_price?: number | null;
+            /** Trail By */
+            trail_by?: number | null;
             /** Entry Price */
             entry_price?: number | null;
             /** Exit Price */
@@ -3200,12 +3228,21 @@ export interface components {
             /** Accounts */
             accounts?: components["schemas"]["AccountCopySchema"][];
         };
-        /** IntradayTradeUpdate */
+        /**
+         * IntradayTradeUpdate
+         * @description Only what is sent is changed. A stop, target or trail sent as empty is taken away.
+         */
         IntradayTradeUpdate: {
             /** Auto Exit */
-            auto_exit: boolean;
+            auto_exit?: boolean | null;
             /** Exit Time */
             exit_time?: string | null;
+            /** Stop Price */
+            stop_price?: number | null;
+            /** Target Price */
+            target_price?: number | null;
+            /** Trail By */
+            trail_by?: number | null;
         };
         /** JournalDaySchema */
         JournalDaySchema: {
@@ -3854,6 +3891,11 @@ export interface components {
             quantity: number;
             /** Fill Price */
             fill_price: string;
+            /**
+             * Price Known
+             * @default true
+             */
+            price_known: boolean;
             /**
              * Filled Qty
              * @default 0
@@ -6486,7 +6528,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["IntradayCloseRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

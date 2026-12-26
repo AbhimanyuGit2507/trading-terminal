@@ -495,6 +495,18 @@ async def test_a_login_can_only_be_used_once_and_never_changes_owner(family: Fam
     assert [(s.broker, s.client_id) for s in saved] == [(f"DHAN:{mum.id}", MUM)]
 
 
+async def test_the_main_login_stays_while_its_real_trades_are_open(family: Family) -> None:
+    """Under another login the loss limit and the exits would look at the wrong account."""
+    async with family.sessions() as session:
+        await family.send([leg(CE, "SELL")])
+        await family.hub.note_main_holdings(session)
+        with pytest.raises(DhanAuthError, match="still open"):
+            await family.broker._tokens.validate_and_save_token(session, MUM, f"token-{MUM}", family.client)
+        await family.send([leg(CE, "BUY")], "SQUARE_OFF_ALL")
+        await family.hub.note_main_holdings(session)
+        await family.broker._tokens.validate_and_save_token(session, MUM, f"token-{MUM}", family.client)
+
+
 async def test_removing_an_account_needs_its_real_trades_closed(family: Family) -> None:
     mum = await family.add("Mum", MUM)
     await family.send([leg(CE, "SELL")])

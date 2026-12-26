@@ -1,5 +1,7 @@
 """Tests for DhanScripMaster CSV parsing, caching, and bidirectional ContractId mapping."""
 
+import os
+import time
 from pathlib import Path
 
 import httpx
@@ -50,3 +52,41 @@ async def test_scrip_master_download_cache_and_bidirectional_lookup(tmp_path: Pa
     assert master.to_contract(8, 89001) == bse_cid
     assert master.to_contract(0, 13) == "IDX_I:NIFTY:SPOT"
     assert master.to_contract(0, 21) == "IDX_I:INDIAVIX:SPOT"
+
+
+async def test_a_broken_download_never_replaces_a_working_list(tmp_path: Path) -> None:
+    """Without the ids of the contracts nothing could be bought, sold or closed."""
+    answers = [SAMPLE_CSV, "<html>Bad gateway</html>", SAMPLE_CSV.splitlines()[0] + "\n", SAMPLE_CSV]
+    master = DhanScripMaster(cache_path=tmp_path / "list.csv")
+    contract = "NSE_FNO:NIFTY:2026-11-26:24350:CE"
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=answers.pop(0)))
+    ) as client:
+        await master.ensure_loaded(http_client=client)
+        for _ in range(2):
+            await master.ensure_loaded(force_refresh=True, http_client=client)
+            assert master.to_dhan(contract) == ("NSE_FNO", "45001")
+        again = DhanScripMaster(cache_path=tmp_path / "list.csv")
+        await again.ensure_loaded(http_client=client)  # the file on disk is still the good one
+        assert again.to_dhan(contract) == ("NSE_FNO", "45001") and len(answers) == 1
+
+
+async def test_yesterdays_list_is_used_and_the_new_one_asked_for_later(tmp_path: Path) -> None:
+    path, calls = tmp_path / "list.csv", 0
+    path.write_text(SAMPLE_CSV)
+    os.utime(path, (time.time() - 90_000, time.time() - 90_000))
+
+    def down(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503)
+
+    master = DhanScripMaster(cache_path=path)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(down)) as client:
+        for _ in range(3):
+            await master.ensure_loaded(http_client=client)
+            assert master.to_dhan("NSE_FNO:NIFTY:2026-11-26:24350:CE") is not None
+        assert calls == 1  # not for every page
+        master._try_again_at = 0
+        await master.ensure_loaded(http_client=client)
+        assert calls == 2

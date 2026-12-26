@@ -2167,6 +2167,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/IntradayCloseRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Req"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -7856,6 +7873,24 @@
         ],
         "title": "InstrumentSpecSchema"
       },
+      "IntradayCloseRequest": {
+        "properties": {
+          "lots": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lots"
+          }
+        },
+        "type": "object",
+        "title": "IntradayCloseRequest"
+      },
       "IntradayMtmPoint": {
         "properties": {
           "timestamp_ist": {
@@ -7972,6 +8007,44 @@
             "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
             "title": "Expiry Exit Time",
             "default": "14:25"
+          },
+          "stop_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Pct"
+          },
+          "target_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Pct"
+          },
+          "max_loss_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Loss Inr"
           }
         },
         "type": "object",
@@ -8056,6 +8129,45 @@
             ],
             "title": "Exit Time"
           },
+          "stop_price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Price"
+          },
+          "target_price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Price"
+          },
+          "trail_by": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trail By"
+          },
           "account_ids": {
             "items": {
               "type": "string"
@@ -8138,10 +8250,49 @@
               "WAITING",
               "OPEN",
               "CLOSING",
+              "COPIES",
               "CLOSED",
               "FAILED"
             ],
             "title": "Status"
+          },
+          "filled_lots": {
+            "type": "integer",
+            "title": "Filled Lots",
+            "default": 0
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Price"
+          },
+          "target_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Price"
+          },
+          "trail_by": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trail By"
           },
           "entry_price": {
             "anyOf": [
@@ -8254,7 +8405,14 @@
       "IntradayTradeUpdate": {
         "properties": {
           "auto_exit": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Auto Exit"
           },
           "exit_time": {
@@ -8268,13 +8426,50 @@
               }
             ],
             "title": "Exit Time"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Price"
+          },
+          "target_price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Price"
+          },
+          "trail_by": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trail By"
           }
         },
         "type": "object",
-        "required": [
-          "auto_exit"
-        ],
-        "title": "IntradayTradeUpdate"
+        "title": "IntradayTradeUpdate",
+        "description": "Only what is sent is changed. A stop, target or trail sent as empty is taken away."
       },
       "JournalDaySchema": {
         "properties": {
@@ -9860,6 +10055,11 @@
           "fill_price": {
             "type": "string",
             "title": "Fill Price"
+          },
+          "price_known": {
+            "type": "boolean",
+            "title": "Price Known",
+            "default": true
           },
           "filled_qty": {
             "type": "integer",

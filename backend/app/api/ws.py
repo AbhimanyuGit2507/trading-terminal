@@ -51,13 +51,13 @@ async def websocket_stream(
 
     authenticated = not is_auth_required()
     if not authenticated:
-        if auth_rate_limiter.is_blocked(client_host):
+        header_token = websocket.headers.get("x-terminal-key") or token
+        if header_token is not None and not verify_terminal_key(header_token) and auth_rate_limiter.is_blocked(client_host):
             await websocket.send_json(
                 WsTickFrameSchema(type="error", message="Too many failed auth attempts").model_dump(mode="json")
             )
             await websocket.close(code=4401, reason="Rate limited")
             return
-        header_token = websocket.headers.get("x-terminal-key") or token
         if header_token is not None:
             if verify_terminal_key(header_token):
                 auth_rate_limiter.reset(client_host)

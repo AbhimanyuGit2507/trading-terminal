@@ -252,3 +252,26 @@ async def test_failed_exit_says_the_stop_is_gone(desk: Desk) -> None:  # noqa: F
     res = await desk.send([leg(PE, "SELL")], "SQUARE_OFF_ALL")
     assert legs[1]["orderStatus"] == "CANCELLED"
     assert "NO stop loss" in res.message
+
+
+async def test_a_start_without_the_database_is_made_up_for(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The saved loss limit and Dhan login must not stay unread until somebody notices."""
+    await desk.guard.load_or_init(desk.session)
+    desk.guard.daily_max_loss_inr = 7000.0
+    await desk.guard._sync_row(desk.session)
+    fresh = RiskGuardService(desk.guard._tokens, desk.guard._market, desk.guard._margin)
+    fresh.daily_kill_switch_active, fresh.kill_switch_reason = True, main._NOT_LOADED
+    tries: list[int] = []
+
+    async def load() -> bool:
+        tries.append(1)
+        if len(tries) < 3:
+            return False
+        await fresh.load_or_init(desk.session)
+        return True
+
+    monkeypatch.setattr(main, "get_risk_guard", lambda: fresh)
+    monkeypatch.setattr(main, "_load_state", load)
+    monkeypatch.setattr(main.asyncio, "sleep", lambda _: _sleep(0))
+    await main._load_state_later()
+    assert (fresh.daily_max_loss_inr, fresh.daily_kill_switch_active, len(tries)) == (7000.0, False, 3)

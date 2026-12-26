@@ -70,6 +70,7 @@ _EXIT_BUFFER_FRACTION = 0.01
 _MIN_ORDER_GAP_S = 0.11
 # An order that is not in Dhan's order book this long after it was sent never arrived.
 _LOST_AFTER = timedelta(seconds=20)
+_EXIT_PRICE_WAIT_S = 3.0
 _PRICE_WITHIN = timedelta(minutes=5)  # Dhan may report a fill a moment before its price
 
 
@@ -1074,6 +1075,20 @@ class DhanExecutionProvider:
             message=message,
         )
 
+    async def know_contracts(self, session: AsyncSession, contracts: set[str]) -> None:
+        """Dhan's ids for contracts we hold. From our own orders when the full list is not there yet."""
+        missing = {c for c in contracts if self._scrip.to_dhan(c) is None}
+        if missing:
+            rows = await session.execute(
+                select(LiveOrderModel.contract_id, LiveOrderModel.exchange_segment, LiveOrderModel.security_id)
+                .where(LiveOrderModel.environment == "LIVE", LiveOrderModel.contract_id.in_(missing))
+                .distinct()
+            )
+            for contract_id, segment, security_id in rows.all():
+                self._scrip.learn(contract_id, segment, security_id)
+        if any(self._scrip.to_dhan(c) is None for c in contracts):
+            await self._scrip.ensure_loaded()
+
     async def _known_ids(self, session: AsyncSession, req: BatchOrderRequest) -> tuple[Any, Any]:
         """Unknown strategy/parent links are dropped so a database error can't follow a live order."""
         strategy_id = req.strategy_id
@@ -1111,11 +1126,19 @@ class DhanExecutionProvider:
             else:  # things may have changed while the checks ran
                 self._risk_guard.check_entries_allowed(env)
 
-        await self._scrip.ensure_loaded()
         now_ist = datetime.now(IST)
-        quotes = await self._market.get_contract_quotes(
-            [leg.contract_id for leg in req.legs], as_of=now_ist
-        )
+        wanted = [leg.contract_id for leg in req.legs]
+        quotes: dict[str, LegQuoteSchema] = {}
+        if is_exit:
+            await self.know_contracts(session, set(wanted))
+            try:  # without a price it goes out as a market order
+                async with asyncio.timeout(_EXIT_PRICE_WAIT_S):
+                    quotes = await self._market.get_contract_quotes(wanted, as_of=now_ist)
+            except Exception as exc:  # noqa: BLE001 - whatever is wrong with prices, an exit goes on
+                logger.warning("Exit without a price: %s", exc.__class__.__name__)
+        else:
+            await self._scrip.ensure_loaded()
+            quotes = await self._market.get_contract_quotes(wanted, as_of=now_ist)
         plans = await self._plan_legs(req, env, quotes, now_ist)
         if is_exit:
             await self._check_exits(plans, env)
