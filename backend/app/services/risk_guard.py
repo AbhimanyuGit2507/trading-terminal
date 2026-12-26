@@ -109,8 +109,11 @@ class RiskGuardService:
         market_provider: MarketDataProvider,
         margin_provider: MarginProvider,
         http_client: httpx.AsyncClient | None = None,
+        account_id: str | None = None,
     ) -> None:
         settings = get_settings()
+        self.account_id = account_id  # None is the main account
+        self._row_id = f"acct:{account_id}" if account_id else "global"
         self._tokens = token_manager
         self._market = market_provider
         self._margin = margin_provider
@@ -139,7 +142,8 @@ class RiskGuardService:
         self._exit_epoch = 0  # goes up on unlock, so an exit still running knows it was called off
         self._watch_until = 0.0
         self.discipline: DisciplineCheck | None = None  # the trader's own rules
-        self.on_kill: Callable[[KillSwitchTriggerResponse], None] | None = None
+        self.on_stop: Callable[[str], None] | None = None  # told at once, before anything is closed
+        self.on_kill: Callable[[KillSwitchTriggerResponse], None] | None = None  # told afterwards
         self._mode_lock = asyncio.Lock()
         self._kill_lock = asyncio.Lock()
 
@@ -148,10 +152,10 @@ class RiskGuardService:
         return self._kill_lock.locked()
 
     async def load_or_init(self, session: AsyncSession) -> RiskConfigModel:
-        row = await session.get(RiskConfigModel, "global")
+        row = await session.get(RiskConfigModel, self._row_id)
         if row is None:
             row = RiskConfigModel(
-                id="global",
+                id=self._row_id,
                 active_execution_mode="PAPER_LIVE",
                 daily_kill_switch_active=self.daily_kill_switch_active,
                 daily_max_loss_inr=Decimal(f"{self.daily_max_loss_inr:.2f}"),
@@ -183,7 +187,7 @@ class RiskGuardService:
         return row
 
     async def _sync_row(self, session: AsyncSession) -> RiskConfigModel:
-        row = await session.get(RiskConfigModel, "global")
+        row = await session.get(RiskConfigModel, self._row_id)
         if row is None:
             row = await self.load_or_init(session)
         row.active_execution_mode = self.active_execution_mode
@@ -202,12 +206,13 @@ class RiskGuardService:
 
     async def refresh_live_armed(self, session: AsyncSession) -> bool:
         """True when the real Dhan account must be protected, whatever mode the screen shows."""
-        if self.active_execution_mode == "DHAN_LIVE":
+        if self.account_id is None and self.active_execution_mode == "DHAN_LIVE":
             self.live_armed = True
             return True
         stmt = (
             select(LiveOrderModel.id)
             .where(
+                LiveOrderModel.account_id == self.account_id,
                 LiveOrderModel.environment == "LIVE",
                 LiveOrderModel.executed_at >= datetime.now(IST) - timedelta(days=45),
                 LiveOrderModel.status != "REJECTED",
@@ -222,6 +227,7 @@ class RiskGuardService:
     ) -> int:
         today_start_ist = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
         stmt = select(func.count(LiveOrderModel.id)).where(
+            LiveOrderModel.account_id == self.account_id,
             LiveOrderModel.slice_index == 0,  # one row per order: a single order or a sliced parent
             LiveOrderModel.executed_at >= today_start_ist,
             LiveOrderModel.status != "REJECTED",
@@ -469,6 +475,7 @@ class RiskGuardService:
             return math.ceil(total)
         start = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
         stmt = select(LiveOrderModel).where(
+            LiveOrderModel.account_id == self.account_id,
             LiveOrderModel.environment == env,
             or_(LiveOrderModel.slice_index >= 1, LiveOrderModel.total_slices == 1),
             LiveOrderModel.executed_at >= start,
@@ -511,6 +518,8 @@ class RiskGuardService:
         self.kill_switch_engaged_at = now_utc
         self._watch_until = time.monotonic() + _KILL_WATCH_S
         epoch = self._exit_epoch
+        if first_at is None and self.on_stop is not None:
+            self.on_stop(reason)
 
         errors: list[str] = []
         try:

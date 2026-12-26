@@ -302,6 +302,9 @@ class BatchOrderRequest(BaseModel):
     limit_buffer_ticks: int | None = Field(default=None, ge=0, le=50)
     slice_if_frozen: bool = True
     as_of: datetime | None = None
+    # Extra accounts that should also take this new trade. Exits go to every account that copied
+    # the trade, whether or not it is listed.
+    account_ids: list[str] = Field(default_factory=list, max_length=20)
     legs: list[OrderLegInstruction] = Field(min_length=1)
 
 
@@ -326,6 +329,16 @@ class OrderFillSchema(BaseModel):
     executed_at: datetime
 
 
+class AccountCopySchema(BaseModel):
+    """What one extra account did with a trade of the main account."""
+
+    account_id: str
+    name: str
+    status: Literal["DONE", "WAITING", "SKIPPED", "PROBLEM"]
+    lots: int = 0  # filled lots, all legs together
+    message: str = ""
+
+
 class ExecutionResultSchema(BaseModel):
     idempotency_key: UUID
     deduplicated: bool = False
@@ -335,6 +348,7 @@ class ExecutionResultSchema(BaseModel):
     fills: list[OrderFillSchema]
     complete: bool = True  # False when some legs were not sent, failed, or are still unconfirmed
     message: str | None = None
+    accounts: list[AccountCopySchema] = Field(default_factory=list)
 
 
 class OrderAuditLogSchema(BaseModel):
@@ -359,6 +373,8 @@ class OrderAuditLogSchema(BaseModel):
     oms_error: str | None = None
     executed_at: datetime
     created_at: datetime
+    account_id: str | None = None  # empty for the main account
+    account_name: str | None = None
 
 
 class StrategyCreateRequest(BaseModel):
@@ -557,6 +573,7 @@ class KillSwitchTriggerResponse(BaseModel):
     errors: list[str] = Field(default_factory=list)
     triggered_at: datetime
     reason: str
+    accounts: list[AccountCopySchema] = Field(default_factory=list)
 
 
 class FundLimitResponse(BaseModel):
@@ -612,6 +629,7 @@ class BrokerActionResponse(BaseModel):
     order_id: str
     order_status: str
     message: str | None = None
+    accounts: list[AccountCopySchema] = Field(default_factory=list)
 
 
 class BrokerReconcileResponse(BaseModel):
@@ -1389,3 +1407,61 @@ class PriceAlertSchema(PriceAlertCreate):
     created_at: datetime
     last_price: float | None
     triggered_at: datetime | None
+
+
+class BrokerAccountCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    lot_multiplier: Decimal = Field(default=Decimal(1), gt=0, le=50, decimal_places=2)
+
+
+class BrokerAccountUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    lot_multiplier: Decimal | None = Field(default=None, gt=0, le=50, decimal_places=2)
+    copy_trades: bool | None = None
+    live_orders: bool | None = None
+    confirmed: bool = False  # needed to switch real orders on
+    daily_max_loss_inr: float | None = Field(default=None, gt=0.0)
+    max_lots_per_order: int | None = Field(default=None, ge=1, le=1000)
+    max_open_lots: int | None = Field(default=None, ge=1, le=5000)
+
+
+class BrokerAccountSchema(BaseModel):
+    id: str
+    name: str
+    lot_multiplier: float
+    copy_trades: bool
+    live_orders: bool
+    dhan: DhanStatusResponse
+    daily_max_loss_inr: float
+    max_lots_per_order: int
+    max_open_lots: int
+    stopped: bool
+    stop_reason: str | None = None
+    exit_incomplete: bool = False
+    loss_limit_on: bool = False  # this app has placed real orders here, so it watches the loss
+    net_mtm_inr: float | None = None  # today, in the whole Dhan account
+    warning: str | None = None
+    last_copy: AccountCopySchema | None = None
+    last_copy_at: datetime | None = None
+
+
+class AccountPositionSchema(BaseModel):
+    contract_id: str
+    name: str
+    lots: int  # negative when sold
+    average_price: float
+    ltp: float | None = None  # empty when there is no price
+    pnl: float | None = None
+
+
+class AccountPositionsSchema(BaseModel):
+    account_id: str
+    live: bool
+    positions: list[AccountPositionSchema]
+    open_pnl: float | None = None  # empty when a position has no price
+    booked_today: float = 0.0
+    note: str | None = None
+
+
+class AccountActionResponse(BaseModel):
+    accounts: list[AccountCopySchema]

@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_dhan_broker, get_risk_guard, get_token_manager
+from app.api.deps import get_account_hub, get_dhan_broker, get_risk_guard, get_token_manager
 from app.core.config import get_settings
 from app.db.session import get_db_session
 from app.providers.dhan_broker import DhanBrokerError, DhanExecutionProvider
@@ -23,6 +23,7 @@ from app.schemas.domain import (
     FundLimitResponse,
     ModifyBrokerOrderRequest,
 )
+from app.services.accounts import AccountHub
 from app.services.dhan_auth import DhanAuthError, DhanTokenManager
 from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
 from app.services.risk_guard import RiskGuardService
@@ -178,11 +179,17 @@ async def reconcile_dhan_orders(
 async def cancel_dhan_order(
     order_id: str = Path(pattern=r"^[A-Za-z0-9-]{1,40}$"),
     env: Literal["SANDBOX", "LIVE"] | None = Query(default=None),
+    session: AsyncSession = Depends(get_db_session),
     dhan_broker: DhanExecutionProvider = Depends(get_dhan_broker),
     risk_guard: RiskGuardService = Depends(get_risk_guard),
+    hub: AccountHub = Depends(get_account_hub),
 ) -> BrokerActionResponse:
+    resolved = _resolve_env(env, risk_guard)
     try:
-        return await dhan_broker.cancel_order(_resolve_env(env, risk_guard), order_id)
+        result = await dhan_broker.cancel_order(resolved, order_id)
+        if resolved == "LIVE":
+            result.accounts = await hub.follow(session, order_id, None, None)
+        return result
     except (DhanAuthError, DhanBrokerError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -192,15 +199,19 @@ async def modify_dhan_order(
     req: ModifyBrokerOrderRequest,
     order_id: str = Path(pattern=r"^[A-Za-z0-9-]{1,40}$"),
     env: Literal["SANDBOX", "LIVE"] | None = Query(default=None),
+    session: AsyncSession = Depends(get_db_session),
     dhan_broker: DhanExecutionProvider = Depends(get_dhan_broker),
     risk_guard: RiskGuardService = Depends(get_risk_guard),
+    hub: AccountHub = Depends(get_account_hub),
 ) -> BrokerActionResponse:
     if risk_guard.daily_kill_switch_active:
         raise HTTPException(status_code=403, detail="Kill switch is on. Unlock it first.")
+    resolved = _resolve_env(env, risk_guard)
     try:
-        return await dhan_broker.modify_order(
-            _resolve_env(env, risk_guard), order_id, req.price, req.quantity
-        )
+        result = await dhan_broker.modify_order(resolved, order_id, req.price, req.quantity)
+        if resolved == "LIVE":
+            result.accounts = await hub.follow(session, order_id, req.price, req.quantity)
+        return result
     except (DhanAuthError, DhanBrokerError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

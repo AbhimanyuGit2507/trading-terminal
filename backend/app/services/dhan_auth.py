@@ -78,13 +78,18 @@ def _data_plan_inactive(profile: dict[str, Any]) -> bool:
     return plan in ("deactive", "deactivated", "inactive", "expired")
 
 
+MAIN_SLOT = "DHAN"
+
 HotReloadCallback = Callable[[str | None, str | None, bool], Awaitable[None]]
 
 
 class DhanTokenManager:
     """Manages active Dhan credentials in memory + Postgres with live hot-reload."""
 
-    def __init__(self) -> None:
+    def __init__(self, slot: str = MAIN_SLOT) -> None:
+        self.slot = slot  # which saved login this is: the main account's, or an extra account's
+        # Raises DhanAuthError when this login belongs to a different account than it should.
+        self.check_client: Callable[[str], None] | None = None
         self.client_id: str | None = None
         self.access_token: str | None = None
         self.account_name: str | None = None
@@ -109,7 +114,7 @@ class DhanTokenManager:
 
     async def load_on_startup(self, session: AsyncSession) -> None:
         """Load saved Dhan credentials from Postgres, falling back to .env."""
-        stmt = select(BrokerCredentialModel).where(BrokerCredentialModel.broker == "DHAN")
+        stmt = select(BrokerCredentialModel).where(BrokerCredentialModel.broker == self.slot)
         row = (await session.execute(stmt)).scalar_one_or_none()
         if row is not None and row.access_token:
             decrypted_token = decrypt_secret(row.access_token)
@@ -124,7 +129,7 @@ class DhanTokenManager:
                 not decrypted_token or (exp_utc is not None and exp_utc <= datetime.now(UTC))
             )
             self.last_message = "Loaded persisted Dhan token from PostgreSQL."
-        else:
+        elif self.slot == MAIN_SLOT:
             settings = get_settings()
             if settings.dhan_client_id and settings.dhan_access_token:
                 self.client_id = settings.dhan_client_id
@@ -144,12 +149,12 @@ class DhanTokenManager:
         ucc: str | None,
         expires_at: datetime,
     ) -> None:
-        stmt = select(BrokerCredentialModel).where(BrokerCredentialModel.broker == "DHAN")
+        stmt = select(BrokerCredentialModel).where(BrokerCredentialModel.broker == self.slot)
         row = (await session.execute(stmt)).scalar_one_or_none()
         encrypted_token = encrypt_secret(access_token)
         if row is None:
             row = BrokerCredentialModel(
-                broker="DHAN",
+                broker=self.slot,
                 client_id=client_id,
                 access_token=encrypted_token,
                 account_name=account_name,
@@ -203,6 +208,8 @@ class DhanTokenManager:
 
         data = resp.json()
         verified_cid = str(data.get("dhanClientId") or client_id).strip()
+        if self.check_client is not None:
+            self.check_client(verified_cid)
         account_name = data.get("dhanClientName") or data.get("clientName") or verified_cid
         ucc = data.get("dhanClientUcc") or data.get("ucc") or verified_cid
         expires_at = _parse_dhan_expiry(data.get("tokenValidity"))

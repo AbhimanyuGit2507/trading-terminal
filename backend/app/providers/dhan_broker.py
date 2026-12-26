@@ -165,7 +165,9 @@ class DhanExecutionProvider:
         http_client: httpx.AsyncClient | None = None,
         poll_timeout_s: float = 4.0,
         poll_interval_s: float = 0.3,
+        account_id: str | None = None,
     ) -> None:
+        self._account_id = account_id  # None is the main account
         self._tokens = token_manager
         self._scrip = scrip_master
         self._market = market_provider
@@ -353,6 +355,7 @@ class DhanExecutionProvider:
             (
                 await session.execute(
                     select(LiveOrderModel).where(
+                        LiveOrderModel.account_id == self._account_id,
                         LiveOrderModel.environment == env,
                         LiveOrderModel.executed_at >= now_ist - timedelta(days=7),
                     )
@@ -400,6 +403,7 @@ class DhanExecutionProvider:
         stmt = (
             select(LiveOrderModel.id)
             .where(
+                LiveOrderModel.account_id == self._account_id,
                 LiveOrderModel.environment == env,
                 LiveOrderModel.executed_at >= datetime.now(IST) - timedelta(days=7),
                 LiveOrderModel.status.not_in(tuple(FINAL_STATUSES)),
@@ -1097,6 +1101,7 @@ class DhanExecutionProvider:
             quote = quotes.get(plan.instr.contract_id)
             live = quote is not None and quote.is_live
             return LiveOrderModel(
+                account_id=self._account_id,
                 strategy_id=strategy_id,
                 trading_mode=req.trading_mode,
                 environment=env,

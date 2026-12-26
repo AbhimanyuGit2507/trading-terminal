@@ -13,6 +13,7 @@ from app.providers.margin_provider import StressMarginProvider
 from app.providers.mock_static import MockStaticProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.providers.virtual_broker import VirtualSimulatorBroker
+from app.services.accounts import AccountHub
 from app.services.approvals import Approvals
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
@@ -130,6 +131,19 @@ def get_execution_provider() -> CompositeExecutionProvider:
         virtual_broker=VirtualSimulatorBroker(market_provider=get_market_provider()),
         dhan_broker=get_dhan_broker(),
         risk_guard=get_risk_guard(),
+    )
+
+
+@lru_cache
+def get_account_hub() -> AccountHub:
+    return AccountHub(
+        AsyncSessionLocal,
+        get_token_manager(),
+        get_risk_guard(),
+        get_scrip_master(),
+        get_market_provider(),
+        get_margin_provider(),
+        tell=lambda kind, message, key: get_notifier().notify(kind, message, key=key),  # type: ignore[arg-type]
     )
 
 

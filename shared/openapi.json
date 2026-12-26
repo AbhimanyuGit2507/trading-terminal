@@ -1992,6 +1992,521 @@
         }
       }
     },
+    "/api/v1/accounts": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "List Accounts",
+        "operationId": "list_accounts_api_v1_accounts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BrokerAccountSchema"
+                  },
+                  "type": "array",
+                  "title": "Response List Accounts Api V1 Accounts Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Add Account",
+        "operationId": "add_account_api_v1_accounts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrokerAccountCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerAccountSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/renew-tokens": {
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Renew Tokens",
+        "description": "Extend every login by a day, the main account's included.",
+        "operationId": "renew_tokens_api_v1_accounts_renew_tokens_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountActionResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{account_id}": {
+      "patch": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Change Account",
+        "operationId": "change_account_api_v1_accounts__account_id__patch",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrokerAccountUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerAccountSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Remove Account",
+        "operationId": "remove_account_api_v1_accounts__account_id__delete",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{account_id}/token": {
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Save Account Token",
+        "operationId": "save_account_token_api_v1_accounts__account_id__token_post",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DhanTokenSaveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerAccountSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{account_id}/generate-totp": {
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Generate Account Token",
+        "operationId": "generate_account_token_api_v1_accounts__account_id__generate_totp_post",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DhanTotpGenerateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerAccountSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{account_id}/funds": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Account Funds",
+        "operationId": "account_funds_api_v1_accounts__account_id__funds_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundLimitResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{account_id}/positions": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Account Positions",
+        "operationId": "account_positions_api_v1_accounts__account_id__positions_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "live",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean",
+              "title": "Live"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountPositionsSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{account_id}/close": {
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Close Account Trades",
+        "description": "Close what this app opened in one account. The owner's own trades are left alone.",
+        "operationId": "close_account_trades_api_v1_accounts__account_id__close_post",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "live",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean",
+              "title": "Live"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountCopySchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{account_id}/stop": {
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Stop Account",
+        "description": "Block one account and close everything in it. The others carry on.",
+        "operationId": "stop_account_api_v1_accounts__account_id__stop_post",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountCopySchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{account_id}/unlock": {
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Unlock Account",
+        "operationId": "unlock_account_api_v1_accounts__account_id__unlock_post",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KillSwitchUnlockRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerAccountSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/strategies": {
       "get": {
         "tags": [
@@ -3376,6 +3891,165 @@
   },
   "components": {
     "schemas": {
+      "AccountActionResponse": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountCopySchema"
+            },
+            "type": "array",
+            "title": "Accounts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accounts"
+        ],
+        "title": "AccountActionResponse"
+      },
+      "AccountCopySchema": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "title": "Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "DONE",
+              "WAITING",
+              "SKIPPED",
+              "PROBLEM"
+            ],
+            "title": "Status"
+          },
+          "lots": {
+            "type": "integer",
+            "title": "Lots",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "name",
+          "status"
+        ],
+        "title": "AccountCopySchema",
+        "description": "What one extra account did with a trade of the main account."
+      },
+      "AccountPositionSchema": {
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "title": "Contract Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "lots": {
+            "type": "integer",
+            "title": "Lots"
+          },
+          "average_price": {
+            "type": "number",
+            "title": "Average Price"
+          },
+          "ltp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ltp"
+          },
+          "pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contract_id",
+          "name",
+          "lots",
+          "average_price"
+        ],
+        "title": "AccountPositionSchema"
+      },
+      "AccountPositionsSchema": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "title": "Account Id"
+          },
+          "live": {
+            "type": "boolean",
+            "title": "Live"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/AccountPositionSchema"
+            },
+            "type": "array",
+            "title": "Positions"
+          },
+          "open_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Pnl"
+          },
+          "booked_today": {
+            "type": "number",
+            "title": "Booked Today",
+            "default": 0.0
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "live",
+          "positions"
+        ],
+        "title": "AccountPositionsSchema"
+      },
       "AlertSchema": {
         "properties": {
           "id": {
@@ -4429,6 +5103,14 @@
             ],
             "title": "As Of"
           },
+          "account_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Account Ids"
+          },
           "legs": {
             "items": {
               "$ref": "#/components/schemas/OrderLegInstruction"
@@ -4509,6 +5191,257 @@
         "title": "BreakoutRule",
         "description": "Enter when a price leaves the range it kept from the strategy's entry time until `range_until`."
       },
+      "BrokerAccountCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "lot_multiplier": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 50.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Lot Multiplier",
+            "default": "1"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "BrokerAccountCreate"
+      },
+      "BrokerAccountSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "lot_multiplier": {
+            "type": "number",
+            "title": "Lot Multiplier"
+          },
+          "copy_trades": {
+            "type": "boolean",
+            "title": "Copy Trades"
+          },
+          "live_orders": {
+            "type": "boolean",
+            "title": "Live Orders"
+          },
+          "dhan": {
+            "$ref": "#/components/schemas/DhanStatusResponse"
+          },
+          "daily_max_loss_inr": {
+            "type": "number",
+            "title": "Daily Max Loss Inr"
+          },
+          "max_lots_per_order": {
+            "type": "integer",
+            "title": "Max Lots Per Order"
+          },
+          "max_open_lots": {
+            "type": "integer",
+            "title": "Max Open Lots"
+          },
+          "stopped": {
+            "type": "boolean",
+            "title": "Stopped"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "exit_incomplete": {
+            "type": "boolean",
+            "title": "Exit Incomplete",
+            "default": false
+          },
+          "loss_limit_on": {
+            "type": "boolean",
+            "title": "Loss Limit On",
+            "default": false
+          },
+          "net_mtm_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Mtm Inr"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          },
+          "last_copy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountCopySchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_copy_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Copy At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "lot_multiplier",
+          "copy_trades",
+          "live_orders",
+          "dhan",
+          "daily_max_loss_inr",
+          "max_lots_per_order",
+          "max_open_lots",
+          "stopped"
+        ],
+        "title": "BrokerAccountSchema"
+      },
+      "BrokerAccountUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "lot_multiplier": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 50.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Multiplier"
+          },
+          "copy_trades": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Trades"
+          },
+          "live_orders": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Orders"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          },
+          "daily_max_loss_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Max Loss Inr"
+          },
+          "max_lots_per_order": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Lots Per Order"
+          },
+          "max_open_lots": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Open Lots"
+          }
+        },
+        "type": "object",
+        "title": "BrokerAccountUpdate"
+      },
       "BrokerActionResponse": {
         "properties": {
           "order_id": {
@@ -4529,6 +5462,13 @@
               }
             ],
             "title": "Message"
+          },
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountCopySchema"
+            },
+            "type": "array",
+            "title": "Accounts"
           }
         },
         "type": "object",
@@ -6242,6 +7182,13 @@
               }
             ],
             "title": "Message"
+          },
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountCopySchema"
+            },
+            "type": "array",
+            "title": "Accounts"
           }
         },
         "type": "object",
@@ -7389,6 +8336,13 @@
           "reason": {
             "type": "string",
             "title": "Reason"
+          },
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountCopySchema"
+            },
+            "type": "array",
+            "title": "Accounts"
           }
         },
         "type": "object",
@@ -8283,6 +9237,28 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
           }
         },
         "type": "object",

@@ -37,6 +37,7 @@ def _price_band(mid: float) -> str:
 async def fill_quality(session: AsyncSession, since: datetime) -> FillQualityResponse:
     orders = await session.scalars(
         select(LiveOrderModel).where(
+            LiveOrderModel.account_id.is_(None),
             LiveOrderModel.environment == "LIVE",
             LiveOrderModel.executed_at >= since,
             LiveOrderModel.filled_qty > 0,
