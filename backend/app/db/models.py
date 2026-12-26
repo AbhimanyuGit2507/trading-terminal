@@ -5,9 +5,11 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -237,6 +239,16 @@ class IntradayTradeModel(Base):
     exit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     exit_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    stop_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    target_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    trail_by: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    best_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)  # what the trail follows
+    # Set when an exit by itself has begun, so that it is seen through even if the price turns.
+    closing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    copy_ids: Mapped[list[Any]] = mapped_column(JSON, nullable=False, default=list)  # other accounts asked to copy it
+    copies: Mapped[list[Any]] = mapped_column(JSON, nullable=False, default=list)  # and what they did last
+    # Unix milliseconds. Only one copy of the server may work on a trade at a time.
+    busy_until: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     opened_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )

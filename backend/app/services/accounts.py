@@ -548,6 +548,35 @@ class AccountHub:
         finally:
             self._running.pop(key, None)
 
+    async def exit_copies(self, req: BatchOrderRequest) -> list[AccountCopySchema]:
+        """Close a trade in the other accounts only. The main account has nothing to close, or can't."""
+        self._mark_closed(leg.contract_id for leg in req.legs)
+        key, everyone = uuid.uuid4(), list(self.accounts.values())
+        self._running[key] = everyone
+        try:
+            done = await asyncio.gather(*(self._copy(a, key, self._exit(a, req, key, {})) for a in everyone))
+            return self._remember(key, done)
+        finally:
+            self._running.pop(key, None)
+
+    async def still_open(self, contract_id: str, side: str, live: bool, ids: Iterable[str]) -> dict[str, str]:
+        """Which of these accounts still hold this trade, or may: id and name. Not sure counts as open."""
+        left: dict[str, str] = {}
+        way = 1 if side == "BUY" else -1
+        for account in [a for i in ids if (a := self.accounts.get(i)) is not None]:
+            async with self._sessions() as session:
+                if live:
+                    await self._settle(session, account.broker)
+                    waiting = await self._working(session, account, [(contract_id, "SELL" if way > 0 else "BUY")])
+                    unsure = await self._unsure(session, account, {contract_id})
+                    if waiting or unsure:
+                        left[account.id] = account.name
+                        continue
+                held = await self._holdings(session, account.id, live, {contract_id})
+            if held.get(contract_id, _Holding()).quantity * way > 0:
+                left[account.id] = account.name
+        return left
+
     def _mark_closed(self, contracts: Iterable[str]) -> None:
         """A copy of an older entry that has not been sent yet must not open these any more."""
         self._turn += 1
@@ -675,6 +704,7 @@ class AccountHub:
         wanted = {(leg.contract_id, leg.side): leg for leg in req.legs}
         contracts = {c for c, _ in wanted}
         problems: list[str] = []
+        blocked: set[str] = set()  # an earlier exit may still fill, so a second could sell twice
         stray: list[LiveOrderModel] = []
         async with self._sessions() as session:
             if live:
@@ -691,6 +721,17 @@ class AccountHub:
                         problems.append(f"Could not cancel a waiting order: {_reason(exc)}")
                 if stray:
                     await self._settle(session, account.broker)
+                if all(share.part == share.whole for share in shares.values()):
+                    # An earlier exit that is still waiting is replaced, never added to.
+                    late = await self._working(session, account, wanted, exits=True)
+                    for row in late:
+                        try:
+                            await account.broker.cancel_order("LIVE", str(row.broker_order_id))
+                        except (DhanBrokerError, DhanAuthError) as exc:
+                            logger.warning("Replacing an exit: %s", _reason(exc))  # it may just have filled
+                    if late:
+                        await self._settle(session, account.broker)
+                blocked = await self._unsure(session, account, contracts, exits_only=True)
                 for contract_id in await self._unsure(session, account, contracts):
                     problems.append(
                         f"Dhan has not confirmed an earlier order in {contract_name(contract_id)}. It may be "
@@ -707,6 +748,8 @@ class AccountHub:
         legs: list[OrderLegInstruction] = []
         kept: list[str] = []
         for (contract_id, side), leg in wanted.items():
+            if contract_id in blocked:
+                continue
             mine = held.get(contract_id, _Holding())
             have = _lots(contract_id, mine.quantity if side == "SELL" else -mine.quantity)
             if have <= 0:
@@ -745,26 +788,30 @@ class AccountHub:
         return result
 
     async def _working(
-        self, session: AsyncSession, account: Account, wanted: Iterable[tuple[str, str]]
+        self, session: AsyncSession, account: Account, wanted: Iterable[tuple[str, str]], exits: bool = False
     ) -> list[LiveOrderModel]:
-        """Entries of this account in these contracts that could still fill."""
-        entry_sides = {(c, "BUY" if side == "SELL" else "SELL") for c, side in wanted}
+        """Entries (or exits) of this account in these contracts that could still fill."""
+        sides = {(c, side if exits else "BUY" if side == "SELL" else "SELL") for c, side in wanted}
+        kind = LiveOrderModel.action.in_ if exits else LiveOrderModel.action.not_in
         rows = await session.scalars(
             select(LiveOrderModel).where(
                 LiveOrderModel.account_id == account.id,
                 LiveOrderModel.environment == "LIVE",
-                LiveOrderModel.action.not_in(tuple(EXIT_ACTIONS)),
-                LiveOrderModel.contract_id.in_({c for c, _ in entry_sides}),
+                kind(tuple(EXIT_ACTIONS)),
+                LiveOrderModel.contract_id.in_({c for c, _ in sides}),
                 LiveOrderModel.broker_order_id.is_not(None),
                 LiveOrderModel.status.in_(tuple(WORKING_STATUSES)),
             )
         )
-        return [r for r in rows.all() if (r.contract_id, r.side) in entry_sides]
+        return [r for r in rows.all() if (r.contract_id, r.side) in sides]
 
-    async def _unsure(self, session: AsyncSession, account: Account, contracts: set[str]) -> set[str]:
+    async def _unsure(
+        self, session: AsyncSession, account: Account, contracts: set[str], exits_only: bool = False
+    ) -> set[str]:
         """Contracts with an order whose fate at Dhan is not known."""
         rows = await session.scalars(
             select(LiveOrderModel.contract_id).where(
+                *([LiveOrderModel.action.in_(tuple(EXIT_ACTIONS))] if exits_only else []),
                 LiveOrderModel.account_id == account.id,
                 LiveOrderModel.environment == "LIVE",
                 LiveOrderModel.contract_id.in_(contracts),

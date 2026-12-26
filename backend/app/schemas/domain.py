@@ -320,6 +320,7 @@ class OrderFillSchema(BaseModel):
     lots: int
     quantity: int
     fill_price: Decimal  # average traded price once filled, otherwise the price asked for
+    price_known: bool = True  # False while a real fill has no price from Dhan yet
     filled_qty: int = 0
     status: OrderStatus
     broker_order_id: str | None = None
@@ -1481,6 +1482,7 @@ class AccountActionResponse(BaseModel):
 
 IntradayTime = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 IntradayMode = Literal["PAPER_LIVE", "DHAN_LIVE"]
+OptionPrice = Annotated[float, Field(gt=0, le=100_000)]
 
 
 class IntradaySettingsSchema(BaseModel):
@@ -1488,6 +1490,10 @@ class IntradaySettingsSchema(BaseModel):
 
     exit_time: IntradayTime = "15:25"
     expiry_exit_time: IntradayTime = "14:25"  # on the day the option expires
+    # Filled in for a new trade; the user can change or clear them. Percent of the option's price.
+    stop_pct: float | None = Field(default=None, gt=0, lt=100)
+    target_pct: float | None = Field(default=None, gt=0, le=1000)
+    max_loss_inr: float | None = Field(default=None, gt=0)  # to suggest how many lots fit
 
 
 class IntradayTradeCreate(BaseModel):
@@ -1499,12 +1505,24 @@ class IntradayTradeCreate(BaseModel):
     product_type: ProductType = "MARGIN"
     auto_exit: bool = False
     exit_time: IntradayTime | None = None  # empty: the time from the settings
+    stop_price: OptionPrice | None = None
+    target_price: OptionPrice | None = None
+    trail_by: OptionPrice | None = None  # the stop follows the best price at this distance
     account_ids: list[str] = Field(default_factory=list, max_length=20)
 
 
 class IntradayTradeUpdate(BaseModel):
-    auto_exit: bool
+    """Only what is sent is changed. A stop, target or trail sent as empty is taken away."""
+
+    auto_exit: bool | None = None
     exit_time: IntradayTime | None = None  # empty: keep the trade's own time
+    stop_price: OptionPrice | None = None
+    target_price: OptionPrice | None = None
+    trail_by: OptionPrice | None = None
+
+
+class IntradayCloseRequest(BaseModel):
+    lots: int | None = Field(default=None, ge=1)  # empty: everything
 
 
 class IntradayTradeSchema(BaseModel):
@@ -1518,7 +1536,12 @@ class IntradayTradeSchema(BaseModel):
     product_type: ProductType
     auto_exit: bool
     exit_at: datetime
-    status: Literal["OPENING", "WAITING", "OPEN", "CLOSING", "CLOSED", "FAILED"]
+    # COPIES: closed in the main account, but still open in another one
+    status: Literal["OPENING", "WAITING", "OPEN", "CLOSING", "COPIES", "CLOSED", "FAILED"]
+    filled_lots: int = 0
+    stop_price: float | None = None
+    target_price: float | None = None
+    trail_by: float | None = None
     entry_price: float | None = None
     exit_price: float | None = None
     last_price: float | None = None  # empty without a live price

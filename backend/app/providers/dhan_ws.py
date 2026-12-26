@@ -263,6 +263,7 @@ class DhanLiveMarketProvider:
         self.candles: dict[str, MinuteCandle] = {}
         self._subscribed_keys: set[tuple[str, str]] = set()
         self._desired_contracts: set[str] = set()
+        self._pinned: set[str] = set()  # streamed whatever is on screen
         self._ws: Any = None
         self._ws_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
@@ -415,8 +416,8 @@ class DhanLiveMarketProvider:
             return
 
         cid = self.scrip_master.to_contract(pkt.exchange_segment, pkt.security_id)
-        if cid is None:
-            return
+        if cid is None or (self._connected_ws and self.scrip_master.to_dhan(cid) not in self._subscribed_keys):
+            return  # sent just before Dhan heard that we no longer want it: it would never change again
 
         sched = get_market_schedule()
         if (
@@ -517,7 +518,16 @@ class DhanLiveMarketProvider:
             desired.add(build_option_contract_id(spec.exchange, symbol, expiry, k, "CE"))
             desired.add(build_option_contract_id(spec.exchange, symbol, expiry, k, "PE"))
         desired.update(active_contracts)
+        self._stream(desired | self._pinned)
 
+    def keep_streaming(self, contract_ids: set[str]) -> None:
+        """Contracts whose price is watched on the server, also when no screen is open."""
+        pinned = contract_ids | {build_spot_contract_id(parse_contract_id(c).symbol) for c in contract_ids}
+        if pinned != self._pinned:
+            self._pinned = pinned
+            self._stream(self._desired_contracts | pinned)
+
+    def _stream(self, desired: set[str]) -> None:
         changed = desired != self._desired_contracts
         self._desired_contracts = desired
         if changed and self._ws is not None and self._connected_ws:

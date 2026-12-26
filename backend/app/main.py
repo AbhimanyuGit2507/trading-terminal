@@ -235,10 +235,10 @@ async def _strategy_loop() -> None:
 
 
 async def _timed_exit_loop() -> None:
-    """Closes Intraday trades at the time the user set, only where they switched that on."""
+    """Closes Intraday trades at the time or price the user set, only where they switched that on."""
     desk = get_intraday_desk()
     while True:
-        await asyncio.sleep(5.0)
+        await asyncio.sleep(1.0 if desk.watching_prices else 5.0)
         try:
             await desk.tick()
         except asyncio.CancelledError:

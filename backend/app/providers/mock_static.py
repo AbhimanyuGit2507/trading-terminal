@@ -176,6 +176,9 @@ class MockStaticProvider:
                     )
         return quotes
 
+    def keep_streaming(self, contract_ids: set[str]) -> None:
+        """Every price is always available here."""
+
     async def build_tick_frame(
         self,
         symbol: IndexSymbol,
