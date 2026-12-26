@@ -4,10 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ShieldAlert, ShieldCheck, X, Zap } from "lucide-react";
 import type { Approval, OptionSide, StrategyLeg } from "@/lib/api/types";
 import { getApproval } from "@/lib/api/client";
+import { accountSizes, copyingAccounts } from "@/lib/accounts";
 import { formatInr } from "@/lib/format";
 import { estimateLegCharges } from "@/lib/quant/charges";
 import { NO_PRICE, isPriced } from "@/lib/prices";
 import { isPlan, legLabel } from "@/lib/orders/book";
+import { useAccountsStore } from "@/stores/accountsStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
@@ -43,6 +45,7 @@ export function LiveConfirmModal() {
   const waitingForApproval = Boolean(errorMsg?.includes("approval on Telegram"));
 
   const isLive = executionMode === "DHAN_LIVE";
+  const copyTo = copyingAccounts(useAccountsStore((s) => s.accounts), executionMode);
   const env: "SANDBOX" | "LIVE" = isLive ? "LIVE" : "SANDBOX";
 
   useEffect(() => {
@@ -52,6 +55,7 @@ export function LiveConfirmModal() {
     if (isOpen) {
       setErrorMsg(null);
       void loadFunds(env);
+      void useAccountsStore.getState().load();
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
       dialog.close();
@@ -326,6 +330,13 @@ export function LiveConfirmModal() {
             </tbody>
           </table>
         </div>
+
+        {copyTo.length > 0 && (
+          <div className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-rose-100">
+            <strong>Also sent with real money to: {accountSizes(copyTo)}.</strong> Funds are checked separately in each
+            account. The amounts below are for the main account only.
+          </div>
+        )}
 
         {/* Margin vs Available Funds Summary */}
         <div className="grid grid-cols-3 gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-900">

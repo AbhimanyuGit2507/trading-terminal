@@ -319,11 +319,11 @@ class RiskGuardService:
             spec = get_instrument_spec(parsed.symbol, parsed.expiry or eval_dt.date())
             if leg.lot_size is not None and leg.lot_size != spec.lot_size:
                 raise RiskLimitError(
-                    f"Invalid lot_size={leg.lot_size} for {leg.contract_id} (expected {spec.lot_size})."
+                    f"Invalid lot_size={leg.lot_size} for {contract_name(leg.contract_id)} (expected {spec.lot_size})."
                 )
             if leg.lots > self.max_lots_per_order:
                 raise RiskLimitError(
-                    f"Order lot cap exceeded: leg {leg.contract_id} asks {leg.lots} lots > max_lots_per_order={self.max_lots_per_order}."
+                    f"Order lot cap exceeded: leg {contract_name(leg.contract_id)} asks {leg.lots} lots > max_lots_per_order={self.max_lots_per_order}."
                 )
 
     def arm(self, env: Literal["SANDBOX", "LIVE"]) -> None:
@@ -366,11 +366,11 @@ class RiskGuardService:
             spec = get_instrument_spec(pcid.symbol, pcid.expiry or eval_dt)
             if leg.lot_size is not None and leg.lot_size != spec.lot_size:
                 raise RiskLimitError(
-                    f"Invalid lot_size={leg.lot_size} for {leg.contract_id} (expected {spec.lot_size})."
+                    f"Invalid lot_size={leg.lot_size} for {contract_name(leg.contract_id)} (expected {spec.lot_size})."
                 )
             if leg.lots > self.max_lots_per_order:
                 raise RiskLimitError(
-                    f"Order lot cap exceeded: leg {leg.contract_id} asks {leg.lots} lots > max_lots_per_order={self.max_lots_per_order}."
+                    f"Order lot cap exceeded: leg {contract_name(leg.contract_id)} asks {leg.lots} lots > max_lots_per_order={self.max_lots_per_order}."
                 )
             total_order_lots += leg.lots
 

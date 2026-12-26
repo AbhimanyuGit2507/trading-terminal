@@ -3962,7 +3962,14 @@
             "title": "Lots"
           },
           "average_price": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Average Price"
           },
           "ltp": {
@@ -3992,8 +3999,7 @@
         "required": [
           "contract_id",
           "name",
-          "lots",
-          "average_price"
+          "lots"
         ],
         "title": "AccountPositionSchema"
       },

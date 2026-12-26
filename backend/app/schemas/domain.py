@@ -1449,7 +1449,7 @@ class AccountPositionSchema(BaseModel):
     contract_id: str
     name: str
     lots: int  # negative when sold
-    average_price: float
+    average_price: float | None = None  # empty until Dhan reports it
     ltp: float | None = None  # empty when there is no price
     pnl: float | None = None
 

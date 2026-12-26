@@ -268,6 +268,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             async with AsyncSessionLocal() as session:
                 await token_mgr.load_on_startup(session)
                 await risk_guard.load_or_init(session)
+                await get_account_hub().load(session)
                 await get_market_schedule().load_from_db(session)
                 await restore_parquet_from_db(session, settings.parquet_data_dir)
                 await remove_estimated_prices(session, settings.parquet_data_dir)
@@ -276,13 +277,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             if settings.environment == "production":
                 risk_guard.daily_kill_switch_active = True
                 risk_guard.kill_switch_reason = "Startup PostgreSQL state unavailable; fail-safe engaged"
-        hub = get_account_hub()
-        try:
-            async with AsyncSessionLocal() as session:
-                await hub.load(session)
-        except (OSError, SQLAlchemyError) as exc:
-            logger.warning("Extra accounts could not be loaded: %s", exc)
-        hub.start(_watch_losses)
+        get_account_hub().start(_watch_losses)
         risk_guard.on_kill = _tell_kill_switch
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
         auto_ingest_task = asyncio.create_task(_daily_auto_ingest_loop())

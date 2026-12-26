@@ -117,6 +117,7 @@ class Account:
     watcher: asyncio.Task[None] | None = None
     last: AccountCopySchema | None = None
     last_at: datetime | None = None
+    last_key: UUID | None = None  # the main order it belongs to
 
     def says(self, status: CopyStatus, message: str = "", lots: int = 0) -> AccountCopySchema:
         return AccountCopySchema(
@@ -131,8 +132,13 @@ class _Holding:
     quantity: int = 0  # negative when sold
     average: float = 0.0
     booked_today: float = 0.0
+    expired: bool = False  # settled by the exchange, at a price this app doesn't know
+    unpriced: bool = False  # Dhan has not told the price of a fill, so there is no result to show
 
-    def add(self, signed: int, price: float, today: bool) -> None:
+    def add(self, signed: int, known_price: float | None, today: bool) -> None:
+        if known_price is None:
+            self.unpriced = True
+        price = self.average if known_price is None else known_price
         if self.quantity * signed >= 0:
             total = abs(self.quantity) + abs(signed)
             self.average = (self.average * abs(self.quantity) + price * abs(signed)) / total
@@ -359,6 +365,13 @@ class AccountHub:
         if account.watcher is not None:
             account.watcher.cancel()
 
+    async def refresh_waiting(self) -> None:
+        """See whether the copies that were waiting at Dhan have filled since."""
+        waiting = {a.last_key for a in self.accounts.values() if a.last is not None and a.last.status == "WAITING"}
+        for key in waiting:
+            if key is not None:
+                await self.report(key)
+
     def describe(self, account: Account) -> BrokerAccountSchema:
         guard = account.guard
         return BrokerAccountSchema(
@@ -399,7 +412,9 @@ class AccountHub:
             return result
 
         if req.action in EXIT_ACTIONS:
-            ours = await self._holdings(session, None, _is_live(req))
+            ours = await self._holdings(
+                session, None, _is_live(req), wanted_only={leg.contract_id for leg in req.legs}
+            )
             copies = asyncio.gather(
                 *(self._copy(a, key, self._exit(a, req, key, ours)) for a in self.accounts.values())
             )
@@ -446,7 +461,7 @@ class AccountHub:
             if not isinstance(exc, (RuntimeError, ValueError)):
                 logger.exception("Copying to an account failed")
             result = account.says("PROBLEM", _reason(exc))
-        account.last, account.last_at = result, datetime.now(UTC)
+        account.last, account.last_at, account.last_key = result, datetime.now(UTC), key
         if result.status == "PROBLEM":
             self._tell("ORDERS", f"⚠️ {account.name}: {result.message}", f"copy:{key}:{account.id}")
         return result
@@ -543,7 +558,10 @@ class AccountHub:
                 lots = math.ceil(leg.lots * account.multiplier)
             legs.append(
                 leg.model_copy(
-                    update={"lots": min(have, lots), "entry_price": Decimal(f"{mine.average:.2f}")}
+                    update={
+                        "lots": min(have, lots),
+                        "entry_price": None if mine.unpriced else Decimal(f"{mine.average:.2f}"),
+                    }
                 )
             )
         if not legs:
@@ -612,15 +630,17 @@ class AccountHub:
         for row in (await session.scalars(stmt)).all():
             if live and row.metadata_json.get("is_parent"):
                 continue
-            if _expired(row.contract_id, now):
-                continue
             quantity = row.filled_qty if live else row.quantity
-            at = row.executed_at if row.executed_at.tzinfo else row.executed_at.replace(tzinfo=UTC)
+            # Paper fills outside market hours carry the last market time, so use when it was placed.
+            at = row.created_at if row.created_at.tzinfo else row.created_at.replace(tzinfo=UTC)
             held.setdefault(row.contract_id, _Holding()).add(
                 quantity if row.side == "BUY" else -quantity,
-                float(row.fill_price or row.limit_price or 0),
+                float(row.fill_price) if row.fill_price else None,
                 at.astimezone(IST).date() == now.date(),
             )
+        for contract_id, h in held.items():
+            if h.quantity and _expired(contract_id, now):
+                h.quantity, h.expired = 0, parse_contract_id(contract_id).expiry == now.date()
         return held
 
     # ------------------------------------------------ Following the main order
@@ -711,7 +731,7 @@ class AccountHub:
                         continue
                     result = found
             known[account.id] = self._outcome(account, result)
-            if account.last is before:
+            if before is not None and account.last is before:
                 account.last = known[account.id]
         return self._remember(key, known.values())
 
@@ -733,18 +753,25 @@ class AccountHub:
                     contract_id=contract_id,
                     name=contract_name(contract_id),
                     lots=int(h.quantity / get_instrument_spec(contract.symbol, contract.expiry).lot_size),
-                    average_price=round(h.average, 2),
+                    average_price=None if h.unpriced else round(h.average, 2),
                     ltp=ltp,
-                    pnl=round((ltp - h.average) * h.quantity, 2) if ltp is not None else None,
+                    pnl=round((ltp - h.average) * h.quantity, 2) if ltp is not None and not h.unpriced else None,
                 )
             )
         pnl = [r.pnl for r in rows if r.pnl is not None]
+        expired = sum(h.expired for h in held.values())
+        notes = []
+        if expired:
+            notes.append(f"{expired} trade(s) expired today. Their result is not counted here.")
+        if any(h.unpriced for h in held.values()):
+            notes.append("Dhan has not reported the price of every fill, so the result is not complete.")
         return AccountPositionsSchema(
             account_id=account.id,
             live=live,
             positions=rows,
             open_pnl=round(sum(pnl), 2) if len(pnl) == len(rows) else None,
             booked_today=round(sum(h.booked_today for h in held.values()), 2),
+            note=" ".join(notes) or None,
         )
 
     async def close_copied(self, account: Account, live: bool) -> AccountCopySchema:

@@ -309,6 +309,16 @@ async def test_exit_cancels_an_entry_that_never_filled(family: Family) -> None:
     assert family.mum.orders["O1"]["orderStatus"] == "CANCELLED" and len(family.mum.posted) == 1
 
 
+async def test_a_waiting_copy_is_updated_when_it_fills(family: Family) -> None:
+    mum = await family.add("Mum", MUM)
+    family.mum.fill = lambda b: {"orderStatus": "PENDING", "filledQty": 0}
+    await family.send([leg(CE, "SELL")])
+    assert family.hub.describe(mum).last_copy.status == "WAITING"  # type: ignore[union-attr]
+    family.mum.orders["O1"].update(orderStatus="TRADED", filledQty=LOT, averageTradedPrice=100)
+    await family.hub.refresh_waiting()
+    assert (mum.last.status, mum.last.lots) == ("DONE", 1)  # type: ignore[union-attr]
+
+
 async def test_exit_works_with_real_orders_switched_off_and_after_a_stop(family: Family) -> None:
     mum = await family.add("Mum", MUM)
     await family.send([leg(CE, "SELL")])
@@ -456,7 +466,7 @@ async def test_paper_trades_are_copied_valued_and_kept_out_of_the_main_journal(f
     done = await family.hub.close_copied(mum, live=False)
     assert (done.status, done.lots) == ("DONE", 2)
     shown = await family.hub.positions(mum, live=False)
-    assert shown.positions == [] and shown.open_pnl == 0
+    assert shown.positions == [] and shown.open_pnl == 0 and shown.booked_today != 0
     assert all(not b.posted for b in family.exchange.books.values())  # paper never reaches Dhan
 
 
@@ -550,3 +560,14 @@ def test_account_api(family: Family, monkeypatch: pytest.MonkeyPatch) -> None:
             assert http.get(f"{base}/positions?live=false").status_code == 404
     finally:
         app.dependency_overrides = {}
+
+
+async def test_a_fill_without_a_price_is_never_given_a_result(family: Family) -> None:
+    mum = await family.add("Mum", MUM)
+    family.mum.fill = lambda b: {"orderStatus": "TRADED", "filledQty": b["quantity"]}
+    await family.send([leg(CE, "SELL")])
+    shown = await family.hub.positions(mum, live=True)
+    assert (shown.positions[0].average_price, shown.positions[0].pnl, shown.open_pnl) == (None, None, None)
+    await family.send([leg(CE, "BUY")], "SQUARE_OFF_ALL")
+    shown = await family.hub.positions(mum, live=True)
+    assert shown.positions == [] and shown.booked_today == 0 and "not complete" in (shown.note or "")

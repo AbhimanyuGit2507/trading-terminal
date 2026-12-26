@@ -14,6 +14,7 @@ import {
   Sliders,
 } from "lucide-react";
 import type { ExecutionMode, IndexSymbol } from "@/lib/api/types";
+import { copiesText, hasCopyProblem } from "@/lib/accounts";
 import { formatDhanPill } from "@/lib/dhanStatus";
 import { getIstDateStr } from "@/lib/format";
 import { goTo } from "@/lib/navigation";
@@ -35,10 +36,11 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
   { key: "charts", label: "Charts" },
   { key: "automation", label: "Automation" },
   { key: "journal", label: "Journal" },
+  { key: "accounts", label: "Accounts" },
 ];
 
 /** Pages that choose their own index, or need none. */
-const OWN_INDEX: NavMode[] = ["home", "backtest", "automation", "journal"];
+const OWN_INDEX: NavMode[] = ["home", "backtest", "automation", "journal", "accounts"];
 
 export function TopBar() {
   const [chartsDropdownOpen, setChartsDropdownOpen] = useState(false);
@@ -148,20 +150,24 @@ export function TopBar() {
   };
 
   const handleKillSwitchClick = async () => {
-    const res = await armOrTriggerKillSwitch("Manual KILL SWITCH clicked from TopBar");
+    const res = await armOrTriggerKillSwitch("Kill switch pressed");
     if (res.triggered) {
       const t = res.triggered;
       // When something is still open, the risk store already shows the red warning.
+      const others = t.accounts?.length ? ` Other accounts: ${copiesText(t.accounts)}` : "";
+      const tone = hasCopyProblem(t.accounts) ? "err" : null;
       if (t.flat) {
         setLastExecutionNotice(
-          `Kill switch done: all positions closed, ${t.cancelled_orders} order(s) cancelled. New orders are blocked.`,
-          "ok"
+          `Kill switch done: all positions closed, ${t.cancelled_orders} order(s) cancelled. New orders are blocked.${others}`,
+          tone ?? "ok"
         );
       } else if ((t.environments ?? []).length === 0) {
         setLastExecutionNotice(
-          "Kill switch is on: new orders are blocked. This app has placed no live orders, so your Dhan account was not touched.",
-          "info"
+          "Kill switch is on: new orders are blocked. This app has placed no live orders, so your Dhan account was not touched." + others,
+          tone ?? "info"
         );
+      } else if (tone) {
+        setLastExecutionNotice(others.trim(), tone);
       }
       void useStrategyStore.getState().syncPendingOrders();
     } else if (res.error) {

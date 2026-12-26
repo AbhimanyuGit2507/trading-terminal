@@ -1509,7 +1509,7 @@ export interface components {
             /** Lots */
             lots: number;
             /** Average Price */
-            average_price: number;
+            average_price?: number | null;
             /** Ltp */
             ltp?: number | null;
             /** Pnl */

@@ -1,4 +1,5 @@
 import { executeOrders, updateStrategy, wasRefused } from "@/lib/api/client";
+import { copiesText, hasCopyProblem } from "@/lib/accounts";
 import type { LegQuote, StrategyResponse, TradingMode } from "@/lib/api/types";
 import {
   type Book,
@@ -44,7 +45,7 @@ export async function squareOffSaved(
   const targets = legsToSquareOff(book.legs);
   const byMode = new Map<TradingMode, Map<string, number>>();
   for (const leg of targets) {
-    const mode = isDhanMode(leg.placed_mode) ? (leg.placed_mode as TradingMode) : ctx.paperMode;
+    const mode = isDhanMode(leg.placed_mode) || leg.placed_mode === "PAPER_LIVE" ? (leg.placed_mode as TradingMode) : ctx.paperMode;
     const group = byMode.get(mode) ?? new Map<string, number>();
     group.set(leg.leg_id, leg.lots);
     byMode.set(mode, group);
@@ -60,9 +61,11 @@ export async function squareOffSaved(
       { ...ctx, strategyId: strategy.id, mode, whole: true }
     );
     try {
-      const change = applyResult(book, key, await executeOrders(request, key));
+      const result = await executeOrders(request, key);
+      const change = applyResult(book, key, result);
       book = change.book;
       problems.push(...change.problems);
+      if (hasCopyProblem(result.accounts)) problems.push(copiesText(result.accounts));
       if (book.legs.some((l) => l.pending_key === key)) {
         problems.push("Some exits are still waiting at Dhan. Open the strategy to follow them.");
       }

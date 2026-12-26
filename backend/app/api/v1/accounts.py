@@ -47,6 +47,7 @@ def _account(account_id: str, hub: AccountHub = Depends(get_account_hub)) -> Acc
 
 @router.get("", response_model=list[BrokerAccountSchema])
 async def list_accounts(hub: AccountHub = Depends(get_account_hub)) -> list[BrokerAccountSchema]:
+    await hub.refresh_waiting()
     return [hub.describe(a) for a in hub.accounts.values()]
 
 
