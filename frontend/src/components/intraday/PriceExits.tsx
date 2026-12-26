@@ -7,6 +7,9 @@ const LABEL = "text-[11px] font-semibold text-slate-400";
 const STOPS = [20, 30];
 const TARGETS = [30, 50];
 
+const withUsual = (offers: number[], usual?: number | null) =>
+  usual && !offers.includes(usual) ? [usual, ...offers] : offers;
+
 /** Stop loss, target and trailing stop. Percentages are only offered while a trade is not open yet. */
 export function PriceExits(props: {
   stop: number | null;
@@ -14,6 +17,9 @@ export function PriceExits(props: {
   trail: number | null;
   stopPct?: number | null;
   targetPct?: number | null;
+  /** The user's own percentages, offered as buttons beside the common ones. */
+  usualStopPct?: number | null;
+  usualTargetPct?: number | null;
   onStop: (level: Level) => void;
   onTarget: (level: Level) => void;
   onTrail: (value: number | null) => void;
@@ -63,8 +69,8 @@ export function PriceExits(props: {
 
   return (
     <div className="mt-3 flex flex-wrap items-start gap-3">
-      {box("Stop loss", props.stop, props.onStop, props.stopPct, STOPS)}
-      {box("Target", props.target, props.onTarget, props.targetPct, TARGETS)}
+      {box("Stop loss", props.stop, props.onStop, props.stopPct, withUsual(STOPS, props.usualStopPct))}
+      {box("Target", props.target, props.onTarget, props.targetPct, withUsual(TARGETS, props.usualTargetPct))}
       <label className={`block ${LABEL}`}>
         Trailing stop, ₹
         <NumberBox

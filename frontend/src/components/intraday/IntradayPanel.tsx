@@ -98,7 +98,8 @@ function DefaultsForm({ settings, onDone }: { settings: IntradaySettings; onDone
         </button>
       </div>
       <p className="mt-2 text-[11px] text-slate-400">
-        Filled in for each new trade, where you can still change them. Trades that are already open keep their own.
+        Filled in for each new paper trade. A real trade starts without them: switch on what you want for that trade. Trades
+        that are already open keep their own.
       </p>
       <Problem text={problem} />
     </form>
@@ -170,9 +171,10 @@ export function IntradayPanel() {
   const count = lots !== null && Number.isInteger(lots) && lots > 0 ? lots : null;
   const name = `${symbol} ${strike ?? ""} ${kind === "CE" ? "call" : "put"}, ${expiry ? formatShortExpiry(expiry) : ""}`;
   const copyTo = copyingAccounts(accounts, mode);
-  const of = `${contract}|${side}`;
+  const of = `${mode}|${contract}|${side}`;
   const mine = own.of === of ? own : { of };
-  const usual = (pct: number | null | undefined): Level => (pct ? { pct } : null);
+  // A real trade closes by itself only where the user switched that on for this very trade.
+  const usual = (pct: number | null | undefined): Level => (pct && !real ? { pct } : null);
   const stopLevel = mine.stop !== undefined ? mine.stop : usual(settings?.stop_pct);
   const targetLevel = mine.target !== undefined ? mine.target : usual(settings?.target_pct);
   const trail = mine.trail ?? null;
@@ -413,6 +415,8 @@ export function IntradayPanel() {
               target={target}
               trail={trail}
               stopPct={stopLevel && "pct" in stopLevel ? stopLevel.pct : null}
+              usualStopPct={settings?.stop_pct}
+              usualTargetPct={settings?.target_pct}
               targetPct={targetLevel && "pct" in targetLevel ? targetLevel.pct : null}
               onStop={(level) => setOwn({ ...mine, stop: level })}
               onTarget={(level) => setOwn({ ...mine, target: level })}
@@ -469,7 +473,7 @@ export function IntradayPanel() {
                 : byItself(plan)
                   ? ""
                   : "It has no exit set, so you close it yourself."}{" "}
-              {exitsText(plan) && `It also sends one by price: ${exitsText(plan)}.`}
+              {exitsText(plan) && `The app will${autoExit ? " also" : ""} send a real exit order at a price: ${exitsText(plan)}.`}
             </div>
           )}
           <div className="mt-3 flex gap-2">

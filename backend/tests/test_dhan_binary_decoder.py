@@ -1,9 +1,13 @@
 """Tests for DhanHQ v2 binary packet decoder & WS subscription diff logic."""
 
+import asyncio
 import struct
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
+
+from app.providers import dhan_ws
 from app.providers.dhan_ws import DhanLiveMarketProvider, decode_dhan_binary_packet
 from app.providers.mock_static import MockStaticProvider
 from app.services.dhan_auth import DhanTokenManager
@@ -100,3 +104,24 @@ def test_subscription_diff_and_binary_cache_update(tmp_path: Path) -> None:
     pkt_ce = struct.pack("<BHBIfI", 2, 16, 2, 45001, 162.80, 1700000100)
     provider.process_binary_message(pkt_ce)
     assert provider.ticks[ce_cid].ltp == 162.80
+
+
+class _SilentFeed:
+    async def recv(self) -> bytes:
+        await asyncio.sleep(60)
+        return b""
+
+
+async def test_a_feed_that_goes_silent_is_left_only_while_the_market_is_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dhan_ws, "_WS_SILENT_AFTER_S", 0.02)
+    provider = DhanLiveMarketProvider(DhanTokenManager(), DhanScripMaster(tmp_path / "s.csv"))
+    provider._subscribed_keys = {("IDX_I", "13")}
+
+    monkeypatch.setattr(provider, "_market_open", lambda: True)
+    await asyncio.wait_for(provider._read(_SilentFeed()), 1)
+
+    monkeypatch.setattr(provider, "_market_open", lambda: False)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(provider._read(_SilentFeed()), 0.2)

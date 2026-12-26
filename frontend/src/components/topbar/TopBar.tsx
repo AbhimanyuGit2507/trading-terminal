@@ -156,7 +156,7 @@ export function TopBar() {
     }
   };
 
-  const pill = formatDhanPill(feedStatus, dhanStatus, wsStatus);
+  const pill = formatDhanPill(feedStatus, dhanStatus, simMode === "simulator" ? "connected" : wsStatus); // a replay needs no stream
   const pillToneClass =
     pill.tone === "emerald"
       ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"

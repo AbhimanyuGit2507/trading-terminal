@@ -10,19 +10,20 @@ Scores out of 10, by judgement, against that goal.
 |---|---|---|---|
 | Strategy builder and simulator | 6 | 8 | Only recorded prices: strikes and expiries without stored history show no price |
 | Backtester | 4 | 8.5 | Only as good as the minute prices downloaded so far |
-| Live Dhan orders | 3 | 6.5 | Not yet proven on a real account |
-| Safety (loss limit, kill switch, stops) | 3 | 7 | Works only while the server is awake |
-| Status and error messages | 4 | 8 | |
-| Phone use | 2 | 7 | Works, but the Builder is still dense |
-| Ease of use | 3 | 7.5 | Home page, ready strategies and plain verdicts are in. Dad has not tried them yet |
+| Live Dhan orders | 3 | 7 | Not yet proven on a real account |
+| Intraday page | 0 | 8 | Stops and timed exits run on the server, not yet seen on a live market day |
+| Safety (loss limit, kill switch, stops) | 3 | 7.5 | Works only while the server is awake |
+| Status and error messages | 4 | 8.5 | |
+| Phone use | 2 | 7.5 | Works, but the Builder is still dense |
+| Ease of use | 3 | 8 | Home page with what is open now, ready strategies and plain verdicts are in. Dad has not tried them yet |
 | Learning from your own trades | 0 | 7 | Dhan's real history format not yet seen |
-| Hosting | 3 | 3 | Free Render plan, see below |
+| Hosting | 3 | 4 | Free Render plan. The app keeps itself awake through the trading week, but a free server can still be restarted or run out of hours |
 | Automation | 0 | 6 | Any tested strategy can run on paper, not yet seen on a live market day; no live orders on purpose |
-| **Overall** | **4** | **7.5** | The first live test, hosting, and the gaps in [COMPETITION.md](COMPETITION.md) |
+| **Overall** | **4** | **8** | The first live test, hosting, and the gaps in [COMPETITION.md](COMPETITION.md) |
 
 ## Before real money
 
-1. **Move off Render's free plan.** A free web service sleeps after 15 minutes without traffic, so the server's loss limit stops working. A free Postgres database expires 30 days after creation, taking saved strategies and order history with it. Source: https://render.com/docs/free
+1. **Move off Render's free plan.** A free web service sleeps after 15 minutes without traffic, so nothing on the server works then: no loss limit, no stop, no timed exit. The app now visits itself from Monday 8:45 until the last close before a free day, which fits in the 750 free hours a month, but Render promises nothing on this plan. A free Postgres database expires 30 days after creation, taking saved strategies and order history with it. Source: https://render.com/docs/free
 2. **Check the Dhan Data API subscription.** Orders are free, live prices are a paid Dhan plan. Without it the app says "Dhan: Prices Off".
 3. **Check the IP.** The "Order server IP" in the Dhan window must be exactly the one saved at Dhan. IPv6 is accepted.
 4. **First live test: 1 lot, a cheap option, market hours, Dhan's own app open beside this one.** Place it, exit it, then place it again and use the kill switch. Compare every step with Dhan's order book.
@@ -37,11 +38,33 @@ These could only be tested against a simulated Dhan, so the first live test is t
 - Every price shown was quoted by Dhan or recorded from the market. Without one, the screen shows `--` and says why, nothing can be traded at it, and loss limits pause.
 - The kill switch only says "closed" once Dhan shows no positions and no order that could still fill. If not, it keeps trying, even after a server restart.
 - The loss limit keeps working if the database is down.
+- The loss limit, the kill switch and the logins are read back after a restart, and tried again while the database is slow. Until then nothing new can be opened; exits always work.
+- A price feed that stays connected but sends nothing for 20 seconds of an open market is dropped and connected again. The screen says when prices stopped.
+- The simulator never sends, closes or books a real trade.
 - A backtest day with missing prices is skipped and counted, never half traded.
 
 ## Next features
 
-First: download real minute history for each index, and automatic daily Dhan login (tokens last 24 hours). Then the list in [COMPETITION.md](COMPETITION.md).
+First: download real minute history for each index. Then the list in [COMPETITION.md](COMPETITION.md).
+
+## Market hours
+
+Index options trade until 15:45 since 7 December 2026 (15:40 from 3 August 2026, 15:30 before). A contract stops at 15:30 on the day it expires. The clock, the last candle, settlement, paper trading and exit times all follow this, and the simulator uses the hours of the day it replays. Dhan closes MIS positions itself at 15:25. The hours can be changed under Admin; compare them with the exchange's notice when they change again.
+
+## Intraday page
+
+One call or put at a time. The server watches it, so the browser may be closed.
+
+- **Exits:** a time (15:25, or 14:25 on expiry day), a stop loss, a target and a trailing stop. All can be changed while the trade is open.
+- **Before the order:** what is lost at the stop, and how many lots fit the user's own limit.
+- **While it is open:** close now, close half, or move the stop to the entry price.
+- **Real positions:** closed automatically only on trades where the user switched an exit on for that trade. This is the one exception to "automation never sends real orders". It can only close, never open.
+- **Several accounts:** the copies are closed with the main one, and what did not close is shown and tried again.
+- **Limits:** the server looks at the price every second or so and then sends an ordinary order. In a jump the fill can be well past the stop. A stop is not a promise.
+
+## Dhan login
+
+A token lasts 24 hours. The server extends it by itself between trading days, for every connected account. An expired token can't be extended, so after a weekend or a holiday paste a new one before the market opens. If extending fails, an alert is sent.
 
 ## Journal, rules, alerts and crash drill
 
@@ -86,7 +109,6 @@ The weekly condor has its own three parts:
 
 - **Is it worth selling?** Compares what NIFTY options charge for movement with how much NIFTY really moved over the last 20 days.
 - **Condor test.** Every weekly expiry since 2021, on NSE's free daily files (all strikes, plus India VIX). Dhan's minute history only holds strikes near the money, too narrow for the hedges.
-- **Intraday page.** One call or put, closed by the server at a set time (15:25, or 14:25 on expiry day; both can be changed). It works on paper and, only for trades where the user switches it on, on real positions. This is the one exception to "automation never sends real orders". It needs the server to be awake at that time.
 - **Paper trading.** Follows a rule on live Dhan prices, decides between 15:20 and 15:29, settles at NSE's official close, and shows the test's result for the same week beside its own.
 
 First result, 1 lot, 1 Jan 2021 to 24 Dec 2026, with settings fixed before the test was run (3 trading days before expiry, 1.5x expected move, 200-point hedges, stop at 2x premium, only when options cost more than recent movement):

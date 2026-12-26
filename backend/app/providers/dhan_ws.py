@@ -86,6 +86,7 @@ _WS_TOKEN_INVALID = frozenset({807, 808, 809, 810})
 _WS_NO_DATA_PLAN = 806
 _WS_TOO_MANY = 805
 _WS_TOO_MANY_BACKOFF_S = 60.0
+_WS_SILENT_AFTER_S = 20.0  # an open market moves the index every second
 # A REST snapshot older than this must not be used to price a live order.
 _LIVE_SNAPSHOT_MAX_AGE_S = 15.0
 _VIX_CID = "IDX_I:INDIAVIX:SPOT"
@@ -484,11 +485,7 @@ class DhanLiveMarketProvider:
                     self._ws = ws
                     self._connected_ws = True
                     await self._send_subscription_diff(ws, self._desired_contracts)
-                    async for message in ws:
-                        if isinstance(message, bytes):
-                            self.process_binary_message(message)
-                        if self._stop_event.is_set():
-                            break
+                    await self._read(ws)
             except asyncio.CancelledError:
                 raise
             except (websockets.WebSocketException, OSError, TimeoutError) as exc:
@@ -504,6 +501,26 @@ class DhanLiveMarketProvider:
             await asyncio.sleep(max(backoff, self._ws_retry_after_s))
             self._ws_retry_after_s = 0.0
             backoff = min(30.0, backoff * 2.0)
+
+    @staticmethod
+    def _market_open() -> bool:
+        from app.services.market_schedule import get_market_schedule
+
+        return get_market_schedule().is_market_open_at(datetime.now(IST))[0]
+
+    async def _read(self, ws: Any) -> None:
+        """Take in prices until the feed ends, or stays silent while the market is open."""
+        while not self._stop_event.is_set():
+            try:
+                message = await asyncio.wait_for(ws.recv(), _WS_SILENT_AFTER_S)
+            except TimeoutError:
+                if self._subscribed_keys and self._market_open():
+                    # The connection answers, but its prices stand still: they must not pass for live.
+                    logger.warning("Dhan live feed sent nothing for %.0f s; connecting again", _WS_SILENT_AFTER_S)
+                    return
+                continue
+            if isinstance(message, bytes):
+                self.process_binary_message(message)
 
     def _update_desired_subscriptions(
         self, symbol: str, expiry: date, strikes: list[float], active_contracts: list[str]

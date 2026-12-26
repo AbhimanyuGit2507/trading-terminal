@@ -120,12 +120,14 @@ export function lotsWithin(maxLoss: number, side: OptionSide, entry: number, sto
   return perLot > 0 ? Math.floor(maxLoss / perLot) : 0;
 }
 
+const price = (value: number) => formatInr(value, Number.isInteger(value) ? 0 : 2);
+
 /** "Stop loss ₹80, target ₹150", or an empty text without either. */
 export function exitsText(trade: Pick<IntradayTrade, "stop_price" | "target_price" | "trail_by">): string {
   const parts = [];
-  if (trade.stop_price != null) parts.push(`stop loss ${formatInr(trade.stop_price)}`);
-  if (trade.trail_by != null) parts.push(`stop follows ${formatInr(trade.trail_by)} behind the best price`);
-  if (trade.target_price != null) parts.push(`target ${formatInr(trade.target_price)}`);
+  if (trade.stop_price != null) parts.push(`stop loss ${price(trade.stop_price)}`);
+  if (trade.trail_by != null) parts.push(`stop follows ${price(trade.trail_by)} behind the best price`);
+  if (trade.target_price != null) parts.push(`target ${price(trade.target_price)}`);
   const text = parts.join(", ");
   return text && text[0].toUpperCase() + text.slice(1);
 }

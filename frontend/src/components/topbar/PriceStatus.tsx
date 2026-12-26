@@ -3,7 +3,7 @@
 import { CircleOff, Clock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getIstDateStr } from "@/lib/format";
-import { priceNotice } from "@/lib/prices";
+import { priceNotice, STOPPED_AFTER_MS } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -25,13 +25,14 @@ export function PriceStatus() {
   const symbol = useMarketStore((s) => s.symbol);
   const marketOpen = useMarketStore((s) => s.marketSchedule?.is_market_open_now ?? false);
   const lost = useMarketStore((s) => s.wsStatus === "disconnected");
-  // When prices stop nothing else redraws this, so it looks at the clock itself.
-  const [now, setNow] = useState(() => Date.now());
+  // Counted from when this screen last saw a new price, because its clock may differ from the market's.
+  const [stopped, setStopped] = useState(false);
   const [streaming, setStreaming] = useState(true);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 10_000);
-    return () => clearInterval(timer);
-  }, []);
+    setStopped(false);
+    const timer = setTimeout(() => setStopped(true), STOPPED_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [asOf, marketOpen]);
   useEffect(() => {
     if (!lost) return setStreaming(true);
     const timer = setTimeout(() => setStreaming(false), 5_000); // a short reconnect is not worth a warning
@@ -40,7 +41,7 @@ export function PriceStatus() {
 
   // Before the first answer there is nothing to say yet; a server problem has its own message.
   if (!PRICE_PAGES.includes(navMode) || !answered || (!hasPrices && (isLoading || isStepping))) return null;
-  const notice = priceNotice({ feed, hasPrices, asOf, replay, symbol, marketOpen, streaming, now });
+  const notice = priceNotice({ feed, hasPrices, asOf, replay, symbol, marketOpen, streaming, stopped });
   if (!notice) return null;
 
   const warn = notice.tone === "warn";

@@ -35,13 +35,7 @@ services:
         fromDatabase:
           name: tradefastly-db
           property: connectionString
-      - key: STATIC_EGRESS_PROXY_HOST
-        sync: false
-      - key: STATIC_EGRESS_PROXY_PORT
-        sync: false
-      - key: STATIC_EGRESS_PROXY_USERNAME
-        sync: false
-      - key: STATIC_EGRESS_PROXY_PASSWORD
+      - key: STATIC_EGRESS_PROXY_URL # http://user:password@host:port
         sync: false
       - key: STATIC_EGRESS_EXPECTED_IP
         sync: false

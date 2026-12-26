@@ -48,7 +48,7 @@ export function whyNotLive(feed: FeedStatus): string {
 }
 
 const OLD_AFTER_MS = 15 * 60_000;
-const STOPPED_AFTER_MS = 60_000; // while the market is open, prices arrive every second
+export const STOPPED_AFTER_MS = 60_000; // while the market is open, prices arrive every second
 
 /** What to tell the user about the prices on screen, or null when they are live. */
 export function priceNotice(s: {
@@ -61,6 +61,8 @@ export function priceNotice(s: {
   marketOpen?: boolean;
   /** Whether the stream from our own server is up. */
   streaming?: boolean;
+  /** No new price has come for STOPPED_AFTER_MS. */
+  stopped?: boolean;
 }): PriceNotice | null {
   if (s.replay) {
     if (s.hasPrices) return null;
@@ -76,8 +78,7 @@ export function priceNotice(s: {
     return { tone: "warn", title: "No market prices right now.", detail: whyNotLive(s.feed), action };
   }
   if (s.feed === "LIVE_DHAN") {
-    const age = (s.now ?? Date.now()) - Date.parse(s.asOf);
-    if (s.marketOpen && (s.streaming === false || age > STOPPED_AFTER_MS)) {
+    if (s.marketOpen && (s.streaming === false || s.stopped)) {
       return {
         tone: "warn",
         title: `Prices stopped at ${formatIstShort(s.asOf)}.`,
@@ -88,7 +89,7 @@ export function priceNotice(s: {
         action: null,
       };
     }
-    if (age < OLD_AFTER_MS) return null;
+    if ((s.now ?? Date.now()) - Date.parse(s.asOf) < OLD_AFTER_MS) return null;
     return {
       tone: "info",
       title: `Prices from ${formatIstShort(s.asOf)}. Not live.`,
