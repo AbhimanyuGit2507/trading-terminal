@@ -45,12 +45,12 @@ First: download real minute history for each index, and automatic daily Dhan log
 ## Journal, rules, alerts and crash drill
 
 - **Journal.** Copies the account's trades from Dhan, reading only. Legs opened within 2 minutes count as one trade. It prices seven habits, such as rushing back in after a loss.
-- **Rules.** They stop new risk only. Exits and buying cover always go through. A stricter rule starts at once, a looser one the next day. If Dhan's trades can't be read, new live trades are refused. Trades made in Dhan's own app count but can't be stopped.
+- **Rules.** They stop new risk only. Exits and buying cover always go through. A stricter rule starts at once, a looser one the next day. If Dhan's trades can't be read, new live trades are refused. Trades made in Dhan's own app count but can't be stopped. Size is counted per contract, including what is open or waiting to fill, so splitting one contract into small orders changes nothing. Spreading the size over different strikes is not caught.
 - **Second person.** Live orders above a chosen size need a yes on Telegram. It covers exactly that order, once, for 10 minutes, and never sends the order itself.
 - **Alerts.** Fills, losses at 50% and 80% of the limit, token expiry, blocked trades, prices and a day summary. They are sent only while the server is awake.
 - **Crash drill.** What the open position would have made or lost on each day since 2021. On the 20 biggest days it missed a weekly straddle by 8% on average. Condors lost 13% more than shown, and 17,053 instead of 9,928 rupees on 4 June 2024.
 
-Not yet proven: Dhan's real trade history (built from its documentation) and a real Telegram bot.
+Not yet proven: Dhan's real trade history (built from its documentation) and a real Telegram bot. If Dhan leaves out a trade's contract details, the app looks it up by security ID; if that fails too, new live trades are refused rather than guessed.
 
 ## Automation: what is built
 

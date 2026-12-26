@@ -6564,6 +6564,11 @@
             "type": "integer",
             "title": "Ignored Trades"
           },
+          "unreadable_trades": {
+            "type": "integer",
+            "title": "Unreadable Trades",
+            "default": 0
+          },
           "summary": {
             "$ref": "#/components/schemas/JournalSummarySchema"
           },

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +15,14 @@ from app.schemas.domain import BatchOrderRequest, DisciplineRules, DisciplineSta
 from app.services.app_settings import read_setting, write_setting
 from app.services.approvals import ApprovalError, Approvals
 from app.services.dhan_auth import DhanAuthError
-from app.services.discipline import NewTrade, broken_rules, split_change
+from app.services.discipline import (
+    NewTrade,
+    Waiting,
+    broken_rules,
+    lots_after,
+    only_covers,
+    split_change,
+)
 from app.services.risk_guard import RiskLimitError
 from app.services.trade_book import TradeBook
 
@@ -62,15 +70,13 @@ async def save_rules(
 def _new_trades(req: BatchOrderRequest, at: datetime) -> list[NewTrade]:
     """The request as one new trade per index."""
     by_symbol: dict[str, list[tuple[str, str, int]]] = {}
-    lots: dict[str, int] = {}
     for leg in req.legs:
         contract = parse_contract_id(leg.contract_id)
         size = get_instrument_spec(contract.symbol, contract.expiry or at.date()).lot_size
         by_symbol.setdefault(contract.symbol, []).append(
             (leg.contract_id, leg.side, leg.lots * size)
         )
-        lots[contract.symbol] = max(lots.get(contract.symbol, 0), leg.lots)
-    return [NewTrade(at, symbol, lots[symbol], tuple(legs)) for symbol, legs in by_symbol.items()]
+    return [NewTrade(at, symbol, 0, tuple(legs)) for symbol, legs in by_symbol.items()]
 
 
 class DisciplineGuard:
@@ -83,21 +89,31 @@ class DisciplineGuard:
         rules = (await load_rules(session)).rules
         if not rules.enabled or not (live or rules.include_paper):
             return
+        waiting: list[Waiting] = []
         if live:
             try:
-                await self.book.sync(session)
+                unread = (await self.book.sync(session)).unreadable_today
+                waiting = await self.book.waiting()
             except (DhanBrokerError, DhanAuthError) as exc:
                 raise DisciplineError(
                     f"Order not sent: today's trades could not be read from Dhan to check your rules ({exc})"
                 ) from exc
+            if unread:
+                raise DisciplineError(
+                    f"Order not sent: {unread} of today's trades at Dhan could not be identified, so your "
+                    "rules can't be checked. Exits still work."
+                )
         history = await self.book.load(session, "LIVE" if live else "PAPER")
         reasons: list[str] = []
-        news = _new_trades(req, datetime.now(IST))
+        now = datetime.now(IST)
+        news = [replace(n, lots=lots_after(history, waiting, n)) for n in _new_trades(req, now)]
+        needs_approval = [n for n in news if not only_covers(history, waiting, n)]
         for new in news:
-            reasons += [r for r in broken_rules(rules, history, new) if r not in reasons]
+            reasons += [r for r in broken_rules(rules, history, new, waiting) if r not in reasons]
+            waiting += [Waiting(*leg, now) for leg in new.legs]  # the next index comes after this one
         if reasons:
             raise DisciplineError(f"Your rules block this trade: {'; '.join(reasons)}.")
-        lots = max(new.lots for new in news)
+        lots = max((new.lots for new in needs_approval), default=0)
         if live and rules.approval_over_lots is not None and lots > rules.approval_over_lots:
             summary = "\n".join(f"{x.side} {x.lots} lots {contract_name(x.contract_id)}" for x in req.legs)
             try:

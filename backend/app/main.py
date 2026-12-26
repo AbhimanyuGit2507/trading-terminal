@@ -188,7 +188,7 @@ def _tell_kill_switch(result: KillSwitchTriggerResponse) -> None:
     get_notifier().notify(
         "RISK",
         f"🛑 Kill switch is on: {result.reason}. {ending}",
-        key=f"kill:{result.reason}:{result.triggered_at:%Y%m%d}:{result.flat}"[:120],
+        key=f"kill:{result.triggered_at:%Y%m%d%H%M%S%f}:{result.flat}",
     )
 
 

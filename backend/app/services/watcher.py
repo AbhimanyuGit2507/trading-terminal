@@ -62,6 +62,7 @@ class Watcher:
         self.book = book
         self.provider = provider
         self._trades_checked: datetime | None = None
+        self._told: set[tuple[str, str]] = set()  # fills already sent as alerts
         self._watch_broken = False
         self._summed_up: date | None = None
 
@@ -148,12 +149,18 @@ class Watcher:
             return
         self._trades_checked = now
         async with self.sessions() as session:
-            new = (await self.book.sync(session)).new
+            await self.book.sync(session)
+            # Read them back: a rule check or the journal may have stored a fill before this did.
+            recent = await session.scalars(
+                select(BrokerTradeModel)
+                .where(BrokerTradeModel.traded_at >= (now - _OLD_NEWS).astimezone(UTC))
+                .order_by(BrokerTradeModel.traded_at, BrokerTradeModel.trade_id)
+            )
+            new = [t for t in recent if (t.order_id, t.trade_id) not in self._told]
         orders: dict[tuple[str, str, str], list[BrokerTradeModel]] = defaultdict(list)
         for trade in new:
-            at = trade.traded_at if trade.traded_at.tzinfo else trade.traded_at.replace(tzinfo=UTC)
-            if now - at <= _OLD_NEWS:
-                orders[(trade.order_id, trade.contract_id, trade.side)].append(trade)
+            self._told.add((trade.order_id, trade.trade_id))
+            orders[(trade.order_id, trade.contract_id, trade.side)].append(trade)
         for (order_id, contract_id, side), parts in orders.items():
             quantity = sum(p.quantity for p in parts)
             price = sum(p.price * p.quantity for p in parts) / quantity
@@ -243,13 +250,19 @@ def day_summary(trades: list[Trade], day: date, rules_on: bool) -> str | None:
     opened = [t for t in trades if t.opened_at.date() == day]
     closed = [t for t in trades if t.closed_at is not None and t.closed_at.date() == day]
     still_open = sum(t.status == "OPEN" for t in trades)
-    if not opened and not closed:
+    exits = [e for t in trades for e in t.exits_on(day)]
+    expired = sum(
+        any(leg.status == "UNKNOWN" and leg.expiry == day for leg in t.legs) for t in trades
+    )
+    if not opened and not exits and not expired:
         return None
-    won, charges = sum(t.net > 0 for t in closed), sum(t.charges for t in closed)
+    won, charges = sum(t.net > 0 for t in closed), sum(e.fees for e in exits)
     lines = [
-        f"Today: {rupees(sum(t.net for t in closed))} after charges.",
+        f"Today: {rupees(sum(e.net for e in exits))} after charges{', without what expired today' if expired else ''}.",
         f"{len(closed)} trade{'s' * (len(closed) != 1)} closed, {won} won. Charges ₹{charges:,.0f}.",
     ]
+    if expired:
+        lines.append(f"{expired} held to expiry. The result is known once the closing price is published.")
     if still_open:
         lines.append(f"{still_open} still open overnight.")
     if not rules_on:

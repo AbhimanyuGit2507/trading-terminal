@@ -35,6 +35,21 @@ class Fill:
     settled: bool = False  # expired rather than traded
 
 
+@dataclass(frozen=True, slots=True)
+class Exit:
+    """Part or all of a leg being closed, and what that part made."""
+
+    at: datetime
+    quantity: int
+    value: float
+    gross: float
+    fees: float  # for closing it, plus its share of the fees for opening it
+
+    @property
+    def net(self) -> float:
+        return self.gross - self.fees
+
+
 @dataclass(slots=True)
 class Leg:
     contract_id: str
@@ -47,14 +62,19 @@ class Leg:
     opened_at: datetime
     first_quantity: int = 0  # bought or sold within the first two minutes
     quantity: int = 0  # everything bought or sold to open
-    closed_quantity: int = 0
     entry_value: float = 0.0
-    exit_value: float = 0.0
     charges: float = 0.0
+    exits: list[Exit] = field(default_factory=list)
+    open_cost: float = 0.0  # what the part still open was opened for
+    open_fees: float = 0.0
     closed_at: datetime | None = None
     status: Status = "OPEN"
     added_at_loss: bool = False
     expired: bool = False
+
+    @property
+    def closed_quantity(self) -> int:
+        return sum(e.quantity for e in self.exits)
 
     @property
     def open_quantity(self) -> int:
@@ -66,18 +86,35 @@ class Leg:
 
     @property
     def exit_price(self) -> float | None:
-        return self.exit_value / self.closed_quantity if self.closed_quantity else None
+        closed = self.closed_quantity
+        return sum(e.value for e in self.exits) / closed if closed else None
 
     @property
     def gross(self) -> float:
-        if not self.closed_quantity:
-            return 0.0
-        moved = self.exit_value - self.entry_price * self.closed_quantity
-        return moved if self.side == "BUY" else -moved
+        return sum(e.gross for e in self.exits)
 
     @property
     def lots(self) -> float:
         return self.quantity / self.lot_size
+
+    def add(self, price: float, quantity: int, fees: float) -> None:
+        self.quantity += quantity
+        self.entry_value += price * quantity
+        self.open_cost += price * quantity
+        self.charges += fees
+        self.open_fees += fees
+
+    def reduce(self, at: datetime, price: float, quantity: int, fees: float) -> None:
+        """Close some of it at the average price of what is open."""
+        share = quantity / self.open_quantity
+        cost, opening_fees = self.open_cost * share, self.open_fees * share
+        moved = price * quantity - cost
+        self.open_cost -= cost
+        self.open_fees -= opening_fees
+        self.charges += fees
+        self.exits.append(
+            Exit(at, quantity, price * quantity, moved if self.side == "BUY" else -moved, fees + opening_fees)
+        )
 
 
 @dataclass(slots=True)
@@ -113,6 +150,9 @@ class Trade:
     @property
     def net(self) -> float:
         return round(self.gross - self.charges, 2)
+
+    def exits_on(self, day: date) -> list[Exit]:
+        return [e for leg in self.legs for e in leg.exits if e.at.date() == day]
 
     @property
     def size(self) -> float:
@@ -169,14 +209,10 @@ def _legs_of_contract(fills: list[Fill]) -> list[Leg]:
                 leg.added_at_loss |= worse and not together
                 if together:
                     leg.first_quantity += left
-                leg.quantity += left
-                leg.entry_value += fill.price * left
-                leg.charges += _charges(fill, left)
+                leg.add(fill.price, left, _charges(fill, left))
                 break
             take = min(left, leg.open_quantity)
-            leg.closed_quantity += take
-            leg.exit_value += fill.price * take
-            leg.charges += _charges(fill, take)
+            leg.reduce(fill.at, fill.price, take, _charges(fill, take))
             left -= take
             if leg.open_quantity == 0:
                 leg.closed_at = fill.at
@@ -202,12 +238,9 @@ def _settle(leg: Leg, closes: IndexCloses, now: datetime) -> None:
     else:
         value = max(leg.strike - index_close, 0.0)
     left = leg.open_quantity
-    leg.charges += _charges(
-        Fill(leg.contract_id, "SELL" if leg.side == "BUY" else "BUY", left, value, end, settled=True),
-        left,
-    )
-    leg.exit_value += value * left
-    leg.closed_quantity = leg.quantity
+    side: Literal["BUY", "SELL"] = "SELL" if leg.side == "BUY" else "BUY"
+    fees = _charges(Fill(leg.contract_id, side, left, value, end, settled=True), left)
+    leg.reduce(end, value, left, fees)
     leg.closed_at, leg.status, leg.expired = end, "CLOSED", True
 
 

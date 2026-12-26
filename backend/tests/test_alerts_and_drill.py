@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -17,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app import main
 from app.api.deps import get_eod_history, get_notifier, get_trade_book
 from app.core.calendar import IST
 from app.db.base import Base
@@ -29,17 +31,26 @@ from app.db.models import (
 )
 from app.db.session import get_db_session
 from app.main import app
+from app.providers.dhan_broker import DhanBrokerError
 from app.quant.payoff import PayoffLeg
-from app.schemas.domain import DisciplineRules
+from app.schemas.domain import (
+    BatchOrderRequest,
+    BrokerOrderRecordSchema,
+    DisciplineRules,
+    KillSwitchTriggerResponse,
+)
 from app.services.approvals import Approvals
 from app.services.crash_drill import run_crash_drill
+from app.services.discipline import NewTrade, Waiting, broken_rules
 from app.services.discipline_guard import DisciplineError, DisciplineGuard, load_rules, save_rules
 from app.services.eod_history import EodHistoryService
 from app.services.fill_quality import fill_quality
 from app.services.notifier import Notifier, Telegram, TelegramConfig, load_config, save_config
-from app.services.trade_book import TradeBook, parse_trade
-from app.services.watcher import Watcher
-from tests.test_live_order_safety import CE, EXPIRY, LOT, Desk, desk, leg  # noqa: F401
+from app.services.risk_guard import KillSwitchEngagedError
+from app.services.trade_book import TradeBook, UnreadableTradeError, parse_trade
+from app.services.trades import Fill, build_trades
+from app.services.watcher import Watcher, day_summary
+from tests.test_live_order_safety import CE, EXPIRY, LOT, PE, Desk, desk, leg  # noqa: F401
 
 TOKEN = "123456:" + "A" * 35
 TODAY = datetime.now(IST).date()
@@ -67,6 +78,13 @@ class FakeBroker:
         self.today: list[dict[str, Any]] = []
         self.history: list[dict[str, Any]] = []
         self.asked: list[tuple[date, date, int]] = []
+        self.orders: list[BrokerOrderRecordSchema] = []
+
+    def contract_of(self, segment: str, security_id: str) -> str | None:
+        return CE if security_id == "42" else None
+
+    async def fetch_orders(self, env: str) -> list[BrokerOrderRecordSchema]:
+        return self.orders
 
     async def fetch_trades_today(self) -> list[dict[str, Any]]:
         return self.today
@@ -142,10 +160,14 @@ def test_dhan_trade_records_are_understood() -> None:
         {"exchangeSegment": "NSE_EQ"},
         {"customSymbol": "RELIANCE 3000 CALL"},
         {"customSymbol": "NIFTYNXT50 60000 CALL"},
-        {"drvExpiryDate": "NA"},
         {"tradedQuantity": 0},
     ):
         assert parse_trade(_record("1", "BUY", 1, at, **wrong)) is None
+    for unclear in ({"drvExpiryDate": "NA"}, {"drvOptionType": None}, {"customSymbol": "", "drvExpiryDate": None}):
+        with pytest.raises(UnreadableTradeError):
+            parse_trade(_record("1", "BUY", 1, at, **unclear))
+        named = parse_trade(_record("1", "BUY", 1, at, securityId="42", **unclear), FakeBroker().contract_of)
+        assert named is not None and named.contract_id == CE
 
 
 async def test_sync_reads_every_page_once_and_keeps_charges(
@@ -341,6 +363,7 @@ async def test_watcher_reports_fills_losses_prices_and_the_token(
         session.add(PriceAlertModel(contract_ids=[CE, CE], direction="ABOVE", level=Decimal(120), note="exit"))
         session.add(PriceAlertModel(contract_ids=[CE], direction="ABOVE", level=Decimal(61)))
         await session.commit()
+        await watcher.book.sync(session)  # a rule check that stored the fill first must not silence it
 
     market.live = False  # a stored price must not set off an alert
     await watcher.tick(now)
@@ -482,3 +505,192 @@ async def test_config_survives_a_round_trip(sessions: async_sessionmaker[AsyncSe
         assert await load_config(session) == TelegramConfig(TOKEN, "dad_bot", {"7": "Asha"}, ["PRICE"], "7")
 
 
+
+
+# ------------------------------------------------ holes found by a review of the rules
+
+
+def _start(seconds: int = 1) -> datetime:
+    return datetime.combine(TODAY, time(0), IST) + timedelta(seconds=seconds)
+
+
+def _resting(side: str, lots: int = 1, contract: str = CE, at: datetime | None = None) -> BrokerOrderRecordSchema:
+    return BrokerOrderRecordSchema(
+        order_id="r", order_status="PENDING", transaction_type=side, exchange_segment="NSE_FNO", security_id="1",
+        contract_id=contract, quantity=lots * LOT, create_time=f"{at or _start():%Y-%m-%d %H:%M:%S}",
+    )
+
+
+async def test_an_exit_never_waits_for_telegram(desk: Desk, tmp_path: Path, phone: FakeTelegram) -> None:  # noqa: F811
+    await _with_rules(desk, tmp_path, phone, approval_over_lots=0)
+    await save_config(desk.session, TelegramConfig(TOKEN, "dad_bot", {"7": "Asha"}, [], "7"))
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def hang(request: httpx.Request) -> httpx.Response:
+        asked.set()
+        await answer.wait()
+        return phone(request)
+
+    telegram = desk.guard.discipline.approvals._notifier.telegram  # type: ignore[union-attr]
+    telegram._client = httpx.AsyncClient(transport=httpx.MockTransport(hang))
+    desk.dhan.hold(PE, LOT)
+    async with async_sessionmaker(desk.session.bind, expire_on_commit=False)() as other:
+        entry = asyncio.create_task(desk.send([leg(CE, "BUY")]))
+        await asyncio.wait_for(asked.wait(), 5)
+        out = BatchOrderRequest(trading_mode="DHAN_LIVE", action="SQUARE_OFF_ALL", legs=[leg(PE, "SELL")])
+        await asyncio.wait_for(desk.broker.execute_orders(other, out, uuid.uuid4()), 5)
+        assert [p["transactionType"] for p in desk.dhan.posted] == ["SELL"] and not entry.done()
+    answer.set()
+    with pytest.raises(DisciplineError, match="waiting for Asha"):
+        await entry
+
+
+async def test_the_kill_switch_stops_an_entry_that_was_being_checked(
+    desk: Desk, tmp_path: Path, phone: FakeTelegram, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    await _with_rules(desk, tmp_path, phone, max_trades_per_day=5)
+
+    async def pressed_meanwhile(*_: Any, **__: Any) -> None:
+        desk.guard.daily_kill_switch_active = True
+
+    monkeypatch.setattr(desk.guard.discipline, "check", pressed_meanwhile)
+    with pytest.raises(KillSwitchEngagedError):
+        await desk.send([leg(CE, "BUY")])
+    assert desk.dhan.posted == []
+
+
+async def test_cover_needs_no_approval_and_splitting_does_not_avoid_it(
+    desk: Desk, tmp_path: Path, phone: FakeTelegram  # noqa: F811
+) -> None:
+    broker = await _with_rules(desk, tmp_path, phone, approval_over_lots=1)
+    with pytest.raises(DisciplineError, match="nobody is set up"):
+        await desk.send([leg(CE, "BUY") for _ in range(2)])
+    broker.orders = [_resting("BUY")]
+    with pytest.raises(DisciplineError, match="nobody is set up"):
+        await desk.send([leg(CE, "BUY")])
+    broker.orders, broker.today = [], [_record("a", "BUY", 100, _start())]
+    with pytest.raises(DisciplineError, match="nobody is set up"):
+        await desk.send([leg(CE, "BUY")])
+    assert desk.dhan.posted == []
+    broker.today.append(_record("b", "SELL", 100, _start(2), tradedQuantity=6 * LOT))  # now short 5
+    await desk.send([leg(CE, "BUY", 5)])
+    assert desk.dhan.posted[-1]["quantity"] == 5 * LOT
+
+
+async def test_an_order_can_only_be_changed_to_a_smaller_size(desk: Desk) -> None:  # noqa: F811
+    desk.dhan.fill = lambda body: {"orderStatus": "PENDING", "filledQty": 0}
+    await desk.send([leg(CE, "SELL", 2)])
+    with pytest.raises(DhanBrokerError, match="only be made smaller"):
+        await desk.broker.modify_order("LIVE", "O1", Decimal(100), 3 * LOT)
+    await desk.broker.modify_order("LIVE", "O1", Decimal(100), LOT)
+    await desk.broker.modify_order("LIVE", "O1", Decimal(101))
+
+
+def test_waiting_entries_count_as_trades_and_waiting_exits_do_not() -> None:
+    rules = DisciplineRules(enabled=True, max_trades_per_day=1)
+    at = datetime(2026, 12, 21, 11, tzinfo=IST)
+    new = NewTrade(at, "NIFTY", 1, ((PE, "BUY", LOT),))
+    entry = Waiting(CE, "SELL", LOT, at - timedelta(hours=1))
+    assert broken_rules(rules, [], new, [entry]) and not broken_rules(rules, [], new)
+    yesterday = build_trades([Fill(CE, "BUY", LOT, 100, at - timedelta(days=1), 0.0)], {}, at)
+    assert not broken_rules(rules, yesterday, new, [entry])
+
+
+async def test_waiting_sells_use_up_cover(desk: Desk, tmp_path: Path, phone: FakeTelegram) -> None:  # noqa: F811
+    broker = await _with_rules(desk, tmp_path, phone, no_uncovered_sells=True)
+    broker.orders, broker.today = [_resting("SELL")], [_record("a", "BUY", 100, _start())]
+    with pytest.raises(DisciplineError, match="without buying cover"):  # the one held is spoken for
+        await desk.send([leg(CE, "SELL")])
+    broker.orders = [_resting("BUY")]
+    with pytest.raises(DisciplineError, match="without buying cover"):  # the waiting buy may never fill
+        await desk.send([leg(CE, "SELL", 2)])
+
+
+async def test_several_indices_in_one_order_are_several_trades(
+    desk: Desk, tmp_path: Path, phone: FakeTelegram  # noqa: F811
+) -> None:
+    await _with_rules(desk, tmp_path, phone, max_trades_per_day=1)
+    guard = desk.guard.discipline
+    both = [leg(CE, "BUY"), leg(CE.replace("NIFTY", "BANKNIFTY"), "BUY")]
+    with pytest.raises(DisciplineError, match="already opened 1 trade"):
+        await guard.check(  # type: ignore[union-attr]
+            desk.session, BatchOrderRequest(trading_mode="DHAN_LIVE", action="OPEN_LEGS", legs=both), live=True
+        )
+
+
+@pytest.mark.parametrize(
+    "rule", [{"stop_after_loss_inr": 1000}, {"max_losses_per_day": 1}, {"pause_after_loss_min": 375}]
+)
+async def test_keeping_one_lot_does_not_hide_a_loss(
+    desk: Desk, tmp_path: Path, phone: FakeTelegram, rule: dict[str, Any]  # noqa: F811
+) -> None:
+    broker = await _with_rules(desk, tmp_path, phone, **rule)
+    just_now = datetime.now(IST).replace(microsecond=0)
+    broker.today = [
+        _record("a", "BUY", 100, _start(), tradedQuantity=10 * LOT),
+        _record("b", "SELL", 50, max(just_now, _start(2)), tradedQuantity=9 * LOT),
+    ]
+    with pytest.raises(DisciplineError):
+        await desk.send([leg(PE, "BUY")])
+
+
+async def test_trades_dhan_does_not_name_stop_entries(desk: Desk, tmp_path: Path, phone: FakeTelegram) -> None:  # noqa: F811
+    broker = await _with_rules(desk, tmp_path, phone, max_losses_per_day=1)
+    blank = {"drvExpiryDate": None, "drvOptionType": None, "drvStrikePrice": 0.0}
+    broker.today = [_record("a", "BUY", 100, _start(), **blank)]
+    with pytest.raises(DisciplineError, match="could not be identified"):
+        await desk.send([leg(CE, "BUY")])
+
+
+async def test_a_short_first_sync_still_reads_ninety_days(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    broker = FakeBroker()
+    async with sessions() as session:
+        await TradeBook(broker, tmp_path).sync(session, 30)  # type: ignore[arg-type]
+    assert min(a[0] for a in broker.asked) == TODAY - timedelta(days=90)
+
+
+def test_the_approver_is_told_before_being_removed(client: TestClient, phone: FakeTelegram) -> None:
+    url = "/api/v1/alerts"
+    client.post(f"{url}/telegram", json={"token": TOKEN})
+    phone.updates = [{"update_id": 1, "message": {"chat": {"id": 7, "first_name": "Asha"}}}]
+    client.post(f"{url}/telegram/people")
+    client.put(f"{url}/settings", json={"approver": "Asha"})
+    client.put("/api/v1/journal/rules", json={"enabled": True, "approval_over_lots": 1})
+    phone.down = True
+    assert client.delete(f"{url}/telegram").status_code == 400
+    assert client.get(f"{url}/settings").json()["approver"] == "Asha"
+    phone.down = False
+    assert client.delete(f"{url}/telegram").status_code == 200
+    assert "no longer approve" in phone.sent[-1]["text"] and str(phone.sent[-1]["chat_id"]) == "7"
+
+
+def test_day_summary_on_expiry_day_and_after_a_partial_exit() -> None:
+    day = date(2026, 12, 22)
+    contract = f"NSE_FNO:NIFTY:{day}:25000:CE"
+    before = datetime(2026, 12, 21, 10, tzinfo=IST)
+    evening = datetime(2026, 12, 22, 15, 40, tzinfo=IST)
+    buy = Fill(contract, "BUY", 10 * LOT, 200, before, 0.0)
+    text = day_summary(build_trades([buy], {}, evening), day, True)
+    assert text is not None and "1 held to expiry" in text
+    cut = Fill(contract, "SELL", 9 * LOT, 150, evening.replace(hour=11), 0.0)
+    text = day_summary(build_trades([buy, cut], {}, evening), day, True)
+    assert text is not None and f"-₹{50 * 9 * LOT:,}" in text
+
+
+async def test_each_press_of_the_kill_switch_is_reported_once(
+    sessions: async_sessionmaker[AsyncSession], notifier: Notifier, phone: FakeTelegram, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(main, "get_notifier", lambda: notifier)
+    async with sessions() as session:
+        await save_config(session, TelegramConfig(TOKEN, "dad_bot", {"7": "Asha"}, [], None))
+    for hour in (5, 5, 8):  # the second is a retry of the first
+        main._tell_kill_switch(
+            KillSwitchTriggerResponse(
+                kill_switch_active=True, cancelled_orders=0, exited_positions=0, fallback_exits=0, flat=True, environments=["LIVE"], reason="Manual",
+                triggered_at=datetime(2026, 12, 22, hour, tzinfo=UTC),
+            )
+        )
+    await notifier.drain()
+    assert len(phone.sent) == 2

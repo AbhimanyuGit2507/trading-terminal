@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from statistics import median
 
+from app.core.calendar import get_instrument_spec
 from app.core.contracts import parse_contract_id
 from app.schemas.domain import DisciplineRules
 from app.services.trades import OPENED_TOGETHER, Trade
@@ -29,6 +30,16 @@ class NewTrade:
     symbol: str
     lots: float
     legs: tuple[NewLeg, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Waiting:
+    """The part of an order that is at the exchange and has not filled."""
+
+    contract_id: str
+    side: str
+    quantity: int
+    at: datetime
 
 
 def stricter(field: str, a: object, b: object) -> object:
@@ -80,8 +91,41 @@ def _open_legs(trades: Iterable[Trade]) -> list[NewLeg]:
     ]
 
 
-def _only_covers(new: NewTrade, held: list[NewLeg]) -> bool:
+def _opening(waiting: Iterable[Waiting], held: list[NewLeg]) -> list[Waiting]:
+    """Waiting orders without the part that would only close something held."""
+    can_close: dict[tuple[str, str], int] = defaultdict(int)
+    for contract_id, side, quantity in held:
+        can_close[(contract_id, "SELL" if side == "BUY" else "BUY")] += quantity
+    result = []
+    for order in waiting:
+        key = (order.contract_id, order.side)
+        closing = min(order.quantity, can_close[key])
+        can_close[key] -= closing
+        if order.quantity > closing:
+            result.append(replace(order, quantity=order.quantity - closing))
+    return result
+
+
+def lots_after(history: list[Trade], waiting: Iterable[Waiting], new: NewTrade) -> float:
+    """The largest position in one contract once this fills, so splitting an order changes nothing."""
+    held = _open_legs(history)
+    total: dict[tuple[str, str], int] = defaultdict(int)
+    for contract_id, side, quantity in new.legs:
+        total[(contract_id, side)] += quantity
+    already = [*held, *((w.contract_id, w.side, w.quantity) for w in _opening(waiting, held))]
+    for contract_id, side, quantity in already:
+        if (contract_id, side) in total:
+            total[(contract_id, side)] += quantity
+    sizes = []
+    for (contract_id, _), quantity in total.items():
+        c = parse_contract_id(contract_id)
+        sizes.append(quantity / get_instrument_spec(c.symbol, c.expiry or new.at.date()).lot_size)
+    return max(sizes)
+
+
+def only_covers(history: list[Trade], waiting: Iterable[Waiting], new: NewTrade) -> bool:
     """True when every leg buys protection for something already sold and not covered."""
+    held = [*_open_legs(history), *((w.contract_id, w.side, w.quantity) for w in waiting)]
     bare = _uncovered(held)
     if not bare or any(side != "BUY" for _, side, _ in new.legs):
         return False
@@ -99,38 +143,55 @@ def _hhmm(value: str) -> time:
     return time.fromisoformat(value)
 
 
-def broken_rules(rules: DisciplineRules, history: list[Trade], new: NewTrade) -> list[str]:
+def _results(history: list[Trade], today: date) -> list[tuple[datetime, float]]:
+    """When each trade ended today and what it made. A trade still partly open counts once every
+    leg has been cut, so keeping one lot does not hide a loss and one side of a spread is not one."""
+    results = []
+    for t in history:
+        exits = t.exits_on(today)
+        if exits and (t.status == "CLOSED" or all(leg.exits for leg in t.legs)):
+            results.append((max(e.at for e in exits), sum(e.net for leg in t.legs for e in leg.exits)))
+    return sorted(results)
+
+
+def _opened(history: list[Trade], waiting: list[Waiting], today: date) -> list[tuple[str, datetime]]:
+    """Index and time of every trade opened today, including those still waiting to fill."""
+    opened = [(t.symbol, t.opened_at) for t in history if t.opened_at.date() == today]
+    for order in sorted(_opening(waiting, _open_legs(history)), key=lambda w: w.at):
+        symbol = parse_contract_id(order.contract_id).symbol
+        if not any(s == symbol and abs(order.at - at) <= OPENED_TOGETHER for s, at in opened):
+            opened.append((symbol, order.at))
+    return opened
+
+
+def broken_rules(
+    rules: DisciplineRules, history: list[Trade], new: NewTrade, waiting: Iterable[Waiting] = ()
+) -> list[str]:
     """Why this trade may not be opened, in words the trader can act on. Empty = go ahead."""
-    if not rules.enabled:
+    waiting = list(waiting)
+    if not rules.enabled or only_covers(history, waiting, new):
         return []
     today = new.at.date()
-    held = _open_legs(history)
-    if _only_covers(new, held):
-        return []
-    opened = [t for t in history if t.opened_at.date() == today]
-    closed = sorted(
-        (t for t in history if t.closed_at is not None and t.closed_at.date() == today),
-        key=lambda t: t.closed_at or new.at,
-    )
-    losses = [t for t in closed if t.net < 0]
+    opened = _opened(history, waiting, today)
+    results = _results(history, today)
+    losses = [at for at, net in results if net < 0]
     reasons: list[str] = []
 
     joins_last = any(
-        t.symbol == new.symbol and timedelta(0) <= new.at - t.opened_at <= OPENED_TOGETHER
-        for t in opened
+        symbol == new.symbol and timedelta(0) <= new.at - at <= OPENED_TOGETHER for symbol, at in opened
     )
     if rules.max_trades_per_day is not None and not joins_last and len(opened) >= rules.max_trades_per_day:
         reasons.append(f"you have already opened {len(opened)} trade{'s' * (len(opened) != 1)} today")
     if rules.max_losses_per_day is not None and len(losses) >= rules.max_losses_per_day:
         reasons.append(f"you have closed {len(losses)} losing trade{'s' * (len(losses) != 1)} today")
-    lost = -sum(t.net for t in closed)
+    lost = -sum(e.net for t in history for e in t.exits_on(today))
     if rules.stop_after_loss_inr is not None and lost >= rules.stop_after_loss_inr:
-        reasons.append(f"today's closed trades have lost ₹{lost:,.0f}")
-    if rules.pause_after_loss_min is not None and losses and losses[-1].closed_at is not None:
-        resume = losses[-1].closed_at + timedelta(minutes=rules.pause_after_loss_min)
-        if losses[-1].closed_at <= new.at < resume:
+        reasons.append(f"you have locked in a loss of ₹{lost:,.0f} today")
+    if rules.pause_after_loss_min is not None and losses:
+        resume = losses[-1] + timedelta(minutes=rules.pause_after_loss_min)
+        if losses[-1] <= new.at < resume:
             reasons.append(f"your last trade was a loss, so new trades wait until {resume:%H:%M}")
-    if rules.no_bigger_after_loss and closed and closed[-1].net < 0:
+    if rules.no_bigger_after_loss and results and results[-1][1] < 0:
         recent = [t.size for t in history if t.opened_at < new.at][-20:]
         if len(recent) >= _USUAL_SIZE_FROM and new.lots > median(recent):
             reasons.append(
@@ -143,6 +204,9 @@ def broken_rules(rules: DisciplineRules, history: list[Trade], new: NewTrade) ->
     if rules.no_expiry_day and any(parse_contract_id(c).expiry == today for c, _, _ in new.legs):
         reasons.append("you don't trade contracts on the day they expire")
     if rules.no_uncovered_sells:
+        # A waiting sell may fill at any time. A waiting buy may never fill, so it is not cover yet.
+        sold = [(w.contract_id, w.side, w.quantity) for w in waiting if w.side == "SELL"]
+        held = [*_open_legs(history), *sold]
         before, after = _uncovered(held), _uncovered([*held, *new.legs])
         if any(quantity > before.get(key, 0) for key, quantity in after.items()):
             reasons.append("it sells options without buying cover")
@@ -160,7 +224,7 @@ def _as_seen_at(trade: Trade, moment: datetime) -> Trade:
     legs = [
         leg
         if leg.closed_at is not None and leg.closed_at <= moment
-        else replace(leg, status="OPEN", closed_at=None, closed_quantity=0, exit_value=0.0)
+        else replace(leg, status="OPEN", closed_at=None, exits=[e for e in leg.exits if e.at <= moment])
         for leg in trade.legs
         if leg.opened_at <= moment
     ]

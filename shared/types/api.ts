@@ -2604,6 +2604,11 @@ export interface components {
             synced_at: string | null;
             /** Ignored Trades */
             ignored_trades: number;
+            /**
+             * Unreadable Trades
+             * @default 0
+             */
+            unreadable_trades: number;
             summary: components["schemas"]["JournalSummarySchema"];
             /** Habits */
             habits: components["schemas"]["JournalHabitSchema"][];

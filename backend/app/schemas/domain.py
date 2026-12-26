@@ -1125,6 +1125,7 @@ class JournalResponse(BaseModel):
     synced_from: date | None  # how far back Dhan's trades are stored
     synced_at: datetime | None
     ignored_trades: int  # shares and stock options, which this journal does not cover
+    unreadable_trades: int = 0  # index trades Dhan sent without saying which contract
     summary: JournalSummarySchema
     habits: list[JournalHabitSchema]
     time_of_day: list[JournalGroupSchema]

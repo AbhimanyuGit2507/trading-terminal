@@ -61,6 +61,7 @@ async def get_journal(
         synced_from=state.synced_from,
         synced_at=state.synced_at,
         ignored_trades=state.ignored if book == "LIVE" else 0,
+        unreadable_trades=state.unreadable if book == "LIVE" else 0,
         summary=journal.summarise(habits_for),
         habits=habits,
         time_of_day=journal.by_time_of_day(habits_for),

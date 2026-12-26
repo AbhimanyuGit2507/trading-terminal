@@ -10,7 +10,7 @@ import { formatInr } from "@/lib/format";
 const NUMBERS = [
   { key: "max_trades_per_day", label: "Most trades in a day", unit: "trades" },
   { key: "max_losses_per_day", label: "Stop after losing trades", unit: "losses" },
-  { key: "stop_after_loss_inr", label: "Stop after losing", unit: "₹ in closed trades" },
+  { key: "stop_after_loss_inr", label: "Stop after losing", unit: "₹ locked in today" },
   { key: "pause_after_loss_min", label: "Wait after a loss", unit: "minutes" },
   { key: "approval_over_lots", label: "Ask a second person above", unit: "lots (Live only)" },
 ] as const;

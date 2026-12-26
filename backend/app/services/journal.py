@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from statistics import median
 
 from app.schemas.domain import (
@@ -223,14 +223,16 @@ def by_time_of_day(trades: list[Trade]) -> list[JournalGroupSchema]:
 
 
 def by_day(trades: list[Trade]) -> list[JournalDaySchema]:
-    days: dict[object, list[Trade]] = defaultdict(list)
+    """Finished trades, with each part counted on the day it was closed."""
+    net: dict[date, float] = defaultdict(float)
+    count: dict[date, int] = defaultdict(int)
     for t in trades:
-        if t.closed_at is not None:
-            days[t.closed_at.date()].append(t)
-    return [
-        JournalDaySchema(day=day, trades=len(group), net=round(sum(t.net for t in group), 2))  # type: ignore[arg-type]
-        for day, group in sorted(days.items(), key=lambda kv: str(kv[0]))
-    ]
+        if t.status != "CLOSED":
+            continue
+        for day in {e.at.date() for leg in t.legs for e in leg.exits}:
+            net[day] += sum(e.net for e in t.exits_on(day))
+            count[day] += 1
+    return [JournalDaySchema(day=day, trades=count[day], net=round(net[day], 2)) for day in sorted(net)]
 
 
 def replay_rules(rules: DisciplineRules, trades: list[Trade]) -> RuleReplaySchema:
