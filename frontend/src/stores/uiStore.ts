@@ -104,7 +104,7 @@ export interface UiState {
 
 export const useUiStore = create<UiState>((set) => ({
   theme: "dark",
-  navMode: "home",
+  navMode: "builder",
   chartsSubTab: "rolling_straddle",
   atmBasis: "spot",
   optionChainHidden: false,

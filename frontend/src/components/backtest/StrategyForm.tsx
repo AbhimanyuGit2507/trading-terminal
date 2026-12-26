@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Play, Plus, Trash2 } from "lucide-react";
+import { Play, Plus, Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { BUTTON, CARD, Choice, FIELD, NumberBox, Problem, QUIET_BUTTON, TH } from "@/components/ui/panel";
 import type { BacktestLegRule, BacktestRunRequest, BreakoutRule, IndexSymbol } from "@/lib/api/types";
@@ -46,12 +46,28 @@ function Check({ label, hint, checked, onChange }: { label: string; hint: string
   );
 }
 
+const VIEWS = [
+  { value: "ALL", label: "All settings" },
+  { value: "SIMPLE", label: "Simple view" },
+] as const;
+type View = (typeof VIEWS)[number]["value"];
+const VIEW_KEY = "tradefastly_backtest_view";
+
+function savedView(): View {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === "SIMPLE" ? "SIMPLE" : "ALL";
+  } catch {
+    return "ALL";
+  }
+}
+
 export function StrategyForm({ stored, running, error, onTest }: { stored: string; running: boolean; error: string | null; onTest: () => void }) {
   const request = useLabStore((s) => s.request);
   const patch = useLabStore((s) => s.patch);
   const setDates = useLabStore((s) => s.setDates);
   const open = useLabStore((s) => s.open);
-  const [more, setMore] = useState(false);
+  const [view, setView] = useState<View>(savedView);
+  const more = view === "ALL";
   const { breakout } = request;
   const problem = requestProblem(request);
   const hidden = hiddenSettings(request);
@@ -76,8 +92,25 @@ export function StrategyForm({ stored, running, error, onTest }: { stored: strin
       className={`${CARD} space-y-4`}
     >
       <div>
-        <h1 className="text-sm font-bold text-slate-100">Test a strategy on past prices</h1>
-        <p className="mt-0.5 text-xs text-slate-400">Pick one to start from, change what you like, then press Test.</p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h1 className="text-sm font-bold text-slate-100">Options Backtester</h1>
+            <p className="mt-0.5 text-xs text-slate-400">Start from a ready strategy or set your own rules.</p>
+          </div>
+          <Choice
+            label="Settings shown"
+            options={VIEWS}
+            value={view}
+            onChange={(next) => {
+              setView(next);
+              try {
+                window.localStorage.setItem(VIEW_KEY, next);
+              } catch {
+                // It still switches, it just isn't remembered.
+              }
+            }}
+          />
+        </div>
         <div className="mt-2 flex gap-2 overflow-x-auto pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible sm:pb-0 lg:grid-cols-4">
           {READY_STRATEGIES.map((r) => (
             <button
@@ -94,7 +127,7 @@ export function StrategyForm({ stored, running, error, onTest }: { stored: strin
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 border-t border-slate-800 pt-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 border-t border-slate-800 pt-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
         <Labelled label="Index">
           <select value={request.symbol} onChange={(e) => patch({ symbol: e.target.value as IndexSymbol })} className={INPUT}>
             {["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"].map((s) => (
@@ -108,10 +141,10 @@ export function StrategyForm({ stored, running, error, onTest }: { stored: strin
         <Labelled label="To">
           <input type="date" value={request.to_date} onChange={(e) => setDates(request.from_date, e.target.value, true)} className={INPUT} />
         </Labelled>
-        <Labelled label="Stop for the day at a loss of ₹">
+        <Labelled label="Overall SL ₹">
           <NumberBox min={1} placeholder="Off" value={request.overall_sl_inr} onChange={(v) => patch({ overall_sl_inr: v || null })} className={INPUT} />
         </Labelled>
-        <Labelled label="Stop for the day at a profit of ₹">
+        <Labelled label="Overall target ₹">
           <NumberBox min={1} placeholder="Off" value={request.overall_target_inr} onChange={(v) => patch({ overall_target_inr: v || null })} className={INPUT} />
         </Labelled>
         <p className="col-span-full text-[11px] text-slate-400">Prices stored here: {stored}</p>
@@ -122,7 +155,7 @@ export function StrategyForm({ stored, running, error, onTest }: { stored: strin
           <span className="text-xs font-bold text-slate-100">When to enter</span>
           <Choice label="When to enter" options={ENTRY_KINDS} value={breakout?.watch ?? "TIME"} onChange={chooseEntry} />
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
           <Labelled label={breakout ? "Start watching" : "Enter at"}>
             <input type="time" value={request.entry_time} onChange={(e) => patch({ entry_time: e.target.value })} className={INPUT} />
           </Labelled>
@@ -172,14 +205,17 @@ export function StrategyForm({ stored, running, error, onTest }: { stored: strin
 
       <Legs request={request} more={more} setLeg={setLeg} patch={patch} />
 
-      <div className="border-t border-slate-800 pt-3">
-        <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-100">
-          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${more ? "" : "-rotate-90"}`} />
-          More settings
-          {hidden > 0 && <span className="rounded bg-blue-600/30 px-1.5 py-0.5 text-[11px] text-blue-200">{hidden} in use</span>}
-        </button>
-        {more && <MoreSettings request={request} patch={patch} />}
-      </div>
+      {more && (
+        <div className="border-t border-slate-800 pt-3">
+          <h2 className="text-xs font-bold text-slate-100">Expiry, filters and costs</h2>
+          <MoreSettings request={request} patch={patch} />
+        </div>
+      )}
+      {!more && hidden > 0 && (
+        <p className="border-t border-slate-800 pt-3 text-xs text-amber-200">
+          {hidden} {hidden === 1 ? "setting" : "settings"} not shown here {hidden === 1 ? "is" : "are"} in use. Choose All settings to see {hidden === 1 ? "it" : "them"}.
+        </p>
+      )}
 
       <div className="flex flex-wrap items-end justify-between gap-3 border-t border-slate-800 pt-3">
         <div className="min-w-0 flex-1 basis-80">
@@ -189,7 +225,7 @@ export function StrategyForm({ stored, running, error, onTest }: { stored: strin
         </div>
         <button type="submit" disabled={running || problem !== null} className={`${BUTTON} w-full bg-blue-600 hover:bg-blue-500 sm:w-auto sm:px-6`}>
           <Play className="h-3.5 w-3.5" />
-          {running ? "Testing…" : "Test this strategy"}
+          {running ? "Running backtest…" : "Start backtest"}
         </button>
       </div>
     </form>
@@ -222,10 +258,10 @@ function Legs({
   return (
     <div className="border-t border-slate-800 pt-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-bold text-slate-100">What to trade</h2>
+        <h2 className="text-xs font-bold text-slate-100">Legs</h2>
         <button type="button" onClick={() => patch({ legs: [...request.legs, newLeg("CE", "SELL")] })} className={QUIET_BUTTON}>
           <Plus className="h-3.5 w-3.5" />
-          Add option
+          Add leg
         </button>
       </div>
       <div className="mt-2 overflow-x-auto">
@@ -237,15 +273,15 @@ function Legs({
               <th className={TH}>Type</th>
               <th className={TH}>Lots</th>
               <th className={TH}>Strike</th>
-              <th className={TH}>Stop %</th>
+              <th className={TH}>SL %</th>
               <th className={TH}>Target %</th>
               {more && (
                 <>
-                  <th className={TH}>Trailing stop %</th>
+                  <th className={TH}>Trail SL %</th>
                   <th className={TH} title="Enter only after the premium has moved this much. 10 = up 10%, -10 = down 10%.">
-                    Wait for move %
+                    Wait &amp; trade %
                   </th>
-                  <th className={TH}>After a stop</th>
+                  <th className={TH}>Re-entry after SL</th>
                 </>
               )}
               <th />
@@ -290,10 +326,10 @@ function Legs({
                       }}
                       className={FIELD}
                     >
-                      <option value="ATM_OFFSET">Strikes from ATM</option>
-                      <option value="PREMIUM">Premium near ₹</option>
-                      <option value="DELTA">Delta near</option>
-                      <option value="STRADDLE_WIDTH">Straddle premiums away</option>
+                      <option value="ATM_OFFSET">ATM ± strikes</option>
+                      <option value="PREMIUM">Closest premium ₹</option>
+                      <option value="DELTA">Closest delta</option>
+                      <option value="STRADDLE_WIDTH">Straddle width</option>
                     </select>
                     {leg.strike_selection === "ATM_OFFSET" ? (
                       <NumberBox aria-label="Strikes above or below ATM" step={1} value={leg.strike_offset} onChange={(v) => setLeg(idx, { strike_offset: Math.trunc(v ?? 0) })} className={`${FIELD} w-16`} />
@@ -310,20 +346,20 @@ function Legs({
                   </div>
                   <span className="text-[11px] text-slate-400">{strikeText(leg)}</span>
                 </Cell>
-                <Cell label="Stop %">
-                  <NumberBox aria-label="Stop %" min={1} max={500} placeholder="None" value={leg.stop_loss_pct} onChange={(v) => setLeg(idx, { stop_loss_pct: v || null })} className={num} />
+                <Cell label="SL %">
+                  <NumberBox aria-label="SL %" min={1} max={500} placeholder="None" value={leg.stop_loss_pct} onChange={(v) => setLeg(idx, { stop_loss_pct: v || null })} className={num} />
                 </Cell>
                 <Cell label="Target %">
                   <NumberBox aria-label="Target %" min={1} max={500} placeholder="None" value={leg.target_pct} onChange={(v) => setLeg(idx, { target_pct: v || null })} className={num} />
                 </Cell>
                 {more && (
                   <>
-                    <Cell label="Trailing stop %">
-                      <NumberBox aria-label="Trailing stop %" min={1} max={500} placeholder="None" value={leg.trail_sl_pct} onChange={(v) => setLeg(idx, { trail_sl_pct: v || null })} className={num} />
+                    <Cell label="Trail SL %">
+                      <NumberBox aria-label="Trail SL %" min={1} max={500} placeholder="None" value={leg.trail_sl_pct} onChange={(v) => setLeg(idx, { trail_sl_pct: v || null })} className={num} />
                     </Cell>
-                    <Cell label="Wait for move %">
+                    <Cell label="Wait & trade %">
                       <NumberBox
-                        aria-label="Wait for move %"
+                        aria-label="Wait & trade %"
                         min={-90}
                         max={500}
                         placeholder="None"
@@ -334,21 +370,21 @@ function Legs({
                         className={num}
                       />
                     </Cell>
-                    <Cell label="After a stop">
+                    <Cell label="Re-entry after SL">
                       <div className="flex gap-1">
                         <select
-                          aria-label="After a stop"
+                          aria-label="Re-entry after SL"
                           value={leg.reentry}
                           disabled={!leg.stop_loss_pct && !leg.trail_sl_pct}
                           onChange={(e) => setLeg(idx, { reentry: e.target.value as BacktestLegRule["reentry"] })}
                           className={FIELD}
                         >
-                          <option value="NONE">Stay out</option>
-                          <option value="COST">Enter again at the entry price</option>
-                          <option value="ASAP">Enter again at once, new strike</option>
+                          <option value="NONE">None</option>
+                          <option value="COST">At cost</option>
+                          <option value="ASAP">ASAP, new strike</option>
                         </select>
                         {leg.reentry !== "NONE" && (
-                          <NumberBox aria-label="Times to enter again, at most" min={1} max={10} value={leg.max_reentries} onChange={(v) => setLeg(idx, { max_reentries: Math.min(10, Math.max(1, Math.trunc(v ?? 1))) })} className={`${FIELD} w-14`} />
+                          <NumberBox aria-label="Maximum re-entries" min={1} max={10} value={leg.max_reentries} onChange={(v) => setLeg(idx, { max_reentries: Math.min(10, Math.max(1, Math.trunc(v ?? 1))) })} className={`${FIELD} w-14`} />
                         )}
                       </div>
                     </Cell>
@@ -357,7 +393,7 @@ function Legs({
                 <td className="ml-auto self-end px-1 py-1 text-right sm:px-2">
                   <button
                     type="button"
-                    aria-label="Remove this option"
+                    aria-label="Remove this leg"
                     disabled={request.legs.length <= 1}
                     onClick={() => patch({ legs: request.legs.filter((_, i) => i !== idx) })}
                     className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400 disabled:opacity-30"
@@ -386,12 +422,12 @@ function MoreSettings({ request, patch }: { request: BacktestRunRequest; patch: 
     });
   return (
     <div className="mt-3 space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <Labelled label="Hold the trade">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
+        <Labelled label="Strategy type">
           <select value={request.strategy_type} onChange={(e) => patch({ strategy_type: e.target.value as BacktestRunRequest["strategy_type"] })} className={INPUT}>
-            <option value="intraday">Same day only</option>
-            <option value="btst">Until the next day</option>
-            <option value="positional">Until expiry</option>
+            <option value="intraday">Intraday</option>
+            <option value="btst">BTST</option>
+            <option value="positional">Positional</option>
           </select>
         </Labelled>
         <Labelled label="Expiry">
@@ -401,7 +437,7 @@ function MoreSettings({ request, patch }: { request: BacktestRunRequest; patch: 
             <option value="MONTHLY">Monthly</option>
           </select>
         </Labelled>
-        <Labelled label="Trading days before expiry" hint="0 is expiry day">
+        <Labelled label="Days to expiry" hint="0 is expiry day">
           <input
             type="text"
             placeholder="Any, or 0, 1, 2"
@@ -414,7 +450,7 @@ function MoreSettings({ request, patch }: { request: BacktestRunRequest; patch: 
             className={INPUT}
           />
         </Labelled>
-        <Labelled label="Worse fills %" hint="Added to every price paid">
+        <Labelled label="Slippage %" hint="On every entry and exit">
           <NumberBox min={0} max={10} step={0.1} value={request.slippage_pct} onChange={(v) => patch({ slippage_pct: Math.max(0, v ?? 0) })} className={INPUT} />
         </Labelled>
         <Labelled label="Lock profit once it reaches ₹">
@@ -464,9 +500,9 @@ function MoreSettings({ request, patch }: { request: BacktestRunRequest; patch: 
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Check label="Expiry days only" hint="Trade only on the day the option expires" checked={request.expiry_only} onChange={(on) => patch({ expiry_only: on })} />
-        <Check label="Move stops to cost" hint="When one leg is stopped, the others can no longer lose" checked={request.move_sl_to_cost} onChange={(on) => patch({ move_sl_to_cost: on })} />
-        <Check label="Take off charges" hint="Brokerage, taxes and exchange fees" checked={request.include_charges} onChange={(on) => patch({ include_charges: on })} />
-        <Check label="Use estimated prices" hint="Fills gaps in the stored prices. Only a rough guide." checked={request.allow_modelled} onChange={(on) => patch({ allow_modelled: on })} />
+        <Check label="Move SL to cost" hint="When one leg is stopped, the others can no longer lose" checked={request.move_sl_to_cost} onChange={(on) => patch({ move_sl_to_cost: on })} />
+        <Check label="Include charges" hint="Brokerage, taxes and exchange fees" checked={request.include_charges} onChange={(on) => patch({ include_charges: on })} />
+        <Check label="Allow estimated prices" hint="Fills gaps in the stored prices. Only a rough guide." checked={request.allow_modelled} onChange={(on) => patch({ allow_modelled: on })} />
       </div>
     </div>
   );

@@ -297,7 +297,7 @@ function Together({ chosen }: { chosen: StrategyRule[] }) {
                   <th className={TH}>Strategy</th>
                   <th className={`${TH} text-right`}>Trades</th>
                   <th className={`${TH} text-right`}>Result</th>
-                  <th className={`${TH} text-right`}>Worst fall</th>
+                  <th className={`${TH} text-right`}>Max drawdown</th>
                 </tr>
               </thead>
               <tbody className="text-slate-300">

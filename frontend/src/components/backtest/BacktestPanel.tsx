@@ -69,7 +69,7 @@ export function BacktestPanel() {
 
   const changed = tested !== null && tested !== request;
   return (
-    <div className="mx-auto max-w-6xl space-y-3">
+    <div className="mx-auto max-w-[1720px] space-y-3">
       <StrategyForm stored={stored} running={running} error={error} onTest={() => void test()} />
       {result && tested && (
         <>
