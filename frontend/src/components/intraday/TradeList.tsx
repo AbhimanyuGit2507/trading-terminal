@@ -169,7 +169,7 @@ function OpenTrade({ trade }: { trade: IntradayTrade }) {
               type="button"
               className={QUIET_BUTTON}
               disabled={busy}
-              onClick={() => void run(() => closeIntradayTrade(trade.id, half))}
+              onClick={() => void run(() => closeIntradayTrade(trade.id, { lots: half, out_of: trade.open_lots }))}
             >
               Close {half} of {trade.open_lots}
             </button>

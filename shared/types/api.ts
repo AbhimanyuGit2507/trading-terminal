@@ -3031,6 +3031,8 @@ export interface components {
         IntradayCloseRequest: {
             /** Lots */
             lots?: number | null;
+            /** Out Of */
+            out_of?: number | null;
         };
         /** IntradayMtmPoint */
         IntradayMtmPoint: {

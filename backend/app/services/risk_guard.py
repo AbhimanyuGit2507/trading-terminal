@@ -92,6 +92,9 @@ def _freeze_qty_guess(trading_symbol: str) -> int:
     return get_instrument_spec(symbol).freeze_qty if symbol else 600
 
 
+NOT_LOADED = "the saved settings could not be read yet. It is tried again every few seconds."
+
+
 def _lot_size_guess(trading_symbol: str) -> int:
     symbol = _symbol_guess(trading_symbol)
     return get_instrument_spec(symbol).lot_size if symbol else 1
@@ -188,6 +191,9 @@ class RiskGuardService:
             if row.active_execution_mode == "DHAN_LIVE":
                 row.active_execution_mode = "PAPER_LIVE"
                 await session.commit()
+            # Pressed, or the loss limit reached, before the saved state could be read: that still counts.
+            meant = not self.loaded and self.kill_switch_engaged_at is not None and self.daily_kill_switch_active
+            stop = (self.kill_switch_reason, self.kill_switch_engaged_at, self.exit_incomplete)
             self.active_execution_mode = row.active_execution_mode  # type: ignore[assignment]
             self.daily_kill_switch_active = bool(row.daily_kill_switch_active)
             self.kill_switch_reason = row.kill_switch_reason
@@ -199,6 +205,11 @@ class RiskGuardService:
             self.max_daily_trades = int(row.max_daily_trades)
             self.product_type = row.product_type  # type: ignore[assignment]
             self.limit_buffer_ticks = int(row.limit_buffer_ticks)
+            self.loaded = True
+            if meant:
+                self.daily_kill_switch_active = True
+                self.kill_switch_reason, self.kill_switch_engaged_at, self.exit_incomplete = stop
+                row = await self._sync_row(session)
         self.loaded = True
         return row
 
@@ -209,10 +220,13 @@ class RiskGuardService:
                 self.kill_switch_engaged_at, self.exit_incomplete,
             )
             await self.load_or_init(session)
-            (
-                self.active_execution_mode, self.daily_kill_switch_active, self.kill_switch_reason,
-                self.kill_switch_engaged_at, self.exit_incomplete,
-            ) = now
+            if now[2] == NOT_LOADED:  # that is over now, and nobody pressed anything
+                self.active_execution_mode = now[0]
+            else:
+                (
+                    self.active_execution_mode, self.daily_kill_switch_active, self.kill_switch_reason,
+                    self.kill_switch_engaged_at, self.exit_incomplete,
+                ) = now
         row = await session.get(RiskConfigModel, self._row_id)
         if row is None:
             row = await self.load_or_init(session)

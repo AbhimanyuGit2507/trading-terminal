@@ -260,7 +260,7 @@ async def test_a_start_without_the_database_is_made_up_for(desk: Desk, monkeypat
     desk.guard.daily_max_loss_inr = 7000.0
     await desk.guard._sync_row(desk.session)
     fresh = RiskGuardService(desk.guard._tokens, desk.guard._market, desk.guard._margin)
-    fresh.daily_kill_switch_active, fresh.kill_switch_reason = True, main._NOT_LOADED
+    fresh.daily_kill_switch_active, fresh.kill_switch_reason = True, main.NOT_LOADED
     tries: list[int] = []
 
     async def load() -> bool:

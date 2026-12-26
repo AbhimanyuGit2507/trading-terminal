@@ -102,5 +102,6 @@ async def close_intraday_trade(
     desk: IntradayDesk = Depends(get_intraday_desk),
 ) -> IntradayTradeSchema:
     with _explained():
-        await desk.close(trade_id, "Closed by you", lots=req.lots if req is not None else None)
+        req = req or IntradayCloseRequest()
+        await desk.close(trade_id, "Closed by you", lots=req.lots, out_of=req.out_of)
         return await desk.show(session, trade_id)

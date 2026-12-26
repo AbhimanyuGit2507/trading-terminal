@@ -7906,6 +7906,18 @@
               }
             ],
             "title": "Lots"
+          },
+          "out_of": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Out Of"
           }
         },
         "type": "object",

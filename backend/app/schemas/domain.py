@@ -1524,6 +1524,7 @@ class IntradayTradeUpdate(BaseModel):
 
 class IntradayCloseRequest(BaseModel):
     lots: int | None = Field(default=None, ge=1)  # empty: everything
+    out_of: int | None = Field(default=None, ge=1)  # the open lots on the screen, so a part is not closed twice
 
 
 class IntradayTradeSchema(BaseModel):

@@ -77,7 +77,7 @@ from app.services.parquet_persistence import (
     save_parquet_dir_to_db,
 )
 from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
-from app.services.risk_guard import RiskGuardService, is_market_hours_ist
+from app.services.risk_guard import NOT_LOADED, RiskGuardService, is_market_hours_ist
 from app.services.stay_connected import stay_connected_loop
 
 configure_logging()
@@ -241,7 +241,7 @@ async def _timed_exit_loop() -> None:
     while True:
         await asyncio.sleep(1.0 if desk.watching_prices else 5.0)
         try:
-            await desk.tick()
+            await desk.look_round()
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - this loop must keep running
@@ -267,15 +267,13 @@ async def _nse_daily_prices_loop() -> None:
         await asyncio.sleep(1200.0)
 
 
-_NOT_LOADED = "the saved settings could not be read yet. It is tried again every few seconds."
-
-
 async def _load_state() -> bool:
     """The Dhan login, the user's limits and the market hours."""
     try:
         async with asyncio.timeout(30.0), AsyncSessionLocal() as session:
             await get_token_manager().load_on_startup(session)
-            await get_risk_guard().load_or_init(session)
+            if not get_risk_guard().loaded:
+                await get_risk_guard().load_or_init(session)
             await get_market_schedule().load_from_db(session)
     except (OSError, SQLAlchemyError) as exc:
         logger.warning("The saved state could not be read: %s", exc.__class__.__name__)
@@ -286,18 +284,15 @@ async def _load_state() -> bool:
 async def _load_state_later() -> None:
     """Without the saved state there is no loss limit, so a failed start must not stay that way."""
     guard = get_risk_guard()
-    while not guard.loaded:
+    whole = False
+    while not whole:
         await asyncio.sleep(5.0)
-        pressed = guard.kill_switch_reason != _NOT_LOADED and guard.daily_kill_switch_active
-        why, since = guard.kill_switch_reason, guard.kill_switch_engaged_at
-        if not await _load_state():
-            continue
-        if pressed:  # the user, or the loss limit, meant it
-            guard.daily_kill_switch_active, guard.kill_switch_reason, guard.kill_switch_engaged_at = True, why, since
-        elif guard.kill_switch_reason == _NOT_LOADED:
-            guard.daily_kill_switch_active, guard.kill_switch_reason = False, None
-        guard.breaker_error = None
-        await get_token_manager().announce()
+        whole = await _load_state()
+        if guard.loaded:  # what the user pressed meanwhile was kept
+            if guard.kill_switch_reason == NOT_LOADED:
+                guard.daily_kill_switch_active, guard.kill_switch_reason = False, None
+            guard.breaker_error = None
+    await get_token_manager().announce()
 
 
 @asynccontextmanager
@@ -315,9 +310,10 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         Path(settings.parquet_data_dir).mkdir(parents=True, exist_ok=True)
         Path(settings.scrip_master_cache_path).parent.mkdir(parents=True, exist_ok=True)
         if not await _load_state() and settings.environment == "production":
-            risk_guard.daily_kill_switch_active = True
-            risk_guard.kill_switch_reason = _NOT_LOADED
-            risk_guard.breaker_error = f"Loss limit is NOT being watched: {_NOT_LOADED}"
+            if not risk_guard.loaded:
+                risk_guard.daily_kill_switch_active = True
+                risk_guard.kill_switch_reason = NOT_LOADED
+                risk_guard.breaker_error = f"Loss limit is NOT being watched: {NOT_LOADED}"
             automation_tasks.append(asyncio.create_task(_load_state_later()))
         await get_account_hub().load()
         get_account_hub().start(_watch_losses)

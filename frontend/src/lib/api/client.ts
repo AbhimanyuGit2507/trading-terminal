@@ -766,6 +766,6 @@ export function changeIntradayTrade(
   return apiFetch(`/api/v1/intraday/trades/${id}`, { method: "PATCH", body: JSON.stringify(req) });
 }
 
-export function closeIntradayTrade(id: string, lots?: number): Promise<IntradayTrade> {
-  return apiFetch(`/api/v1/intraday/trades/${id}/close`, { method: "POST", body: JSON.stringify({ lots: lots ?? null }) });
+export function closeIntradayTrade(id: string, part?: { lots: number; out_of: number }): Promise<IntradayTrade> {
+  return apiFetch(`/api/v1/intraday/trades/${id}/close`, { method: "POST", body: JSON.stringify(part ?? {}) });
 }
