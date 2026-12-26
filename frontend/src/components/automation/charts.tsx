@@ -1,6 +1,6 @@
 "use client";
 
-import * as echarts from "echarts";
+import * as echarts from "@/lib/echarts";
 import { useEffect, useRef } from "react";
 import type { CondorTestResponse, SellCheck } from "@/lib/api/types";
 import { formatInr } from "@/lib/format";

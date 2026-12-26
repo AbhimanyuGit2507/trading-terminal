@@ -623,6 +623,9 @@ class DhanRollingOptionIngestor:
 
         bars_written = files_written = iv_backfilled = requests_made = skipped = 0
 
+        # Every save rewrites the whole month's file, so bars are saved in big batches, not day by day.
+        pending: list[HistoricalOptionBar] = []
+
         async def _save(bars: list[HistoricalOptionBar]) -> None:
             nonlocal bars_written, files_written
             if bars:
@@ -645,7 +648,6 @@ class DhanRollingOptionIngestor:
                 flag == "WEEK" or not get_instrument_spec(sym, start).has_weekly
             )
             width = min(strikes_each_side, 10 if is_nearest else 3)
-            pending: list[HistoricalOptionBar] = []
             for offset in sorted(range(-width, width + 1), key=abs):
                 if abs(offset) > width:
                     break
@@ -659,12 +661,11 @@ class DhanRollingOptionIngestor:
                             raise
                         width = 3  # wide strikes not offered for this contract
                         break
-                    pending += bars
+                    pending.extend(bars)
                     iv_backfilled += filled
                     requests_made += reqs
                 if len(pending) > 60_000:  # keep memory flat on small servers
                     await _save(pending)
-            await _save(pending)
 
         async def _window_works(
             client: httpx.AsyncClient,
@@ -703,6 +704,7 @@ class DhanRollingOptionIngestor:
                     except DhanRollingInputError:
                         skipped += 1
                 if on_progress is not None:
+                    await _save(pending)
                     await on_progress(
                         step,
                         len(plan),
@@ -712,11 +714,14 @@ class DhanRollingOptionIngestor:
                         skipped,
                     )
 
-        if self._external_client is not None:
-            await _run(self._external_client)
-        else:
-            async with create_dhan_httpx_client(timeout=30.0) as client:
-                await _run(client)
+        try:
+            if self._external_client is not None:
+                await _run(self._external_client)
+            else:
+                async with create_dhan_httpx_client(timeout=30.0) as client:
+                    await _run(client)
+        finally:
+            await _save(pending)
 
         return IngestionStats(
             symbol=sym,

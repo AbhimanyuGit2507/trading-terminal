@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+from collections.abc import Iterable, Iterator
 from datetime import date, datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +95,16 @@ def _parse_exact_index(trading_sym: str, custom_sym: str) -> str | None:
         if compact in _INDEX_EXACT_ALIASES:
             return _INDEX_EXACT_ALIASES[compact]
     return None
+
+
+def _index_lines(lines: Iterable[str]) -> Iterator[str]:
+    """The header and every line that can name one of our indices: about one in twenty."""
+    rows = iter(lines)
+    yield from islice(rows, 1)
+    for line in rows:
+        upper = line.upper()
+        if "NIFTY" in upper or "SENSEX" in upper or "VIX" in upper:
+            yield line
 
 
 class DhanScripMaster:
@@ -204,7 +216,7 @@ class DhanScripMaster:
 
     def _load_from_file_sync(self) -> int:
         with self.cache_path.open("r", encoding="utf-8", errors="ignore") as fh:
-            count = self.load_from_csv_iter(fh)
+            count = self.load_from_csv_iter(_index_lines(fh))
         file_day = datetime.fromtimestamp(self.cache_path.stat().st_mtime, tz=IST).date()
         # Only a full download is authoritative; ignore truncated or partial files.
         if len(self.listed_lots) == len(_SUPPORTED_UNDERLYINGS):

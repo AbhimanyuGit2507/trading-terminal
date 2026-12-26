@@ -14,7 +14,6 @@ from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.optimize import brentq
 from scipy.special import ndtr
 
 OptionType = Literal["CE", "PE"]
@@ -259,6 +258,8 @@ def implied_volatility_black76(
     low, high = SIGMA_FLOOR, 5.0
     try:
         if obj(low) * obj(high) <= 0:
+            from scipy.optimize import brentq  # rarely needed, and slow to import at startup
+
             return float(brentq(obj, low, high, xtol=1e-6, maxiter=60))
     except ValueError:
         pass

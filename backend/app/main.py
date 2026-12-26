@@ -271,7 +271,6 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                 await risk_guard.load_or_init(session)
                 await get_market_schedule().load_from_db(session)
                 await restore_parquet_from_db(session, settings.parquet_data_dir)
-                await remove_estimated_prices(session, settings.parquet_data_dir)
         except (OSError, SQLAlchemyError) as exc:
             logger.warning("Skipping startup DB state load: %s", exc)
             if settings.environment == "production":
@@ -291,10 +290,15 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         ]
 
         async def _startup_sync_and_catchup() -> None:
+            # Readers skip calculated prices anyway, so clearing them must not hold up the first page.
+            with contextlib.suppress(OSError, SQLAlchemyError):
+                async with AsyncSessionLocal() as db:
+                    await remove_estimated_prices(db, settings.parquet_data_dir)
             written = await ensure_recent_nifty_parquet(
                 parquet_dir=settings.parquet_data_dir,
                 client_id=str(token_mgr.client_id or ""),
                 access_token=str(token_mgr.access_token or ""),
+                only_if_older_than_days=3,  # the catch-up below fills smaller gaps
             )
             if written > 0:
                 with contextlib.suppress(OSError, SQLAlchemyError):
@@ -341,6 +345,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     await asyncio.gather(*automation_tasks, return_exceptions=True)
     if automation_tasks:
         await get_eod_history().stop()
+        await simulator.stop_ingest_job()
     await market_provider.stop()
     if get_db_session not in app_instance.dependency_overrides:
         await engine.dispose()
@@ -459,6 +464,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    max_age=86_400,  # browsers ask permission again after this; the default is ten minutes
 )
 
 

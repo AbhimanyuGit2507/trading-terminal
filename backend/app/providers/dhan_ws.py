@@ -298,7 +298,6 @@ class DhanLiveMarketProvider:
         self._rest_chain_cache.clear()
         self._rest_chain_cooldown_until.clear()
         if active and client_id and access_token:
-            await self.scrip_master.ensure_loaded()
             self._stop_event.clear()
             self._ws_task = asyncio.create_task(self._ws_loop(client_id, access_token))
 
@@ -432,6 +431,8 @@ class DhanLiveMarketProvider:
         )
 
     async def _ws_loop(self, client_id: str, access_token: str) -> None:
+        # Here, not in hot_reload: the list is 29 MB, and connecting must not wait for it.
+        await self.scrip_master.ensure_loaded()
         backoff = 1.0
         ws_url = f"{DHAN_FEED_WS_BASE}?version=2&token={access_token}&clientId={client_id}&authType=2"
         while not self._stop_event.is_set() and self.token_manager.has_live_credentials():

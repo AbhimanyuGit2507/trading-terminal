@@ -1,6 +1,6 @@
 "use client";
 
-import * as echarts from "echarts";
+import * as echarts from "@/lib/echarts";
 import { useEffect, useRef } from "react";
 import { CARD, Fact, money, QUIET_BUTTON, VerdictBox } from "@/components/ui/panel";
 import type { BacktestEquityPoint, BacktestRunResponse } from "@/lib/api/types";

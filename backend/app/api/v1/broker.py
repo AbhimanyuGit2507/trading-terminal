@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_account_hub, get_dhan_broker, get_risk_guard, get_token_manager
 from app.core.config import get_settings
-from app.db.session import get_db_session
+from app.db.session import AsyncSessionLocal, get_db_session
 from app.providers.dhan_broker import DhanBrokerError, DhanExecutionProvider
 from app.schemas.domain import (
     BrokerActionResponse,
@@ -25,9 +27,11 @@ from app.schemas.domain import (
 )
 from app.services.accounts import AccountHub
 from app.services.dhan_auth import DhanAuthError, DhanTokenManager
+from app.services.parquet_persistence import save_parquet_dir_to_db
 from app.services.recent_nifty_sync import ensure_recent_nifty_parquet
 from app.services.risk_guard import RiskGuardService
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/broker/dhan", tags=["broker"])
 
 
@@ -46,16 +50,20 @@ async def get_dhan_status(
     return manager.get_status()
 
 
+async def _sync_recent_nifty(client_id: str, access_token: str) -> None:
+    parquet_dir = get_settings().parquet_data_dir
+    if await ensure_recent_nifty_parquet(parquet_dir, client_id, access_token) > 0:
+        try:
+            async with AsyncSessionLocal() as session:
+                await save_parquet_dir_to_db(session, parquet_dir, symbol_filter="NIFTY")
+        except (OSError, SQLAlchemyError) as exc:
+            logger.warning("Could not back up recent NIFTY prices: %s", exc.__class__.__name__)
+
+
 def _schedule_recent_nifty_sync(manager: DhanTokenManager) -> None:
     if manager.has_live_credentials():
-        settings = get_settings()
         asyncio.create_task(
-            ensure_recent_nifty_parquet(
-                parquet_dir=settings.parquet_data_dir,
-                client_id=str(manager.client_id or ""),
-                access_token=str(manager.access_token or ""),
-                force_dhan_sync=True,
-            )
+            _sync_recent_nifty(str(manager.client_id or ""), str(manager.access_token or ""))
         )
 
 
