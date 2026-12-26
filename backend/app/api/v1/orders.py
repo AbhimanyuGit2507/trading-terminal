@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_dhan_broker, get_execution_provider
+from app.api.deps import get_dhan_broker, get_execution_provider, get_notifier
+from app.core.contracts import contract_name
 from app.db.models import LiveOrderModel, VirtualOrderModel
 from app.db.session import get_db_session
 from app.providers.base import ExecutionProvider
@@ -22,9 +23,22 @@ from app.schemas.domain import (
     OrderAuditLogSchema,
 )
 from app.services.dhan_auth import DhanAuthError
+from app.services.discipline_guard import DisciplineError
+from app.services.notifier import Notifier
 from app.services.risk_guard import RiskLimitError
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+
+
+def _tell_problems(notifier: Notifier, result: ExecutionResultSchema) -> None:
+    """Fills are reported from Dhan's own trade list; this covers live orders that did not work."""
+    if result.trading_mode not in ("DHAN_LIVE", "LIVE") or result.deduplicated:
+        return
+    bad = [f for f in result.fills if not f.is_parent and f.status in ("REJECTED", "UNKNOWN")]
+    if bad or result.message:
+        names = ", ".join(f"{f.side} {contract_name(f.contract_id)} {f.status}" for f in bad)
+        text = ". ".join(filter(None, (names, result.message)))
+        notifier.notify("ORDERS", f"⚠️ Order problem: {text}", key=f"problem:{result.idempotency_key}")
 
 
 @router.post("/execute", response_model=ExecutionResultSchema)
@@ -33,6 +47,7 @@ async def execute_orders(
     x_idempotency_key: UUID = Header(..., alias="X-Idempotency-Key"),
     session: AsyncSession = Depends(get_db_session),
     broker: ExecutionProvider = Depends(get_execution_provider),
+    notifier: Notifier = Depends(get_notifier),
 ) -> ExecutionResultSchema:
     if req.idempotency_key is not None and req.idempotency_key != x_idempotency_key:
         raise HTTPException(
@@ -41,7 +56,12 @@ async def execute_orders(
         )
 
     try:
-        return await broker.execute_orders(session, req, x_idempotency_key)
+        result = await broker.execute_orders(session, req, x_idempotency_key)
+        _tell_problems(notifier, result)
+        return result
+    except DisciplineError as exc:
+        notifier.notify("DISCIPLINE", str(exc))
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (KillSwitchEngagedError, TradingModeMismatchError, RiskLimitError) as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (DhanBrokerError, DhanAuthError, ValueError) as exc:

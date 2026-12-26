@@ -292,6 +292,661 @@
         }
       }
     },
+    "/api/v1/alerts": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "List Alerts",
+        "operationId": "list_alerts_api_v1_alerts_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AlertSchema"
+                  },
+                  "title": "Response List Alerts Api V1 Alerts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/settings": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Get Alert Settings",
+        "operationId": "get_alert_settings_api_v1_alerts_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettingsSchema"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Update Alert Settings",
+        "operationId": "update_alert_settings_api_v1_alerts_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettingsSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/telegram": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Connect Telegram",
+        "description": "Save a bot token after checking it with Telegram. It is stored encrypted and never returned.",
+        "operationId": "connect_telegram_api_v1_alerts_telegram_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettingsSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Disconnect Telegram",
+        "operationId": "disconnect_telegram_api_v1_alerts_telegram_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettingsSchema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/telegram/people": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Find People",
+        "description": "Add everyone who has written to the bot in the last day, and send them a hello.",
+        "operationId": "find_people_api_v1_alerts_telegram_people_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettingsSchema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/telegram/test": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Send Test",
+        "operationId": "send_test_api_v1_alerts_telegram_test_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/prices": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "List Price Alerts",
+        "operationId": "list_price_alerts_api_v1_alerts_prices_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PriceAlertSchema"
+                  },
+                  "type": "array",
+                  "title": "Response List Price Alerts Api V1 Alerts Prices Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Create Price Alert",
+        "operationId": "create_price_alert_api_v1_alerts_prices_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceAlertCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceAlertSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/prices/{alert_id}": {
+      "delete": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Delete Price Alert",
+        "operationId": "delete_price_alert_api_v1_alerts_prices__alert_id__delete",
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Alert Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/journal": {
+      "get": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Get Journal",
+        "operationId": "get_journal_api_v1_journal_get",
+        "parameters": [
+          {
+            "name": "book",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "LIVE",
+                "PAPER"
+              ],
+              "type": "string",
+              "default": "LIVE",
+              "title": "Book"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1100,
+              "minimum": 1,
+              "default": 90,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/journal/sync": {
+      "post": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Sync Trades",
+        "description": "Copy the account's trade history from Dhan. Reads only.",
+        "operationId": "sync_trades_api_v1_journal_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TradeSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradeSyncResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/journal/notes": {
+      "put": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Save Note",
+        "operationId": "save_note_api_v1_journal_notes_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JournalNoteSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalNoteSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/journal/rules": {
+      "get": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Get Rules",
+        "operationId": "get_rules_api_v1_journal_rules_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisciplineStateSchema"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Put Rules",
+        "description": "Stricter rules apply at once. Looser ones wait until the next day.",
+        "operationId": "put_rules_api_v1_journal_rules_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisciplineRules"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisciplineStateSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/journal/rules/test": {
+      "post": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Try Rules",
+        "description": "What these rules would have done to past trades.",
+        "operationId": "try_rules_api_v1_journal_rules_test_post",
+        "parameters": [
+          {
+            "name": "book",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "LIVE",
+                "PAPER"
+              ],
+              "type": "string",
+              "default": "LIVE",
+              "title": "Book"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1100,
+              "minimum": 1,
+              "default": 365,
+              "title": "Days"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisciplineRules"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleReplaySchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/journal/approval": {
+      "get": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Latest Approval",
+        "description": "The newest request from the last ten minutes that has not been used.",
+        "operationId": "latest_approval_api_v1_journal_approval_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ApprovalSchema"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Latest Approval Api V1 Journal Approval Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/journal/fills": {
+      "get": {
+        "tags": [
+          "journal"
+        ],
+        "summary": "Get Fill Quality",
+        "description": "Real fills against the market price at that moment.",
+        "operationId": "get_fill_quality_api_v1_journal_fills_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1100,
+              "minimum": 1,
+              "default": 90,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FillQualityResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/analytics/evaluate": {
       "post": {
         "tags": [
@@ -316,6 +971,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayoffEvaluateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/crash-drill": {
+      "post": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Crash Drill",
+        "description": "The position's result if tomorrow repeated each real day since 2021.",
+        "operationId": "crash_drill_api_v1_analytics_crash_drill_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrashDrillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrashDrillResponse"
                 }
               }
             }
@@ -2399,6 +3096,187 @@
   },
   "components": {
     "schemas": {
+      "AlertSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ORDERS",
+              "RISK",
+              "CONNECTION",
+              "PRICE",
+              "PAPER",
+              "DISCIPLINE",
+              "SUMMARY"
+            ],
+            "title": "Kind"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "SENT",
+              "FAILED",
+              "OFF"
+            ],
+            "title": "Delivery"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "message",
+          "delivery"
+        ],
+        "title": "AlertSchema"
+      },
+      "AlertSettingsSchema": {
+        "properties": {
+          "bot_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bot Name"
+          },
+          "people": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "People"
+          },
+          "approver": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approver"
+          },
+          "muted": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "ORDERS",
+                "RISK",
+                "CONNECTION",
+                "PRICE",
+                "PAPER",
+                "DISCIPLINE",
+                "SUMMARY"
+              ]
+            },
+            "type": "array",
+            "title": "Muted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bot_name",
+          "people",
+          "approver",
+          "muted"
+        ],
+        "title": "AlertSettingsSchema"
+      },
+      "AlertSettingsUpdate": {
+        "properties": {
+          "muted": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "ORDERS",
+                    "RISK",
+                    "CONNECTION",
+                    "PRICE",
+                    "PAPER",
+                    "DISCIPLINE",
+                    "SUMMARY"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Muted"
+          },
+          "approver": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approver"
+          }
+        },
+        "type": "object",
+        "title": "AlertSettingsUpdate"
+      },
+      "ApprovalSchema": {
+        "properties": {
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "approver": {
+            "type": "string",
+            "title": "Approver"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "APPROVED",
+              "REJECTED"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "summary",
+          "approver",
+          "status",
+          "created_at"
+        ],
+        "title": "ApprovalSchema"
+      },
       "AuthStatusResponse": {
         "properties": {
           "auth_required": {
@@ -4098,6 +4976,191 @@
         ],
         "title": "CondorYearSchema"
       },
+      "CrashBucketSchema": {
+        "properties": {
+          "from_pnl": {
+            "type": "number",
+            "title": "From Pnl"
+          },
+          "to_pnl": {
+            "type": "number",
+            "title": "To Pnl"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_pnl",
+          "to_pnl",
+          "days"
+        ],
+        "title": "CrashBucketSchema"
+      },
+      "CrashDaySchema": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "index_move_pct": {
+            "type": "number",
+            "title": "Index Move Pct"
+          },
+          "vix_from": {
+            "type": "number",
+            "title": "Vix From"
+          },
+          "vix_to": {
+            "type": "number",
+            "title": "Vix To"
+          },
+          "spot": {
+            "type": "number",
+            "title": "Spot"
+          },
+          "pnl": {
+            "type": "number",
+            "title": "Pnl"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "index_move_pct",
+          "vix_from",
+          "vix_to",
+          "spot",
+          "pnl"
+        ],
+        "title": "CrashDaySchema"
+      },
+      "CrashDrillRequest": {
+        "properties": {
+          "spot": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Spot"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyLegSchema"
+            },
+            "type": "array",
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Legs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "spot",
+          "as_of",
+          "legs"
+        ],
+        "title": "CrashDrillRequest"
+      },
+      "CrashDrillResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "NIFTY",
+              "BANKNIFTY",
+              "FINNIFTY",
+              "SENSEX"
+            ],
+            "title": "Symbol"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "first_day": {
+            "type": "string",
+            "format": "date",
+            "title": "First Day"
+          },
+          "last_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Last Day"
+          },
+          "losing_days": {
+            "type": "integer",
+            "title": "Losing Days"
+          },
+          "typical_bad_day": {
+            "type": "number",
+            "title": "Typical Bad Day"
+          },
+          "rare_bad_day": {
+            "type": "number",
+            "title": "Rare Bad Day"
+          },
+          "loss_limit": {
+            "type": "number",
+            "title": "Loss Limit"
+          },
+          "days_over_limit": {
+            "type": "integer",
+            "title": "Days Over Limit"
+          },
+          "worst": {
+            "items": {
+              "$ref": "#/components/schemas/CrashDaySchema"
+            },
+            "type": "array",
+            "title": "Worst"
+          },
+          "best": {
+            "items": {
+              "$ref": "#/components/schemas/CrashDaySchema"
+            },
+            "type": "array",
+            "title": "Best"
+          },
+          "crashes": {
+            "items": {
+              "$ref": "#/components/schemas/CrashDaySchema"
+            },
+            "type": "array",
+            "title": "Crashes"
+          },
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/CrashBucketSchema"
+            },
+            "type": "array",
+            "title": "Buckets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "days",
+          "first_day",
+          "last_day",
+          "losing_days",
+          "typical_bad_day",
+          "rare_bad_day",
+          "loss_limit",
+          "days_over_limit",
+          "worst",
+          "best",
+          "crashes",
+          "buckets"
+        ],
+        "title": "CrashDrillResponse"
+      },
       "DhanStatusResponse": {
         "properties": {
           "connected": {
@@ -4249,6 +5312,163 @@
           "totp"
         ],
         "title": "DhanTotpGenerateRequest"
+      },
+      "DisciplineRules": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "include_paper": {
+            "type": "boolean",
+            "title": "Include Paper",
+            "default": false
+          },
+          "max_trades_per_day": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Trades Per Day"
+          },
+          "max_losses_per_day": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Losses Per Day"
+          },
+          "stop_after_loss_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop After Loss Inr"
+          },
+          "pause_after_loss_min": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 375.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause After Loss Min"
+          },
+          "no_bigger_after_loss": {
+            "type": "boolean",
+            "title": "No Bigger After Loss",
+            "default": false
+          },
+          "no_entry_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Entry Before"
+          },
+          "no_entry_after": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Entry After"
+          },
+          "no_expiry_day": {
+            "type": "boolean",
+            "title": "No Expiry Day",
+            "default": false
+          },
+          "no_uncovered_sells": {
+            "type": "boolean",
+            "title": "No Uncovered Sells",
+            "default": false
+          },
+          "approval_over_lots": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Over Lots"
+          }
+        },
+        "type": "object",
+        "title": "DisciplineRules",
+        "description": "Limits on opening new trades. None or false means the rule is off."
+      },
+      "DisciplineStateSchema": {
+        "properties": {
+          "rules": {
+            "$ref": "#/components/schemas/DisciplineRules"
+          },
+          "from_tomorrow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DisciplineRules"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "starts_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rules",
+          "from_tomorrow",
+          "starts_on"
+        ],
+        "title": "DisciplineStateSchema"
       },
       "EgressIpResponse": {
         "properties": {
@@ -4487,6 +5707,81 @@
           "lot_size"
         ],
         "title": "ExpiryInfoSchema"
+      },
+      "FillGroupSchema": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "fills": {
+            "type": "integer",
+            "title": "Fills"
+          },
+          "real_points": {
+            "type": "number",
+            "title": "Real Points"
+          },
+          "assumed_points": {
+            "type": "number",
+            "title": "Assumed Points"
+          },
+          "real_cost": {
+            "type": "number",
+            "title": "Real Cost"
+          },
+          "assumed_cost": {
+            "type": "number",
+            "title": "Assumed Cost"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "fills",
+          "real_points",
+          "assumed_points",
+          "real_cost",
+          "assumed_cost"
+        ],
+        "title": "FillGroupSchema"
+      },
+      "FillQualityResponse": {
+        "properties": {
+          "fills": {
+            "type": "integer",
+            "title": "Fills"
+          },
+          "enough": {
+            "type": "boolean",
+            "title": "Enough"
+          },
+          "overall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FillGroupSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/FillGroupSchema"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fills",
+          "enough",
+          "overall",
+          "groups"
+        ],
+        "title": "FillQualityResponse"
       },
       "FundLimitResponse": {
         "properties": {
@@ -4928,6 +6223,519 @@
           "points"
         ],
         "title": "IntradayMtmResponse"
+      },
+      "JournalDaySchema": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "net": {
+            "type": "number",
+            "title": "Net"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "trades",
+          "net"
+        ],
+        "title": "JournalDaySchema"
+      },
+      "JournalGroupSchema": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "won": {
+            "type": "integer",
+            "title": "Won"
+          },
+          "net": {
+            "type": "number",
+            "title": "Net"
+          },
+          "average": {
+            "type": "number",
+            "title": "Average"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "trades",
+          "won",
+          "net",
+          "average"
+        ],
+        "title": "JournalGroupSchema"
+      },
+      "JournalHabitSchema": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "won": {
+            "type": "integer",
+            "title": "Won"
+          },
+          "net": {
+            "type": "number",
+            "title": "Net"
+          },
+          "average": {
+            "type": "number",
+            "title": "Average"
+          },
+          "other_average": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Average"
+          },
+          "enough": {
+            "type": "boolean",
+            "title": "Enough"
+          },
+          "rule": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Rule"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "detail",
+          "trades",
+          "won",
+          "net",
+          "average",
+          "other_average",
+          "enough",
+          "rule"
+        ],
+        "title": "JournalHabitSchema"
+      },
+      "JournalLegSchema": {
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "title": "Contract Id"
+          },
+          "option_type": {
+            "type": "string",
+            "enum": [
+              "CE",
+              "PE",
+              "FUT"
+            ],
+            "title": "Option Type"
+          },
+          "strike": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strike"
+          },
+          "expiry": {
+            "type": "string",
+            "format": "date",
+            "title": "Expiry"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "entry_price": {
+            "type": "number",
+            "title": "Entry Price"
+          },
+          "exit_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Price"
+          },
+          "expired": {
+            "type": "boolean",
+            "title": "Expired"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contract_id",
+          "option_type",
+          "strike",
+          "expiry",
+          "side",
+          "quantity",
+          "entry_price",
+          "exit_price",
+          "expired"
+        ],
+        "title": "JournalLegSchema"
+      },
+      "JournalNoteSchema": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "note"
+        ],
+        "title": "JournalNoteSchema"
+      },
+      "JournalResponse": {
+        "properties": {
+          "book": {
+            "type": "string",
+            "enum": [
+              "LIVE",
+              "PAPER"
+            ],
+            "title": "Book"
+          },
+          "from_day": {
+            "type": "string",
+            "format": "date",
+            "title": "From Day"
+          },
+          "to_day": {
+            "type": "string",
+            "format": "date",
+            "title": "To Day"
+          },
+          "synced_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced From"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "ignored_trades": {
+            "type": "integer",
+            "title": "Ignored Trades"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/JournalSummarySchema"
+          },
+          "habits": {
+            "items": {
+              "$ref": "#/components/schemas/JournalHabitSchema"
+            },
+            "type": "array",
+            "title": "Habits"
+          },
+          "time_of_day": {
+            "items": {
+              "$ref": "#/components/schemas/JournalGroupSchema"
+            },
+            "type": "array",
+            "title": "Time Of Day"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/JournalDaySchema"
+            },
+            "type": "array",
+            "title": "Days"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/JournalTradeSchema"
+            },
+            "type": "array",
+            "title": "Trades"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/JournalNoteSchema"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "book",
+          "from_day",
+          "to_day",
+          "synced_from",
+          "synced_at",
+          "ignored_trades",
+          "summary",
+          "habits",
+          "time_of_day",
+          "days",
+          "trades",
+          "notes"
+        ],
+        "title": "JournalResponse"
+      },
+      "JournalSummarySchema": {
+        "properties": {
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "won": {
+            "type": "integer",
+            "title": "Won"
+          },
+          "gross": {
+            "type": "number",
+            "title": "Gross"
+          },
+          "charges": {
+            "type": "number",
+            "title": "Charges"
+          },
+          "net": {
+            "type": "number",
+            "title": "Net"
+          },
+          "average_win": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Win"
+          },
+          "average_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Loss"
+          },
+          "worst_fall": {
+            "type": "number",
+            "title": "Worst Fall"
+          },
+          "winners_held_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Winners Held Min"
+          },
+          "losers_held_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Losers Held Min"
+          },
+          "open_trades": {
+            "type": "integer",
+            "title": "Open Trades"
+          },
+          "unknown_trades": {
+            "type": "integer",
+            "title": "Unknown Trades"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trades",
+          "won",
+          "gross",
+          "charges",
+          "net",
+          "average_win",
+          "average_loss",
+          "worst_fall",
+          "winners_held_min",
+          "losers_held_min",
+          "open_trades",
+          "unknown_trades"
+        ],
+        "title": "JournalSummarySchema"
+      },
+      "JournalTradeSchema": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "CLOSED",
+              "UNKNOWN"
+            ],
+            "title": "Status"
+          },
+          "lots": {
+            "type": "number",
+            "title": "Lots"
+          },
+          "gross": {
+            "type": "number",
+            "title": "Gross"
+          },
+          "charges": {
+            "type": "number",
+            "title": "Charges"
+          },
+          "net": {
+            "type": "number",
+            "title": "Net"
+          },
+          "habits": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Habits"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/JournalLegSchema"
+            },
+            "type": "array",
+            "title": "Legs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "opened_at",
+          "closed_at",
+          "status",
+          "lots",
+          "gross",
+          "charges",
+          "net",
+          "habits",
+          "legs"
+        ],
+        "title": "JournalTradeSchema"
       },
       "KillSwitchTriggerRequest": {
         "properties": {
@@ -6674,6 +8482,121 @@
         ],
         "title": "PayoffPointSchema"
       },
+      "PriceAlertCreate": {
+        "properties": {
+          "contract_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Contract Ids"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "ABOVE",
+              "BELOW"
+            ],
+            "title": "Direction"
+          },
+          "level": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Level"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "contract_ids",
+          "direction",
+          "level"
+        ],
+        "title": "PriceAlertCreate"
+      },
+      "PriceAlertSchema": {
+        "properties": {
+          "contract_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Contract Ids"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "ABOVE",
+              "BELOW"
+            ],
+            "title": "Direction"
+          },
+          "level": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Level"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Note",
+            "default": ""
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Price"
+          },
+          "triggered_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triggered At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contract_ids",
+          "direction",
+          "level",
+          "id",
+          "created_at",
+          "last_price",
+          "triggered_at"
+        ],
+        "title": "PriceAlertSchema"
+      },
       "QuoteBatchRequest": {
         "properties": {
           "contract_ids": {
@@ -7020,6 +8943,44 @@
           "points"
         ],
         "title": "RollingStraddleResponse"
+      },
+      "RuleReplaySchema": {
+        "properties": {
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "blocked": {
+            "type": "integer",
+            "title": "Blocked"
+          },
+          "blocked_won": {
+            "type": "integer",
+            "title": "Blocked Won"
+          },
+          "net_as_traded": {
+            "type": "number",
+            "title": "Net As Traded"
+          },
+          "net_with_rules": {
+            "type": "number",
+            "title": "Net With Rules"
+          },
+          "enough": {
+            "type": "boolean",
+            "title": "Enough"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trades",
+          "blocked",
+          "blocked_won",
+          "net_as_traded",
+          "net_with_rules",
+          "enough"
+        ],
+        "title": "RuleReplaySchema"
       },
       "SellCheckSchema": {
         "properties": {
@@ -7988,6 +9949,59 @@
         },
         "type": "object",
         "title": "StrategyUpdateRequest"
+      },
+      "TelegramTokenRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 20,
+            "pattern": "^\\d+:[A-Za-z0-9_-]+$",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "TelegramTokenRequest"
+      },
+      "TradeSyncRequest": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "maximum": 1100.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "default": 365
+          }
+        },
+        "type": "object",
+        "title": "TradeSyncRequest"
+      },
+      "TradeSyncResponse": {
+        "properties": {
+          "new_trades": {
+            "type": "integer",
+            "title": "New Trades"
+          },
+          "ignored_trades": {
+            "type": "integer",
+            "title": "Ignored Trades"
+          },
+          "synced_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Synced From"
+          }
+        },
+        "type": "object",
+        "required": [
+          "new_trades",
+          "ignored_trades",
+          "synced_from"
+        ],
+        "title": "TradeSyncResponse"
       },
       "ValidationError": {
         "properties": {

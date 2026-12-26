@@ -47,7 +47,7 @@ export function MarketContextStrip() {
   const defaultLots = useUiStore((s) => s.defaultLots);
   const navMode = useUiStore((s) => s.navMode);
 
-  if (navMode === "backtest" || navMode === "automation") return null;
+  if (navMode === "backtest" || navMode === "automation" || navMode === "journal") return null;
 
   const handleAddFuture = (side: OptionSide) => {
     if (!futuresContractId || !selectedChainExpiry || futuresPrice <= 0) return;

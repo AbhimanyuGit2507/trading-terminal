@@ -22,16 +22,20 @@ from app.api.deps import (
     get_dhan_broker,
     get_eod_history,
     get_market_provider,
+    get_notifier,
     get_paper_engine,
     get_risk_guard,
     get_token_manager,
+    get_watcher,
 )
 from app.api.v1 import (
+    alerts,
     analytics,
     automation,
     backtest,
     broker,
     charts,
+    journal,
     market,
     orders,
     risk,
@@ -51,6 +55,7 @@ from app.core.security import (
     verify_terminal_key,
 )
 from app.db.session import AsyncSessionLocal, engine, get_db_session
+from app.schemas.domain import KillSwitchTriggerResponse
 from app.services.eod_history import load_index_closes
 from app.services.market_schedule import (
     IST,
@@ -164,6 +169,29 @@ async def _daily_auto_ingest_loop() -> None:
             logger.warning("Daily auto-ingest check failed: %s", exc)
 
 
+async def _watch_loop() -> None:
+    """Fills, loss warnings, price alerts and the day's summary. Never sends orders."""
+    watcher = get_watcher()
+    while True:
+        await asyncio.sleep(15.0)
+        try:
+            await watcher.tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - this loop must keep running
+            logger.error("Watcher failed: %s", redact_secrets(str(exc)))
+
+
+def _tell_kill_switch(result: KillSwitchTriggerResponse) -> None:
+    ending = "Everything is closed." if result.flat else " ".join(result.errors) or "Check the Dhan app now."
+    # An exit that has to be retried reports again only when its outcome changes.
+    get_notifier().notify(
+        "RISK",
+        f"🛑 Kill switch is on: {result.reason}. {ending}",
+        key=f"kill:{result.reason}:{result.triggered_at:%Y%m%d}:{result.flat}"[:120],
+    )
+
+
 async def _paper_trading_loop() -> None:
     """Once a minute: value open paper trades, and decide near the close. Never sends orders."""
     engine_ = get_paper_engine()
@@ -221,10 +249,13 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             if settings.environment == "production":
                 risk_guard.daily_kill_switch_active = True
                 risk_guard.kill_switch_reason = "Startup PostgreSQL state unavailable; fail-safe engaged"
+        risk_guard.on_kill = _tell_kill_switch
         monitor_task = asyncio.create_task(_mtm_circuit_breaker_loop())
         auto_ingest_task = asyncio.create_task(_daily_auto_ingest_loop())
         automation_tasks = [
             asyncio.create_task(_paper_trading_loop()),
+            asyncio.create_task(get_notifier().run()),
+            asyncio.create_task(_watch_loop()),
             asyncio.create_task(_nse_daily_prices_loop()),
         ]
 
@@ -414,6 +445,8 @@ async def health(request: Request) -> dict[str, str | bool]:
 
 
 app.include_router(market.router, prefix=settings.api_v1_prefix)
+app.include_router(alerts.router, prefix=settings.api_v1_prefix)
+app.include_router(journal.router, prefix=settings.api_v1_prefix)
 app.include_router(analytics.router, prefix=settings.api_v1_prefix)
 app.include_router(automation.router, prefix=settings.api_v1_prefix)
 app.include_router(backtest.router, prefix=settings.api_v1_prefix)

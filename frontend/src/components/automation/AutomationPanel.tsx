@@ -1,8 +1,9 @@
 "use client";
 
 import { AlertTriangle, CheckCircle2, Download, Pause, Play, RefreshCw, Trash2, XCircle } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { EdgeChart, ProfitChart } from "@/components/automation/charts";
+import { BUTTON, CARD, errorText, Fact, money, Problem, TH } from "@/components/ui/panel";
 import {
   deletePaperRule,
   downloadNseHistory,
@@ -17,19 +18,7 @@ import type { CondorRule, CondorTestResponse, EodHistoryStatus, PaperRule, SellC
 import { DEFAULT_RULE, describeRule, PAPER_DAYS_NEEDED, sellVerdict, testVerdict, type Verdict } from "@/lib/automation";
 import { formatInr, formatIstDateTime, formatIstShort, formatShortExpiry, formatSignedInr } from "@/lib/format";
 
-const CARD = "rounded-xl border border-slate-800 bg-[#111827] p-3 sm:p-4";
-const BUTTON =
-  "inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold text-white disabled:opacity-50";
-const TH = "px-2 py-2 font-semibold";
 const REFRESH_MS = 60_000;
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : "Something went wrong. Try again.";
-}
-
-function money(value: number) {
-  return <span className={value >= 0 ? "text-emerald-400" : "text-rose-400"}>{formatSignedInr(value, 0)}</span>;
-}
 
 const VERDICT_STYLE = {
   good: { box: "border-emerald-500/40 bg-emerald-950/40", icon: <CheckCircle2 className="h-5 w-5 text-emerald-400" /> },
@@ -48,24 +37,6 @@ function VerdictBox({ verdict }: { verdict: Verdict }) {
       </div>
     </div>
   );
-}
-
-function Fact({ label, value, note }: { label: string; value: ReactNode; note?: string }) {
-  return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2">
-      <div className="text-[11px] text-slate-400">{label}</div>
-      <div className="mt-0.5 text-sm font-bold text-slate-100">{value}</div>
-      {note && <div className="text-[11px] text-slate-400">{note}</div>}
-    </div>
-  );
-}
-
-function Problem({ text }: { text: string | null }) {
-  return text ? (
-    <p role="alert" className="mt-2 text-xs text-rose-400">
-      {text}
-    </p>
-  ) : null;
 }
 
 export function AutomationPanel() {

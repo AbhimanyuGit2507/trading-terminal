@@ -100,3 +100,13 @@ def parse_contract_id(contract_id: str) -> ParsedContractId:
         )
     raise ValueError(f"Unrecognized canonical contract_id format: {contract_id}")
 
+
+
+def contract_name(contract_id: str) -> str:
+    """Short name for messages, such as "NIFTY 29 Dec 25000 CE"."""
+    c = parse_contract_id(contract_id)
+    if c.kind == "SPOT" or c.expiry is None:
+        return c.symbol
+    if c.kind == "FUT":
+        return f"{c.symbol} {c.expiry:%d %b} FUT"
+    return f"{c.symbol} {c.expiry:%d %b} {c.strike:g} {c.kind}"

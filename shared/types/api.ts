@@ -89,6 +89,269 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Alerts */
+        get: operations["list_alerts_api_v1_alerts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Alert Settings */
+        get: operations["get_alert_settings_api_v1_alerts_settings_get"];
+        /** Update Alert Settings */
+        put: operations["update_alert_settings_api_v1_alerts_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/telegram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect Telegram
+         * @description Save a bot token after checking it with Telegram. It is stored encrypted and never returned.
+         */
+        post: operations["connect_telegram_api_v1_alerts_telegram_post"];
+        /** Disconnect Telegram */
+        delete: operations["disconnect_telegram_api_v1_alerts_telegram_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/telegram/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find People
+         * @description Add everyone who has written to the bot in the last day, and send them a hello.
+         */
+        post: operations["find_people_api_v1_alerts_telegram_people_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/telegram/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Test */
+        post: operations["send_test_api_v1_alerts_telegram_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Price Alerts */
+        get: operations["list_price_alerts_api_v1_alerts_prices_get"];
+        put?: never;
+        /** Create Price Alert */
+        post: operations["create_price_alert_api_v1_alerts_prices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/prices/{alert_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Price Alert */
+        delete: operations["delete_price_alert_api_v1_alerts_prices__alert_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/journal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Journal */
+        get: operations["get_journal_api_v1_journal_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/journal/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Trades
+         * @description Copy the account's trade history from Dhan. Reads only.
+         */
+        post: operations["sync_trades_api_v1_journal_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/journal/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Note */
+        put: operations["save_note_api_v1_journal_notes_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/journal/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Rules */
+        get: operations["get_rules_api_v1_journal_rules_get"];
+        /**
+         * Put Rules
+         * @description Stricter rules apply at once. Looser ones wait until the next day.
+         */
+        put: operations["put_rules_api_v1_journal_rules_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/journal/rules/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try Rules
+         * @description What these rules would have done to past trades.
+         */
+        post: operations["try_rules_api_v1_journal_rules_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/journal/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Latest Approval
+         * @description The newest request from the last ten minutes that has not been used.
+         */
+        get: operations["latest_approval_api_v1_journal_approval_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/journal/fills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Fill Quality
+         * @description Real fills against the market price at that moment.
+         */
+        get: operations["get_fill_quality_api_v1_journal_fills_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/evaluate": {
         parameters: {
             query?: never;
@@ -100,6 +363,26 @@ export interface paths {
         put?: never;
         /** Evaluate Strategy Payoff */
         post: operations["evaluate_strategy_payoff_api_v1_analytics_evaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/crash-drill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Crash Drill
+         * @description The position's result if tomorrow repeated each real day since 2021.
+         */
+        post: operations["crash_drill_api_v1_analytics_crash_drill_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -907,6 +1190,66 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AlertSchema */
+        AlertSchema: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ORDERS" | "RISK" | "CONNECTION" | "PRICE" | "PAPER" | "DISCIPLINE" | "SUMMARY";
+            /** Message */
+            message: string;
+            /**
+             * Delivery
+             * @enum {string}
+             */
+            delivery: "PENDING" | "SENT" | "FAILED" | "OFF";
+        };
+        /** AlertSettingsSchema */
+        AlertSettingsSchema: {
+            /** Bot Name */
+            bot_name: string | null;
+            /** People */
+            people: string[];
+            /** Approver */
+            approver: string | null;
+            /** Muted */
+            muted: ("ORDERS" | "RISK" | "CONNECTION" | "PRICE" | "PAPER" | "DISCIPLINE" | "SUMMARY")[];
+        };
+        /** AlertSettingsUpdate */
+        AlertSettingsUpdate: {
+            /** Muted */
+            muted?: ("ORDERS" | "RISK" | "CONNECTION" | "PRICE" | "PAPER" | "DISCIPLINE" | "SUMMARY")[] | null;
+            /** Approver */
+            approver?: string | null;
+        };
+        /** ApprovalSchema */
+        ApprovalSchema: {
+            /** Summary */
+            summary: string;
+            /** Approver */
+            approver: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "PENDING" | "APPROVED" | "REJECTED";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** AuthStatusResponse */
         AuthStatusResponse: {
             /** Auth Required */
@@ -1613,6 +1956,83 @@ export interface components {
             /** Net Pnl */
             net_pnl: number;
         };
+        /** CrashBucketSchema */
+        CrashBucketSchema: {
+            /** From Pnl */
+            from_pnl: number;
+            /** To Pnl */
+            to_pnl: number;
+            /** Days */
+            days: number;
+        };
+        /** CrashDaySchema */
+        CrashDaySchema: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Index Move Pct */
+            index_move_pct: number;
+            /** Vix From */
+            vix_from: number;
+            /** Vix To */
+            vix_to: number;
+            /** Spot */
+            spot: number;
+            /** Pnl */
+            pnl: number;
+        };
+        /** CrashDrillRequest */
+        CrashDrillRequest: {
+            /** Spot */
+            spot: number;
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Legs */
+            legs: components["schemas"]["StrategyLegSchema"][];
+        };
+        /** CrashDrillResponse */
+        CrashDrillResponse: {
+            /**
+             * Symbol
+             * @enum {string}
+             */
+            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Days */
+            days: number;
+            /**
+             * First Day
+             * Format: date
+             */
+            first_day: string;
+            /**
+             * Last Day
+             * Format: date
+             */
+            last_day: string;
+            /** Losing Days */
+            losing_days: number;
+            /** Typical Bad Day */
+            typical_bad_day: number;
+            /** Rare Bad Day */
+            rare_bad_day: number;
+            /** Loss Limit */
+            loss_limit: number;
+            /** Days Over Limit */
+            days_over_limit: number;
+            /** Worst */
+            worst: components["schemas"]["CrashDaySchema"][];
+            /** Best */
+            best: components["schemas"]["CrashDaySchema"][];
+            /** Crashes */
+            crashes: components["schemas"]["CrashDaySchema"][];
+            /** Buckets */
+            buckets: components["schemas"]["CrashBucketSchema"][];
+        };
         /** DhanStatusResponse */
         DhanStatusResponse: {
             /** Connected */
@@ -1660,6 +2080,58 @@ export interface components {
             pin: string;
             /** Totp */
             totp: string;
+        };
+        /**
+         * DisciplineRules
+         * @description Limits on opening new trades. None or false means the rule is off.
+         */
+        DisciplineRules: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Include Paper
+             * @default false
+             */
+            include_paper: boolean;
+            /** Max Trades Per Day */
+            max_trades_per_day?: number | null;
+            /** Max Losses Per Day */
+            max_losses_per_day?: number | null;
+            /** Stop After Loss Inr */
+            stop_after_loss_inr?: number | null;
+            /** Pause After Loss Min */
+            pause_after_loss_min?: number | null;
+            /**
+             * No Bigger After Loss
+             * @default false
+             */
+            no_bigger_after_loss: boolean;
+            /** No Entry Before */
+            no_entry_before?: string | null;
+            /** No Entry After */
+            no_entry_after?: string | null;
+            /**
+             * No Expiry Day
+             * @default false
+             */
+            no_expiry_day: boolean;
+            /**
+             * No Uncovered Sells
+             * @default false
+             */
+            no_uncovered_sells: boolean;
+            /** Approval Over Lots */
+            approval_over_lots?: number | null;
+        };
+        /** DisciplineStateSchema */
+        DisciplineStateSchema: {
+            rules: components["schemas"]["DisciplineRules"];
+            from_tomorrow: components["schemas"]["DisciplineRules"] | null;
+            /** Starts On */
+            starts_on: string | null;
         };
         /** EgressIpResponse */
         EgressIpResponse: {
@@ -1762,6 +2234,31 @@ export interface components {
             dte: number;
             /** Lot Size */
             lot_size: number;
+        };
+        /** FillGroupSchema */
+        FillGroupSchema: {
+            /** Label */
+            label: string;
+            /** Fills */
+            fills: number;
+            /** Real Points */
+            real_points: number;
+            /** Assumed Points */
+            assumed_points: number;
+            /** Real Cost */
+            real_cost: number;
+            /** Assumed Cost */
+            assumed_cost: number;
+        };
+        /** FillQualityResponse */
+        FillQualityResponse: {
+            /** Fills */
+            fills: number;
+            /** Enough */
+            enough: boolean;
+            overall: components["schemas"]["FillGroupSchema"] | null;
+            /** Groups */
+            groups: components["schemas"]["FillGroupSchema"][];
         };
         /** FundLimitResponse */
         FundLimitResponse: {
@@ -1980,6 +2477,187 @@ export interface components {
             data_source: "parquet" | "model" | "none";
             /** Points */
             points: components["schemas"]["IntradayMtmPoint"][];
+        };
+        /** JournalDaySchema */
+        JournalDaySchema: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Trades */
+            trades: number;
+            /** Net */
+            net: number;
+        };
+        /** JournalGroupSchema */
+        JournalGroupSchema: {
+            /** Label */
+            label: string;
+            /** Trades */
+            trades: number;
+            /** Won */
+            won: number;
+            /** Net */
+            net: number;
+            /** Average */
+            average: number;
+        };
+        /** JournalHabitSchema */
+        JournalHabitSchema: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /** Trades */
+            trades: number;
+            /** Won */
+            won: number;
+            /** Net */
+            net: number;
+            /** Average */
+            average: number;
+            /** Other Average */
+            other_average: number | null;
+            /** Enough */
+            enough: boolean;
+            /** Rule */
+            rule: {
+                [key: string]: boolean | number | string;
+            };
+        };
+        /** JournalLegSchema */
+        JournalLegSchema: {
+            /** Contract Id */
+            contract_id: string;
+            /**
+             * Option Type
+             * @enum {string}
+             */
+            option_type: "CE" | "PE" | "FUT";
+            /** Strike */
+            strike: number | null;
+            /**
+             * Expiry
+             * Format: date
+             */
+            expiry: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Quantity */
+            quantity: number;
+            /** Entry Price */
+            entry_price: number;
+            /** Exit Price */
+            exit_price: number | null;
+            /** Expired */
+            expired: boolean;
+        };
+        /** JournalNoteSchema */
+        JournalNoteSchema: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Note */
+            note: string;
+        };
+        /** JournalResponse */
+        JournalResponse: {
+            /**
+             * Book
+             * @enum {string}
+             */
+            book: "LIVE" | "PAPER";
+            /**
+             * From Day
+             * Format: date
+             */
+            from_day: string;
+            /**
+             * To Day
+             * Format: date
+             */
+            to_day: string;
+            /** Synced From */
+            synced_from: string | null;
+            /** Synced At */
+            synced_at: string | null;
+            /** Ignored Trades */
+            ignored_trades: number;
+            summary: components["schemas"]["JournalSummarySchema"];
+            /** Habits */
+            habits: components["schemas"]["JournalHabitSchema"][];
+            /** Time Of Day */
+            time_of_day: components["schemas"]["JournalGroupSchema"][];
+            /** Days */
+            days: components["schemas"]["JournalDaySchema"][];
+            /** Trades */
+            trades: components["schemas"]["JournalTradeSchema"][];
+            /** Notes */
+            notes: components["schemas"]["JournalNoteSchema"][];
+        };
+        /** JournalSummarySchema */
+        JournalSummarySchema: {
+            /** Trades */
+            trades: number;
+            /** Won */
+            won: number;
+            /** Gross */
+            gross: number;
+            /** Charges */
+            charges: number;
+            /** Net */
+            net: number;
+            /** Average Win */
+            average_win: number | null;
+            /** Average Loss */
+            average_loss: number | null;
+            /** Worst Fall */
+            worst_fall: number;
+            /** Winners Held Min */
+            winners_held_min: number | null;
+            /** Losers Held Min */
+            losers_held_min: number | null;
+            /** Open Trades */
+            open_trades: number;
+            /** Unknown Trades */
+            unknown_trades: number;
+        };
+        /** JournalTradeSchema */
+        JournalTradeSchema: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Closed At */
+            closed_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "OPEN" | "CLOSED" | "UNKNOWN";
+            /** Lots */
+            lots: number;
+            /** Gross */
+            gross: number;
+            /** Charges */
+            charges: number;
+            /** Net */
+            net: number;
+            /** Habits */
+            habits: string[];
+            /** Legs */
+            legs: components["schemas"]["JournalLegSchema"][];
         };
         /** KillSwitchTriggerRequest */
         KillSwitchTriggerRequest: {
@@ -2671,6 +3349,54 @@ export interface components {
             /** Target Pnl */
             target_pnl: number;
         };
+        /** PriceAlertCreate */
+        PriceAlertCreate: {
+            /** Contract Ids */
+            contract_ids: string[];
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "ABOVE" | "BELOW";
+            /** Level */
+            level: number;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** PriceAlertSchema */
+        PriceAlertSchema: {
+            /** Contract Ids */
+            contract_ids: string[];
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "ABOVE" | "BELOW";
+            /** Level */
+            level: number;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Price */
+            last_price: number | null;
+            /** Triggered At */
+            triggered_at: string | null;
+        };
         /** QuoteBatchRequest */
         QuoteBatchRequest: {
             /** Contract Ids */
@@ -2817,6 +3543,21 @@ export interface components {
             data_source: "parquet" | "model" | "dhan_intraday" | "none";
             /** Points */
             points: components["schemas"]["RollingStraddlePoint"][];
+        };
+        /** RuleReplaySchema */
+        RuleReplaySchema: {
+            /** Trades */
+            trades: number;
+            /** Blocked */
+            blocked: number;
+            /** Blocked Won */
+            blocked_won: number;
+            /** Net As Traded */
+            net_as_traded: number;
+            /** Net With Rules */
+            net_with_rules: number;
+            /** Enough */
+            enough: boolean;
         };
         /**
          * SellCheckSchema
@@ -3170,6 +3911,31 @@ export interface components {
             /** Notes */
             notes?: string | null;
         };
+        /** TelegramTokenRequest */
+        TelegramTokenRequest: {
+            /** Token */
+            token: string;
+        };
+        /** TradeSyncRequest */
+        TradeSyncRequest: {
+            /**
+             * Days
+             * @default 365
+             */
+            days: number;
+        };
+        /** TradeSyncResponse */
+        TradeSyncResponse: {
+            /** New Trades */
+            new_trades: number;
+            /** Ignored Trades */
+            ignored_trades: number;
+            /**
+             * Synced From
+             * Format: date
+             */
+            synced_from: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -3456,6 +4222,501 @@ export interface operations {
             };
         };
     };
+    list_alerts_api_v1_alerts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSchema"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_alert_settings_api_v1_alerts_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSettingsSchema"];
+                };
+            };
+        };
+    };
+    update_alert_settings_api_v1_alerts_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSettingsSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connect_telegram_api_v1_alerts_telegram_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSettingsSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnect_telegram_api_v1_alerts_telegram_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSettingsSchema"];
+                };
+            };
+        };
+    };
+    find_people_api_v1_alerts_telegram_people_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSettingsSchema"];
+                };
+            };
+        };
+    };
+    send_test_api_v1_alerts_telegram_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_price_alerts_api_v1_alerts_prices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceAlertSchema"][];
+                };
+            };
+        };
+    };
+    create_price_alert_api_v1_alerts_prices_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PriceAlertCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceAlertSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_price_alert_api_v1_alerts_prices__alert_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_journal_api_v1_journal_get: {
+        parameters: {
+            query?: {
+                book?: "LIVE" | "PAPER";
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_trades_api_v1_journal_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TradeSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TradeSyncResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_note_api_v1_journal_notes_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JournalNoteSchema"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalNoteSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_rules_api_v1_journal_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisciplineStateSchema"];
+                };
+            };
+        };
+    };
+    put_rules_api_v1_journal_rules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisciplineRules"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisciplineStateSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    try_rules_api_v1_journal_rules_test_post: {
+        parameters: {
+            query?: {
+                book?: "LIVE" | "PAPER";
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisciplineRules"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleReplaySchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    latest_approval_api_v1_journal_approval_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalSchema"] | null;
+                };
+            };
+        };
+    };
+    get_fill_quality_api_v1_journal_fills_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillQualityResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     evaluate_strategy_payoff_api_v1_analytics_evaluate_post: {
         parameters: {
             query?: never;
@@ -3476,6 +4737,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PayoffEvaluateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    crash_drill_api_v1_analytics_crash_drill_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CrashDrillRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrashDrillResponse"];
                 };
             };
             /** @description Validation Error */

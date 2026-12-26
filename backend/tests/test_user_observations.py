@@ -11,6 +11,7 @@ import pytest
 
 from app.core.calendar import IST, get_expiries
 from app.providers.dhan_ws import DhanLiveMarketProvider, decode_dhan_binary_packet
+from app.providers.mock_static import MockStaticProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
@@ -192,3 +193,25 @@ async def test_modelled_bars_never_replace_or_mix_with_real_ones(tmp_path: Path)
     write_parquet_partitions(tmp_path, _bars(NEAR, range(25_200, 26_250, 50), "model"))
     chain, _ = await ParquetHistoricalProvider(tmp_path).get_option_chain("NIFTY", NEAR, as_of)
     assert chain.data_quality == "REAL"
+
+
+@pytest.mark.asyncio
+async def test_positions_and_chain_show_the_same_day_while_dhan_is_off(tmp_path: Path) -> None:
+    day, expiry = datetime(2026, 12, 3, 15, 29), date(2026, 12, 8)
+    bars = [
+        HistoricalOptionBar(day, "NIFTY", expiry, 25300.0, kind, px, px, px, px, 100, 100, 0.13, 25260.0, 25280.0)
+        for kind, px in (("CE", 142.5), ("PE", 156.3))
+    ]
+    write_parquet_partitions(tmp_path / "parquet", bars)
+    provider = DhanLiveMarketProvider(
+        DhanTokenManager(),
+        DhanScripMaster(tmp_path / "s.csv"),
+        mock_fallback=MockStaticProvider(),
+        parquet_provider=ParquetHistoricalProvider(parquet_dir=tmp_path / "parquet"),
+    )
+    chain, _ = await provider.get_option_chain("NIFTY", expiry=expiry)
+    row = next(r for r in chain.rows if r.strike == 25300.0)
+    quotes = await provider.get_contract_quotes([row.ce_contract_id, row.pe_contract_id])
+
+    assert [q.ltp for q in quotes.values()] == [row.ce_ltp, row.pe_ltp] == [142.5, 156.3]
+    assert not any(q.is_live for q in quotes.values())

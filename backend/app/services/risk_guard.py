@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import httpx
 from sqlalchemy import func, or_, select
@@ -53,6 +53,10 @@ _KILL_WATCH_S = 120.0  # keep checking this long that nothing filled after an em
 
 class RiskLimitError(RuntimeError):
     """Raised when pre-trade risk limits or margin checks reject an order."""
+
+
+class DisciplineCheck(Protocol):
+    async def check(self, session: AsyncSession, req: BatchOrderRequest, live: bool) -> None: ...
 
 
 def is_market_hours_ist(now_ist: datetime | None = None) -> bool:
@@ -134,6 +138,8 @@ class RiskGuardService:
         self.orders_in_flight: int = 0  # orders on their way to Dhan right now
         self._exit_epoch = 0  # goes up on unlock, so an exit still running knows it was called off
         self._watch_until = 0.0
+        self.discipline: DisciplineCheck | None = None  # the trader's own rules
+        self.on_kill: Callable[[KillSwitchTriggerResponse], None] | None = None
         self._mode_lock = asyncio.Lock()
         self._kill_lock = asyncio.Lock()
 
@@ -429,6 +435,9 @@ class RiskGuardService:
                 f"< required margin ₹{est_margin.total_margin:,.2f}"
                 f"{'' if est_margin.margin_source == 'dhan_span_api' else ' (our estimate)'}."
             )
+        # Last, so that a second person is only asked about an order that can go out.
+        if env == "LIVE" and self.discipline is not None:
+            await self.discipline.check(session, req, live=True)
 
     async def _open_lots(
         self,
@@ -534,7 +543,7 @@ class RiskGuardService:
                 f"Kill switch is on, but could not be saved ({exc.__class__.__name__}). "
                 "It would be lost if the server restarts."
             )
-        return KillSwitchTriggerResponse(
+        response = KillSwitchTriggerResponse(
             kill_switch_active=True,
             cancelled_orders=summary.cancelled,
             exited_positions=summary.exited,
@@ -546,6 +555,9 @@ class RiskGuardService:
             triggered_at=now_utc,
             reason=reason,
         )
+        if self.on_kill is not None:
+            self.on_kill(response)
+        return response
 
     def _headers(self) -> dict[str, str]:
         return {

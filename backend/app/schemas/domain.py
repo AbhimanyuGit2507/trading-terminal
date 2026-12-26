@@ -999,3 +999,244 @@ class PaperRuleCreate(BaseModel):
 
 class PaperRuleUpdate(BaseModel):
     active: bool
+
+
+# ------------------------------------------------------------ journal and discipline
+
+TradeBookName = Literal["LIVE", "PAPER"]
+_HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+class DisciplineRules(BaseModel):
+    """Limits on opening new trades. None or false means the rule is off."""
+
+    enabled: bool = False
+    include_paper: bool = False
+    max_trades_per_day: int | None = Field(default=None, ge=1, le=100)
+    max_losses_per_day: int | None = Field(default=None, ge=1, le=50)
+    stop_after_loss_inr: float | None = Field(default=None, gt=0, le=100_000_000)
+    pause_after_loss_min: int | None = Field(default=None, ge=1, le=375)
+    no_bigger_after_loss: bool = False
+    no_entry_before: str | None = Field(default=None, pattern=_HHMM)
+    no_entry_after: str | None = Field(default=None, pattern=_HHMM)
+    no_expiry_day: bool = False
+    no_uncovered_sells: bool = False
+    approval_over_lots: int | None = Field(default=None, ge=0, le=1000)  # live orders only
+
+
+class DisciplineStateSchema(BaseModel):
+    rules: DisciplineRules  # in force now
+    from_tomorrow: DisciplineRules | None  # a loosened version waiting for the next day
+    starts_on: date | None
+
+
+class JournalLegSchema(BaseModel):
+    contract_id: str
+    option_type: LegOptionType
+    strike: float | None
+    expiry: date
+    side: OptionSide
+    quantity: int
+    entry_price: float
+    exit_price: float | None
+    expired: bool
+
+
+class JournalTradeSchema(BaseModel):
+    symbol: str
+    opened_at: datetime
+    closed_at: datetime | None
+    status: Literal["OPEN", "CLOSED", "UNKNOWN"]
+    lots: float
+    gross: float
+    charges: float
+    net: float
+    habits: list[str]
+    legs: list[JournalLegSchema]
+
+
+class JournalSummarySchema(BaseModel):
+    trades: int
+    won: int
+    gross: float
+    charges: float
+    net: float
+    average_win: float | None
+    average_loss: float | None
+    worst_fall: float
+    winners_held_min: int | None
+    losers_held_min: int | None
+    open_trades: int
+    unknown_trades: int  # expired, but the index close that decides the result is not stored
+
+
+class JournalGroupSchema(BaseModel):
+    label: str
+    trades: int
+    won: int
+    net: float
+    average: float
+
+
+class JournalHabitSchema(BaseModel):
+    key: str
+    title: str
+    detail: str
+    trades: int
+    won: int
+    net: float
+    average: float
+    other_average: float | None
+    enough: bool
+    rule: dict[str, bool | int | float | str]
+
+
+class JournalDaySchema(BaseModel):
+    day: date
+    trades: int
+    net: float
+
+
+class RuleReplaySchema(BaseModel):
+    trades: int
+    blocked: int
+    blocked_won: int
+    net_as_traded: float
+    net_with_rules: float
+    enough: bool
+
+
+class JournalNoteSchema(BaseModel):
+    day: date
+    note: str = Field(max_length=4000)
+
+
+class JournalResponse(BaseModel):
+    book: TradeBookName
+    from_day: date
+    to_day: date
+    synced_from: date | None  # how far back Dhan's trades are stored
+    synced_at: datetime | None
+    ignored_trades: int  # shares and stock options, which this journal does not cover
+    summary: JournalSummarySchema
+    habits: list[JournalHabitSchema]
+    time_of_day: list[JournalGroupSchema]
+    days: list[JournalDaySchema]
+    trades: list[JournalTradeSchema]
+    notes: list[JournalNoteSchema]
+
+
+class TradeSyncRequest(BaseModel):
+    days: int = Field(default=365, ge=1, le=1100)
+
+
+class TradeSyncResponse(BaseModel):
+    new_trades: int
+    ignored_trades: int
+    synced_from: date
+
+
+# ------------------------------------------------------------------- crash drill
+
+
+class CrashDrillRequest(BaseModel):
+    spot: float = Field(gt=0)
+    as_of: datetime
+    legs: list[StrategyLegSchema] = Field(min_length=1, max_length=40)
+
+
+class CrashDaySchema(BaseModel):
+    day: date
+    index_move_pct: float
+    vix_from: float
+    vix_to: float
+    spot: float
+    pnl: float
+
+
+class CrashBucketSchema(BaseModel):
+    from_pnl: float
+    to_pnl: float
+    days: int
+
+
+class CrashDrillResponse(BaseModel):
+    symbol: IndexSymbol
+    days: int
+    first_day: date
+    last_day: date
+    losing_days: int
+    typical_bad_day: float  # beaten by 19 days out of 20
+    rare_bad_day: float  # beaten by 99 days out of 100
+    loss_limit: float
+    days_over_limit: int
+    worst: list[CrashDaySchema]
+    best: list[CrashDaySchema]
+    crashes: list[CrashDaySchema]  # the biggest index falls and rises, whatever the position made
+    buckets: list[CrashBucketSchema]
+
+
+# ------------------------------------------------------------------------ alerts
+
+AlertKind = Literal["ORDERS", "RISK", "CONNECTION", "PRICE", "PAPER", "DISCIPLINE", "SUMMARY"]
+
+
+class AlertSchema(BaseModel):
+    id: UUID
+    at: datetime
+    kind: AlertKind
+    message: str
+    delivery: Literal["PENDING", "SENT", "FAILED", "OFF"]
+
+
+class AlertSettingsSchema(BaseModel):
+    bot_name: str | None  # None until a bot is connected
+    people: list[str]
+    approver: str | None
+    muted: list[AlertKind]
+
+
+class TelegramTokenRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=100, pattern=r"^\d+:[A-Za-z0-9_-]+$")
+
+
+class AlertSettingsUpdate(BaseModel):
+    muted: list[AlertKind] | None = None
+    approver: str | None = None  # a name from `people`
+
+
+class ApprovalSchema(BaseModel):
+    summary: str
+    approver: str
+    status: Literal["PENDING", "APPROVED", "REJECTED"]
+    created_at: datetime
+
+
+class FillGroupSchema(BaseModel):
+    label: str
+    fills: int
+    real_points: float  # paid per unit against the middle of bid and ask
+    assumed_points: float  # what the strategy tests assume
+    real_cost: float
+    assumed_cost: float
+
+
+class FillQualityResponse(BaseModel):
+    fills: int
+    enough: bool
+    overall: FillGroupSchema | None
+    groups: list[FillGroupSchema]
+
+
+class PriceAlertCreate(BaseModel):
+    contract_ids: list[str] = Field(min_length=1, max_length=8)  # several = their combined price
+    direction: Literal["ABOVE", "BELOW"]
+    level: float = Field(gt=0)
+    note: str = Field(default="", max_length=200)
+
+
+class PriceAlertSchema(PriceAlertCreate):
+    id: UUID
+    created_at: datetime
+    last_price: float | None
+    triggered_at: datetime | None

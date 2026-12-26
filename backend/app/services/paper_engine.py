@@ -8,7 +8,7 @@ in the database, so a restart carries on where it left off.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -104,10 +104,12 @@ class PaperEngine:
         sessions: async_sessionmaker[AsyncSession],
         provider: DhanLiveMarketProvider,
         parquet_dir: str | Path,
+        tell: Callable[[str], None] | None = None,
     ) -> None:
         self.sessions = sessions
         self.provider = provider
         self.parquet_dir = parquet_dir
+        self._tell = tell
 
     async def tick(self, now: datetime | None = None) -> None:
         now = (now or datetime.now(IST)).astimezone(IST)
@@ -304,3 +306,5 @@ class PaperEngine:
             )
         )
         await session.commit()
+        if self._tell is not None:
+            self._tell(f"Paper trade, {rule.name}: {message}")

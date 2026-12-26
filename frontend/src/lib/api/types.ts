@@ -93,6 +93,23 @@ export type SimulatorStepRequest = ApiSchemas["SimulatorStepRequest"];
 export type SimulatorStepResponse = ApiSchemas["SimulatorStepResponse"];
 export type WsSubscribeMessage = Partial<ApiSchemas["WsSubscribeMessage"]> &
   Pick<ApiSchemas["WsSubscribeMessage"], "action">;
+export type Journal = ApiSchemas["JournalResponse"];
+export type JournalHabit = ApiSchemas["JournalHabitSchema"];
+export type JournalTrade = ApiSchemas["JournalTradeSchema"];
+export type DisciplineRules = Required<ApiSchemas["DisciplineRules"]>;
+export type DisciplineState = Omit<ApiSchemas["DisciplineStateSchema"], "rules" | "from_tomorrow"> & {
+  rules: DisciplineRules;
+  from_tomorrow: DisciplineRules | null;
+};
+export type RuleReplay = ApiSchemas["RuleReplaySchema"];
+export type FillQuality = ApiSchemas["FillQualityResponse"];
+export type TradeSync = ApiSchemas["TradeSyncResponse"];
+export type Approval = ApiSchemas["ApprovalSchema"];
+export type CrashDrillResult = ApiSchemas["CrashDrillResponse"];
+export type AlertItem = ApiSchemas["AlertSchema"];
+export type AlertSettings = ApiSchemas["AlertSettingsSchema"];
+export type PriceAlert = ApiSchemas["PriceAlertSchema"];
+export type TradeBookName = Journal["book"];
 export type WsTickFrame = ApiSchemas["WsTickFrameSchema"];
 
 export interface MarketScheduleResponse {

@@ -14,7 +14,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, get_args
 from uuid import UUID
@@ -183,7 +183,7 @@ class DhanExecutionProvider:
         tok = self._tokens.access_token
         if not cid or not tok or self._tokens.token_expired:
             raise DhanAuthError(
-                "Valid DhanHQ Client ID & Access Token required for Sandbox/Live execution."
+                "Connect your Dhan account first: this needs a valid client ID and access token."
             )
         return cid, {
             "access-token": tok,
@@ -327,6 +327,14 @@ class DhanExecutionProvider:
                 )
             )
         return positions
+
+    async def fetch_trades_today(self) -> list[dict[str, Any]]:
+        """Today's executions in the real account, wherever the orders were placed."""
+        return _as_items(await self._get_json(f"{base_url_for_env('LIVE')}/trades", "LIVE"))
+
+    async def fetch_trade_history(self, first: date, last: date, page: int) -> list[dict[str, Any]]:
+        url = f"{base_url_for_env('LIVE')}/trades/{first.isoformat()}/{last.isoformat()}/{page}"
+        return _as_items(await self._get_json(url, "LIVE"))
 
     async def reconcile_orders(self, session: AsyncSession, env: DhanEnv) -> BrokerReconcileResponse:
         """Bring our order log in line with Dhan's order book."""
@@ -1051,6 +1059,8 @@ class DhanExecutionProvider:
 
         def new_row(plan: _PlannedLeg, lots: int, **extra: Any) -> LiveOrderModel:
             entry = plan.instr.entry_price
+            quote = quotes.get(plan.instr.contract_id)
+            live = quote is not None and quote.is_live
             return LiveOrderModel(
                 strategy_id=strategy_id,
                 trading_mode=req.trading_mode,
@@ -1078,6 +1088,9 @@ class DhanExecutionProvider:
                     "leg_id": plan.instr.leg_id,
                     "leg_index": plan.index,
                     "entry_price": str(entry) if entry is not None else None,
+                    # The market when the order was sent, to judge the fill by later.
+                    "bid": quote.bid if quote is not None and live else None,
+                    "ask": quote.ask if quote is not None and live else None,
                 },
                 **extra,
             )
@@ -1246,6 +1259,8 @@ class CompositeExecutionProvider:
         if self._risk_guard is not None:
             if req.trading_mode == "PAPER_LIVE":
                 await self._risk_guard.validate_paper_trade(req)
+                if self._risk_guard.discipline is not None and req.action not in EXIT_ACTIONS:
+                    await self._risk_guard.discipline.check(session, req, live=False)
             elif self._risk_guard.daily_kill_switch_active and req.action not in EXIT_ACTIONS:
                 raise KillSwitchEngagedError(
                     "Execution blocked: Daily Kill Switch is active. Unlock manually to resume."
