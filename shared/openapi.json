@@ -3698,6 +3698,58 @@
             "type": "boolean",
             "title": "Allow Modelled",
             "default": false
+          },
+          "vix_min": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix Min"
+          },
+          "vix_max": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 200.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix Max"
+          },
+          "gap_min_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 50.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Min Pct"
+          },
+          "gap_max_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 50.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Max Pct"
           }
         },
         "type": "object",
@@ -3801,6 +3853,11 @@
             },
             "type": "object",
             "title": "Skipped Days"
+          },
+          "filtered_days": {
+            "type": "integer",
+            "title": "Filtered Days",
+            "default": 0
           },
           "warnings": {
             "items": {

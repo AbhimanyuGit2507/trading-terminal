@@ -5,8 +5,11 @@ from __future__ import annotations
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
+
 from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.schemas.domain import BacktestLegRule, BacktestRunRequest
+from app.services import backtest_engine
 from app.services.backtest_engine import run_parquet_backtest
 from app.services.historical_ingestor import HistoricalOptionBar, write_parquet_partitions
 
@@ -249,3 +252,26 @@ def test_overall_stop_ends_the_day_with_a_leg_still_waiting(tmp_path: Path) -> N
     assert res.trades[0].exit_reason == "Portfolio Max Loss"
     assert res.total_pnl == -50 * 65
     assert "24450" not in res.trades[0].legs_summary
+
+
+def test_vix_and_gap_filters_use_only_what_was_known_at_the_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    d0, d3 = date(2026, 11, 17), date(2026, 11, 20)
+    closes = [(d0, 24350.0, 12.0), (D1, 24350.0, 22.0), (D2, 24000.0, 13.0)]
+    monkeypatch.setattr(backtest_engine, "load_index_closes", lambda _: closes)
+    bars = [
+        _flat(day, hh, mm, 100, spot=24350.0) for day in (D1, D2, d3) for hh, mm in ((9, 15), (9, 20), (15, 20))
+    ]
+    days = lambda res: [t.trade_date for t in res.trades]
+
+    calm = _run(tmp_path, bars, vix_max=15.0)  # the day before D2 closed at 22; D2's own 13 must not count
+    assert (days(calm), calm.filtered_days, calm.skipped_days) == ([D1, d3], 1, {})
+    assert days(_run(tmp_path, bars, vix_min=15.0)) == [D2]
+    assert days(_run(tmp_path, bars, gap_min_pct=1.0)) == [d3]  # opened 1.46% above 24,000
+    assert days(_run(tmp_path, bars, gap_max_pct=1.0)) == [D1, D2]
+    assert days(_run(tmp_path, bars)) == [D1, D2, d3]
+
+    closes.clear()  # nothing stored: the days are reported, not traded
+    unknown = _run(tmp_path, bars, vix_max=15.0)
+    assert unknown.total_trades == 0 and sum(unknown.skipped_days.values()) == 3
+    with pytest.raises(ValueError, match="must not be above"):
+        _run(tmp_path, bars, vix_min=20.0, vix_max=10.0)

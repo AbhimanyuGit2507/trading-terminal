@@ -725,6 +725,12 @@ class BacktestRunRequest(BaseModel):
     lock_profit_trigger_inr: float | None = Field(default=None, gt=0.0)
     lock_profit_floor_inr: float = Field(default=0.0, ge=0.0)
     allow_modelled: bool = False  # also test days that only have estimated prices
+    # India VIX at the previous day's close, so the filter never knows the future.
+    vix_min: float | None = Field(default=None, ge=0.0, le=200.0)
+    vix_max: float | None = Field(default=None, gt=0.0, le=200.0)
+    # Size of the opening gap against the previous close, up or down, in percent.
+    gap_min_pct: float | None = Field(default=None, ge=0.0, le=50.0)
+    gap_max_pct: float | None = Field(default=None, ge=0.0, le=50.0)
 
 
 class BacktestTradeRecord(BaseModel):
@@ -770,6 +776,7 @@ class BacktestRunResponse(BaseModel):
     equity_curve: list[BacktestEquityPoint]
     days_tested: int = 0
     skipped_days: dict[str, int] = Field(default_factory=dict)  # reason -> number of days
+    filtered_days: int = 0  # left out by the VIX and gap filters
     warnings: list[str] = Field(default_factory=list)
     trades: list[BacktestTradeRecord]
 

@@ -9,14 +9,15 @@ Scores out of 10, by judgement, against that goal.
 | Area | Before | Now | What still holds it back |
 |---|---|---|---|
 | Strategy builder and simulator | 6 | 8 | Far expiries use estimated prices until real history is downloaded |
-| Backtester | 4 | 7.5 | No VIX filter, range breakout or parameter comparison |
+| Backtester | 4 | 8 | No range breakout or parameter comparison |
 | Live Dhan orders | 3 | 6.5 | Not yet proven on a real account |
 | Safety (loss limit, kill switch, stops) | 3 | 7 | Works only while the server is awake |
 | Status and error messages | 4 | 8 | |
 | Phone use | 2 | 6.5 | Works, but many controls are small |
+| Learning from your own trades | 0 | 7 | Dhan's real history format not yet seen |
 | Hosting | 3 | 3 | Free Render plan, see below |
 | Automation | 0 | 5 | Testing and paper trading work; no live orders on purpose |
-| **Overall** | **4** | **6.5** | |
+| **Overall** | **4** | **7** | The first live test, hosting, and the gaps in [COMPETITION.md](COMPETITION.md) |
 
 ## Before real money
 
@@ -39,13 +40,17 @@ These could only be tested against a simulated Dhan, so the first live test is t
 
 ## Next features
 
-| Order | Feature | Why |
-|---|---|---|
-| 1 | Download real history for each index | Backtests are only as good as their data |
-| 2 | Phone or Telegram alerts for fills, stops and disconnects | The user should not have to watch the screen |
-| 3 | Add a VIX filter to the backtester (daily VIX is now stored) | Common StockMock filter |
-| 4 | Range breakout entry, compare several settings side by side | Common StockMock features |
-| 5 | Automatic daily Dhan login | Tokens last 24 hours; automation can't run without this |
+First: download real minute history for each index, and automatic daily Dhan login (tokens last 24 hours). Then the list in [COMPETITION.md](COMPETITION.md).
+
+## Journal, rules, alerts and crash drill
+
+- **Journal.** Copies the account's trades from Dhan, reading only. Legs opened within 2 minutes count as one trade. It prices seven habits, such as rushing back in after a loss.
+- **Rules.** They stop new risk only. Exits and buying cover always go through. A stricter rule starts at once, a looser one the next day. If Dhan's trades can't be read, new live trades are refused. Trades made in Dhan's own app count but can't be stopped.
+- **Second person.** Live orders above a chosen size need a yes on Telegram. It covers exactly that order, once, for 10 minutes, and never sends the order itself.
+- **Alerts.** Fills, losses at 50% and 80% of the limit, token expiry, blocked trades, prices and a day summary. They are sent only while the server is awake.
+- **Crash drill.** What the open position would have made or lost on each day since 2021. On the 20 biggest days it missed a weekly straddle by 8% on average. Condors lost 13% more than shown, and 17,053 instead of 9,928 rupees on 4 June 2024.
+
+Not yet proven: Dhan's real trade history (built from its documentation) and a real Telegram bot.
 
 ## Automation: what is built
 

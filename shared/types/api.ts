@@ -1440,6 +1440,14 @@ export interface components {
              * @default false
              */
             allow_modelled: boolean;
+            /** Vix Min */
+            vix_min?: number | null;
+            /** Vix Max */
+            vix_max?: number | null;
+            /** Gap Min Pct */
+            gap_min_pct?: number | null;
+            /** Gap Max Pct */
+            gap_max_pct?: number | null;
         };
         /** BacktestRunResponse */
         BacktestRunResponse: {
@@ -1495,6 +1503,11 @@ export interface components {
             skipped_days?: {
                 [key: string]: number;
             };
+            /**
+             * Filtered Days
+             * @default 0
+             */
+            filtered_days: number;
             /** Warnings */
             warnings?: string[];
             /** Trades */
