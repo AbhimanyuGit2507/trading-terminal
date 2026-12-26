@@ -282,7 +282,9 @@ def iter_days(
                 bars = recorded_bars(con, path, "timestamp_ist >= ? AND timestamp_ist < ?")
                 con.execute(
                     f"CREATE OR REPLACE TEMP TABLE day AS SELECT * FROM {bars}",
-                    [begin, begin + timedelta(days=1)],
+                    # Options trade on after the shares stop, with the index standing still. Tests end
+                    # with the shares, so that every year is measured over the same hours.
+                    [begin, begin + timedelta(minutes=_CLOSE_MIN)],
                 )
                 recorded = {r[0] for r in con.execute("SELECT DISTINCT expiry FROM day").fetchall()}
                 index = {

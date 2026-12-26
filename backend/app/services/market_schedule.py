@@ -13,9 +13,13 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.calendar import options_close
+
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 _SETTINGS_KEY = "market_schedule_v1"
+DEFAULT_CLOSE = "15:45"
+_OLD_DEFAULT_CLOSE = "15:30"  # shipped before the exchanges extended the session
 _AUTO_INGEST_SYMBOLS = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
 
 DEFAULT_HOLIDAYS: tuple[str, ...] = (
@@ -87,7 +91,7 @@ def _parse_hhmm(val: str, fallback: time) -> time:
 @dataclass
 class MarketScheduleService:
     market_open_ist: str = "09:15"
-    market_close_ist: str = "15:30"
+    market_close_ist: str = DEFAULT_CLOSE
     trading_weekdays: list[int] = field(default_factory=lambda: [0, 1, 2, 3, 4])
     holidays: set[date] = field(
         default_factory=lambda: {date.fromisoformat(d) for d in DEFAULT_HOLIDAYS}
@@ -101,8 +105,11 @@ class MarketScheduleService:
     def open_time(self) -> time:
         return _parse_hhmm(self.market_open_ist, time(9, 15))
 
-    def close_time(self) -> time:
-        return _parse_hhmm(self.market_close_ist, time(15, 30))
+    def close_time(self, day: date | None = None) -> time:
+        """The user's own closing time, or else the exchange's for that day."""
+        if self.market_close_ist == DEFAULT_CLOSE and day is not None:
+            return options_close(day)
+        return _parse_hhmm(self.market_close_ist, time(15, 45))
 
     def auto_ingest_time(self) -> time:
         return _parse_hhmm(self.auto_ingest_time_ist, time(17, 0))
@@ -118,7 +125,7 @@ class MarketScheduleService:
         if d in self.holidays:
             return False, "HOLIDAY"
         t = local.time()
-        if t < self.open_time() or t > self.close_time():
+        if t < self.open_time() or t > self.close_time(d):
             return False, "OFF_HOURS"
         return True, "OPEN"
 
@@ -126,15 +133,15 @@ class MarketScheduleService:
         local = dt_ist.astimezone(IST) if dt_ist.tzinfo else dt_ist.replace(tzinfo=IST)
         d = local.date()
         if self.is_trading_day(d) and local.time() >= self.open_time():
-            if local.time() <= self.close_time():
+            if local.time() <= self.close_time(d):
                 return local
-            return datetime.combine(d, self.close_time(), tzinfo=IST)
+            return datetime.combine(d, self.close_time(d), tzinfo=IST)
         cur = d - timedelta(days=1)
         for _ in range(30):
             if self.is_trading_day(cur):
-                return datetime.combine(cur, self.close_time(), tzinfo=IST)
+                return datetime.combine(cur, self.close_time(cur), tzinfo=IST)
             cur -= timedelta(days=1)
-        return datetime.combine(d, self.close_time(), tzinfo=IST)
+        return datetime.combine(d, self.close_time(d), tzinfo=IST)
 
     def to_dict(self) -> dict[str, object]:
         now_ist = datetime.now(IST)
@@ -158,7 +165,7 @@ class MarketScheduleService:
             _parse_hhmm(str(data["market_open_ist"]), time(9, 15))
             self.market_open_ist = str(data["market_open_ist"]).strip()[:5]
         if isinstance(data.get("market_close_ist"), str):
-            _parse_hhmm(str(data["market_close_ist"]), time(15, 30))
+            _parse_hhmm(str(data["market_close_ist"]), time(15, 45))
             self.market_close_ist = str(data["market_close_ist"]).strip()[:5]
         if isinstance(data.get("trading_weekdays"), list):
             days = [int(x) for x in data["trading_weekdays"] if isinstance(x, int) and 0 <= x <= 6]
@@ -191,6 +198,8 @@ class MarketScheduleService:
     def restore_saved(self, data: dict[str, object]) -> None:
         """Load saved settings, keeping the user's holiday edits but adding newly shipped dates."""
         self.apply_payload(data)
+        if self.market_close_ist == data.get("default_close", _OLD_DEFAULT_CLOSE):
+            self.market_close_ist = DEFAULT_CLOSE  # never changed by the user: follow the exchange
         if not isinstance(data.get("holidays"), list):
             return
         shipped_then = data.get("default_holidays")
@@ -228,7 +237,7 @@ class MarketScheduleService:
 
     async def save_to_db(self, session: AsyncSession) -> None:
         await self._ensure_table(session)
-        payload = json.dumps({**self.to_dict(), "default_holidays": list(DEFAULT_HOLIDAYS)})
+        payload = json.dumps({**self.to_dict(), "default_holidays": list(DEFAULT_HOLIDAYS), "default_close": DEFAULT_CLOSE})
         await session.execute(
             text(
                 "INSERT INTO system_settings (key, value_json, updated_at) "

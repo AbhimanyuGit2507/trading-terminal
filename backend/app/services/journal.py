@@ -213,7 +213,7 @@ def find_habits(trades: list[Trade]) -> tuple[list[JournalHabitSchema], dict[int
 
 
 def by_time_of_day(trades: list[Trade]) -> list[JournalGroupSchema]:
-    slots = (("09:15 to 10:00", 10), ("10:00 to 12:00", 12), ("12:00 to 14:00", 14), ("14:00 to 15:30", 24))
+    slots = (("09:15 to 10:00", 10), ("10:00 to 12:00", 12), ("12:00 to 14:00", 14), ("14:00 to close", 24))
     groups: dict[str, list[Trade]] = {label: [] for label, _ in slots}
     for t in trades:
         if t.status == "CLOSED":

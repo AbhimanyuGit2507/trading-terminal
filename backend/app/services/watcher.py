@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.calendar import IST, is_trading_day
+from app.core.calendar import IST, is_trading_day, options_close
 from app.core.contracts import contract_name, parse_contract_id
 from app.core.security import redact_secrets
 from app.db.models import BrokerTradeModel, PriceAlertModel
@@ -34,8 +34,7 @@ logger = logging.getLogger(__name__)
 
 _MORNING = time(8, 45)
 _OPEN = time(9, 15)
-_CLOSE = time(15, 30)
-_EVENING = time(15, 40)
+_EVENING = time(15, 55)  # after the last session has ended
 _LOSS_WARNINGS = (0.8, 0.5)  # share of the daily loss limit
 _OLD_NEWS = timedelta(minutes=10)
 _TRADES_EVERY = timedelta(seconds=30)
@@ -73,7 +72,7 @@ class Watcher:
         clock = now.time()
         if clock >= _MORNING:
             self._check_token(now)
-        if _OPEN <= clock <= _CLOSE:
+        if _OPEN <= clock <= options_close(now.date()):
             self._check_loss(now)
             await self._guarded(self._check_prices(now))
         if _OPEN <= clock <= _EVENING:
@@ -96,7 +95,7 @@ class Watcher:
         if not self.tokens.client_id:
             return  # Dhan was never connected here
         day = now.date()
-        end = datetime.combine(day, _CLOSE, IST)
+        end = datetime.combine(day, options_close(day), IST)
         expires = self.tokens.expires_at
         if expires is not None and expires.tzinfo is None:
             expires = expires.replace(tzinfo=UTC)

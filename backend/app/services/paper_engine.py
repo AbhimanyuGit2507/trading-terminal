@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.calendar import IST, get_instrument_spec, is_trading_day
+from app.core.calendar import IST, get_instrument_spec, is_trading_day, options_close
 from app.core.security import redact_secrets
 from app.db.models import PaperLogModel, PaperRuleModel, PaperTradeModel
 from app.providers.dhan_ws import DhanLiveMarketProvider
@@ -152,7 +152,7 @@ class PaperEngine:
                 fills = settlement_fills(plan, closes[trade.expiry])
                 await self._close(session, rule, trade, plan, fills, "Held to expiry", now, True)
             return
-        if not is_trading_day(today) or not _OPEN <= now.time() <= time(15, 30):
+        if not is_trading_day(today) or not _OPEN <= now.time() <= options_close(today):
             return
         chain = await self.provider.live_option_chain("NIFTY", trade.expiry)
         in_window = DECISION_FROM <= now.time() <= DECISION_UNTIL

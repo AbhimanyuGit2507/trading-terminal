@@ -11,7 +11,6 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from datetime import time as clock_time
 from typing import TYPE_CHECKING, Any
 
 import duckdb
@@ -25,6 +24,7 @@ from app.core.calendar import (
     future_contract_for,
     get_instrument_spec,
     has_expired,
+    last_bar,
     time_to_expiry_years,
     to_ist,
 )
@@ -544,7 +544,7 @@ class DhanLiveMarketProvider:
                     "interval": "1",
                     "oi": False,
                     "fromDate": f"{today.isoformat()} 09:15:00",
-                    "toDate": f"{today.isoformat()} 15:30:00",
+                    "toDate": f"{today.isoformat()} 15:45:00",
                 },
             )
             if resp.status_code < 400:
@@ -714,12 +714,12 @@ class DhanLiveMarketProvider:
             ]
         return calendar_get_expiries(sym, now_ist, count=count)
 
-    async def _last_stored_moment(self, symbol: str) -> datetime | None:
+    async def _last_stored_moment(self, symbol: str, expiry: date | None = None) -> datetime | None:
         """The close of the newest stored day, which stands in for live prices while Dhan is off."""
         if self.parquet_provider is None:
             return None
         day = await asyncio.to_thread(self.parquet_provider.latest_date, symbol)
-        return datetime.combine(day, clock_time(15, 29, 59, 999999), tzinfo=IST) if day else None
+        return last_bar(day, expiry).replace(second=59, microsecond=999999, tzinfo=IST) if day else None
 
     async def get_option_chain(
         self, symbol: str, expiry: date | None = None, as_of: datetime | None = None
@@ -738,7 +738,9 @@ class DhanLiveMarketProvider:
 
         # 1. No live Dhan data: the last recorded day, else (tests only) the mock, else an empty chain
         if not self.token_manager.market_data_ready():
-            latest_dt = await self._last_stored_moment(sym)
+            latest_dt = await self._last_stored_moment(sym, expiry if as_of is not None else chosen_expiry)
+            if latest_dt is not None and as_of is not None and now_ist.date() == latest_dt.date():
+                latest_dt = min(latest_dt, now_ist)
             if self.parquet_provider is not None and latest_dt is not None:
                 try:
                     if as_of is not None:
@@ -764,7 +766,7 @@ class DhanLiveMarketProvider:
 
         if spot_tick is None or spot_tick.ltp <= 0:
             if resolve_effective_as_of(None)[1]:  # closed: the last session's recorded prices are the newest
-                latest_dt = await self._last_stored_moment(sym)
+                latest_dt = await self._last_stored_moment(sym, chosen_expiry)
                 if self.parquet_provider is not None and latest_dt is not None:
                     with suppress(FileNotFoundError, ValueError, duckdb.Error):
                         stored, _ = await self.parquet_provider.get_option_chain(

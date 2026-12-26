@@ -16,10 +16,13 @@ import duckdb
 
 from app.core.calendar import (
     IST,
+    MARKET_CLOSE_IST,
     ExpiryInfo,
     InstrumentSpec,
     future_contract_for,
     get_instrument_spec,
+    has_expired,
+    last_bar,
     time_to_expiry_years,
     to_ist,
 )
@@ -78,7 +81,7 @@ class ParquetHistoricalProvider:
             return cached
 
         session_open = datetime(bar_date.year, bar_date.month, bar_date.day, 9, 15, 0)
-        session_last = datetime(bar_date.year, bar_date.month, bar_date.day, 15, 29, 0)
+        session_last = last_bar(bar_date)
         with one_version(part_path) as part_path, duckdb.connect(":memory:") as con:
             con.execute("SET memory_limit='96MB'; SET threads=1;")
             rows = con.execute(
@@ -142,8 +145,9 @@ class ParquetHistoricalProvider:
             day = self._load_day_cached(symbol.upper(), d)
         except FileNotFoundError:
             return None
-        cutoff = datetime(d.year, d.month, d.day, 15, 0)
-        closing = [px for ts, px in day.spot_by_ts.items() if ts >= cutoff and px > 0]
+        # Options trade on after the shares stop, with the index standing still.
+        end = datetime.combine(d, MARKET_CLOSE_IST)
+        closing = [px for ts, px in day.spot_by_ts.items() if end - timedelta(minutes=30) <= ts < end and px > 0]
         return round(sum(closing) / len(closing), 2) if closing else None
 
     def has_data_for_date(self, symbol: str, d: date) -> bool:
@@ -168,7 +172,7 @@ class ParquetHistoricalProvider:
             return cal_expiries
 
         day_bars = await asyncio.to_thread(self._load_day_cached, symbol.upper(), today)
-        exp_rows = day_bars.expiries_present
+        exp_rows = [d for d in day_bars.expiries_present if not has_expired(d, now_ist)]
         if not exp_rows:
             return cal_expiries
 
@@ -210,11 +214,11 @@ class ParquetHistoricalProvider:
         expiries = await self.get_expiries(sym, as_of=now_ist)
         if not expiries:
             raise ValueError(f"No active expiries found for {sym} on {bar_date.isoformat()}")
-        if expiry is not None and expiry < bar_date:
+        if expiry is not None and has_expired(expiry, now_ist):
             expiry = None  # the clock has moved past it: continue with the nearest live expiry
-        # Clamp bar timestamp inside trading session [09:15, 15:29] for intra-session lookup
+        # Keep the moment inside the trading session
         session_open = datetime(bar_date.year, bar_date.month, bar_date.day, 9, 15, 0)
-        session_last = datetime(bar_date.year, bar_date.month, bar_date.day, 15, 29, 0)
+        session_last = last_bar(bar_date)
         bar_naive = now_ist.replace(second=0, microsecond=0, tzinfo=None)
         bar_naive = max(session_open, min(session_last, bar_naive))
         ff_start = max(session_open, bar_naive - timedelta(minutes=self.forward_fill_minutes))
@@ -226,7 +230,8 @@ class ParquetHistoricalProvider:
 
         spot_val = day_bars.spot_by_ts[day_bars.timestamps[idx]]
         # An expiry picked by the user stays picked, even if nothing was recorded for it.
-        chosen_expiry = expiry or (day_bars.expiries_present or [expiries[0].expiry_date])[0]
+        recorded = [d for d in day_bars.expiries_present if not has_expired(d, now_ist)]
+        chosen_expiry = expiry or (recorded or [expiries[0].expiry_date])[0]
         exp_ts_map = day_bars.bars_by_exp_ts.get(chosen_expiry, {})
 
         latest_by_key: dict[tuple[float, str], tuple[float, int, float]] = {}

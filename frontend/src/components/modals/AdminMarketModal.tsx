@@ -36,7 +36,7 @@ export function AdminMarketModal() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [marketOpenIst, setMarketOpenIst] = useState("09:15");
-  const [marketCloseIst, setMarketCloseIst] = useState("15:30");
+  const [marketCloseIst, setMarketCloseIst] = useState("15:45");
   const [tradingWeekdays, setTradingWeekdays] = useState<number[]>([0, 1, 2, 3, 4]);
   const [holidays, setHolidays] = useState<string[]>([]);
   const [newHoliday, setNewHoliday] = useState("");
