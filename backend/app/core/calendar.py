@@ -256,6 +256,8 @@ def get_expiries(
     )
     today = now_ist.date()
     sym = symbol.upper()
+    if not is_index(sym):
+        count = min(count, 3)  # the exchange never opens more months of a stock
     candidates = _listed_expiries(sym, today) or _calendar_expiries(sym, today, count)
     live = sorted((d, monthly) for d, monthly in candidates.items() if not has_expired(d, now_ist, sym))
 

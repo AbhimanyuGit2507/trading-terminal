@@ -43,7 +43,7 @@ import {
   type QuantLeg,
 } from "@/lib/quant";
 import { bookPnl } from "@/lib/orders/book";
-import { showPrice } from "@/lib/prices";
+import { NO_PRICE, showPrice } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
 import { type PayoffRightTab, useUiStore } from "@/stores/uiStore";
@@ -171,7 +171,7 @@ export function PayoffPanel() {
   const [subError, setSubError] = useState<string | null>(null);
 
   const effectiveLegs = useMemo(
-    // One index at a time: a NIFTY leg can't be drawn against BANKNIFTY's price.
+    // One index or stock at a time: a NIFTY leg can't be drawn against BANKNIFTY's price.
     () => getEffectiveLegs(legs, lotMultiplier).filter((l) => l.symbol === symbol),
     [legs, lotMultiplier, symbol]
   );
@@ -223,7 +223,7 @@ export function PayoffPanel() {
   );
 
   const quantLegs = useMemo(
-    // Without the index price there is no curve to draw.
+    // Without its price there is no curve to draw.
     () => (spot > 0 ? effectiveLegs.map((l) => toQuantLeg(l, spot, resolveLegQuote(l))) : []),
     [effectiveLegs, spot, resolveLegQuote]
   );
@@ -1537,7 +1537,7 @@ export function PayoffPanel() {
             type="button"
             onClick={togglePnlUnit}
             className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-200 hover:border-slate-600 hover:text-white"
-            title="Switch payoff units between ₹ INR and Index Points"
+            title="Switch payoff units between ₹ INR and points"
           >
             {pnlUnit === "INR" ? "₹ INR" : "Pts"}
           </button>
@@ -1562,7 +1562,7 @@ export function PayoffPanel() {
       {effectiveLegs.length < legs.length && (
         <p className="shrink-0 border-b border-slate-800 bg-amber-950/40 px-2.5 py-1 text-[11px] text-amber-200">
           Only {symbol} legs are drawn here. {legs.length - effectiveLegs.length} leg(s) of another
-          index are left out.
+          index or stock are left out.
         </p>
       )}
 
@@ -1633,7 +1633,7 @@ export function PayoffPanel() {
                   </strong>{" "}
                   · Max Pain:{" "}
                   <strong className="text-slate-200">
-                    {showPrice(oiProfile?.max_pain ?? marketMaxPain, 0)}
+                    {(oiProfile?.max_pain ?? marketMaxPain) || NO_PRICE}
                   </strong>
                 </span>
               )}

@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import { CARD, errorText, money, Problem, QUIET_BUTTON } from "@/components/ui/panel";
 import { getDhanPositions } from "@/lib/api/client";
 import type { BrokerPositionRecord } from "@/lib/api/types";
+import { getIstDateStr } from "@/lib/format";
 import { exitsText, isOpenTrade, statusText } from "@/lib/intraday";
 import { goTo } from "@/lib/navigation";
+import { sharesAhead } from "@/lib/stocks";
 import { useIntradayStore } from "@/stores/intradayStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -64,8 +66,11 @@ export function OpenNow() {
             <ul className="mt-1 divide-y divide-slate-800">
               {positions.map((p) => (
                 <li key={`${p.security_id}-${p.product_type}`} className="flex justify-between gap-3 py-1.5 text-xs">
-                  <span className="min-w-0 truncate text-slate-200">
+                  <span className="min-w-0 text-slate-200">
                     {p.net_qty > 0 ? "Bought" : "Sold"} {Math.abs(p.net_qty)} {p.trading_symbol}
+                    {sharesAhead(p.contract_id, getIstDateStr()) && (
+                      <span className="block text-[11px] text-amber-200">{sharesAhead(p.contract_id, getIstDateStr())}</span>
+                    )}
                   </span>
                   <span className="font-bold tabular-nums">{money(p.unrealized_profit)}</span>
                 </li>

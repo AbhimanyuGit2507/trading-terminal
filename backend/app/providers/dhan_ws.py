@@ -84,6 +84,9 @@ _UNDERLYING_SCRIP_ID: dict[str, int] = {
 # working programs use. Whichever answers is remembered.
 _STOCK_CHAIN_SEGMENTS = ("NSE_EQ", "NSE_FNO")
 
+_SCREEN_GONE_AFTER_S = 5.0  # an open screen asks several times a second
+_LAST_CLOSE_KEPT_S = 60.0
+
 
 def underlying_scrip_id(symbol: str) -> int | None:
     """Dhan's number for the index or the share."""
@@ -282,6 +285,7 @@ class DhanLiveMarketProvider:
     ) -> None:
         self._closing_chain = closing_chain  # NSE's prices of the last day, for stocks
         self._stock_segment: str | None = None
+        self._last_closes: dict[tuple[str, date], tuple[float, MockChainData | None]] = {}
         self.token_manager = token_manager
         self.scrip_master = scrip_master
         self.mock_fallback = mock_fallback
@@ -292,6 +296,8 @@ class DhanLiveMarketProvider:
         self.candles: dict[str, MinuteCandle] = {}
         self._subscribed_keys: set[tuple[str, str]] = set()
         self._desired_contracts: set[str] = set()
+        # What each open screen looks at, and when it last asked. They must not take the feed from each other.
+        self._screens: dict[tuple[str, date, tuple[str, ...]], tuple[float, set[str]]] = {}
         self._pinned: set[str] = set()  # streamed whatever is on screen
         self._ws: Any = None
         self._ws_task: asyncio.Task[None] | None = None
@@ -566,7 +572,10 @@ class DhanLiveMarketProvider:
             desired.add(build_option_contract_id(spec.exchange, symbol, expiry, k, "CE"))
             desired.add(build_option_contract_id(spec.exchange, symbol, expiry, k, "PE"))
         desired.update(active_contracts)
-        self._stream(desired | self._pinned)
+        now = time.monotonic()
+        self._screens[symbol, expiry, tuple(sorted(active_contracts))] = (now, desired)
+        self._screens = {k: v for k, v in self._screens.items() if now - v[0] < _SCREEN_GONE_AFTER_S}
+        self._stream(self._pinned.union(*(contracts for _, contracts in self._screens.values())))
 
     def keep_streaming(self, contract_ids: set[str]) -> None:
         """Contracts whose price is watched on the server, also when no screen is open."""
@@ -848,7 +857,8 @@ class DhanLiveMarketProvider:
         from app.services.market_schedule import resolve_effective_as_of
 
         chain, expiries = await self._read_option_chain(symbol, expiry, as_of)
-        if as_of is None and chain.rows and not chain.futures_price and resolve_effective_as_of(None)[1]:
+        known = chain.futures_price > 0 and not is_index(chain.symbol)  # the daily file of stocks has it
+        if as_of is None and chain.rows and not known and resolve_effective_as_of(None)[1]:
             # No future ticks while the market is closed, and stored days hold options only.
             price = await self._last_future_price(chain.futures_contract_id, chain.as_of)
             if price > 0:
@@ -857,13 +867,28 @@ class DhanLiveMarketProvider:
 
     def _last_close(self, sym: str, expiry: date) -> MockChainData | None:
         """A stock's prices at the end of the last day, from the exchange's daily file."""
-        closing = self._closing_chain(sym, expiry) if self._closing_chain is not None else None
-        if closing is None:
+        if self._closing_chain is None or is_index(sym):
             return None
-        chain = self._chain_from_quotes(
-            sym, expiry, closing.as_of, closing.spot, dict(closing.calls), dict(closing.puts), 0.0
-        )
-        return replace(chain, futures_price=closing.future)
+        kept = self._last_closes.get((sym, expiry))
+        if kept is not None and time.monotonic() - kept[0] < _LAST_CLOSE_KEPT_S:
+            return kept[1]
+        closing, chain = self._closing_chain(sym, expiry), None
+        if closing is not None:
+            chain = replace(
+                self._chain_from_quotes(
+                    sym, expiry, closing.as_of, closing.spot, dict(closing.calls), dict(closing.puts), 0.0
+                ),
+                futures_price=closing.future,
+            )
+        if len(self._last_closes) > 50:
+            self._last_closes.clear()
+        self._last_closes[sym, expiry] = (time.monotonic(), chain)
+        return chain
+
+    async def _close_since(self, sym: str, expiry: date, day: date | None) -> MockChainData | None:
+        """The closing prices if they are of this day or newer. They have every strike; stored minutes do not."""
+        chain = await asyncio.to_thread(self._last_close, sym, expiry)
+        return chain if chain is not None and (day is None or chain.as_of.date() >= day) else None
 
     async def _read_option_chain(
         self, symbol: str, expiry: date | None, as_of: datetime | None
@@ -891,6 +916,9 @@ class DhanLiveMarketProvider:
             latest_dt = await self._last_stored_moment(sym, expiry if as_of is not None else chosen_expiry)
             if latest_dt is not None and as_of is not None and now_ist.date() == latest_dt.date():
                 latest_dt = min(latest_dt, now_ist)
+            closed = await self._close_since(sym, chosen_expiry, latest_dt.date() if latest_dt else None)
+            if closed is not None and not self._looks_back(as_of):
+                return closed, expiries
             if self.parquet_provider is not None and latest_dt is not None:
                 try:
                     if as_of is not None:
@@ -901,8 +929,6 @@ class DhanLiveMarketProvider:
                     return chain, expiries
                 except (FileNotFoundError, ValueError):
                     pass
-            if (closed := await asyncio.to_thread(self._last_close, sym, chosen_expiry)) is not None:
-                return closed, expiries
             if self.mock_fallback is not None:
                 chain, _ = await self.mock_fallback.get_option_chain(sym, expiry=chosen_expiry, as_of=as_of)
                 return chain, expiries
@@ -916,17 +942,26 @@ class DhanLiveMarketProvider:
         if rest_chain is not None and (spot_tick is None or spot_tick.ltp <= 0):
             return rest_chain, expiries
 
+        market_closed = resolve_effective_as_of(None)[1]
+        if (
+            rest_chain is None
+            and market_closed
+            and (closed := await self._close_since(sym, chosen_expiry, now_ist.date())) is not None
+        ):
+            return closed, expiries  # the few options that ticked are less than the whole closing list
+
         if spot_tick is None or spot_tick.ltp <= 0:
-            if resolve_effective_as_of(None)[1]:  # closed: the last session's recorded prices are the newest
+            if market_closed:  # the last session's recorded prices are the newest
                 latest_dt = await self._last_stored_moment(sym, chosen_expiry)
+                closed = await self._close_since(sym, chosen_expiry, latest_dt.date() if latest_dt else None)
+                if closed is not None:
+                    return closed, expiries
                 if self.parquet_provider is not None and latest_dt is not None:
                     with suppress(FileNotFoundError, ValueError, duckdb.Error):
                         stored, _ = await self.parquet_provider.get_option_chain(
                             sym, expiry=chosen_expiry, as_of=latest_dt
                         )
                         return stored, expiries
-                if (closed := await asyncio.to_thread(self._last_close, sym, chosen_expiry)) is not None:
-                    return closed, expiries
             if self.mock_fallback is not None:
                 chain, _ = await self.mock_fallback.get_option_chain(sym, expiry=chosen_expiry, as_of=now_ist)
                 return chain, expiries
@@ -1057,6 +1092,13 @@ class DhanLiveMarketProvider:
             stored: dict[str, LegQuoteSchema] = {}
             for sym, cids in by_symbol.items():
                 latest_dt = await self._last_stored_moment(sym)
+                closing = await asyncio.to_thread(self._closing_quotes, cids)
+                stored |= {
+                    cid: q for cid, q in closing.items() if latest_dt is None or q.updated_at.date() >= latest_dt.date()
+                }
+                cids = [cid for cid in cids if cid not in stored]
+                if not cids:
+                    continue
                 if self.parquet_provider is not None and latest_dt is not None:
                     try:
                         stored |= await self.parquet_provider.get_contract_quotes(cids, as_of=latest_dt)
@@ -1065,8 +1107,6 @@ class DhanLiveMarketProvider:
                         pass
                 if self.mock_fallback is not None:
                     stored |= await self.mock_fallback.get_contract_quotes(cids, as_of=as_of)
-                else:
-                    stored |= await asyncio.to_thread(self._closing_quotes, cids)
             return stored
 
         now_real = datetime.now(IST)

@@ -101,13 +101,8 @@
             "in": "query",
             "required": false,
             "schema": {
-              "enum": [
-                "NIFTY",
-                "BANKNIFTY",
-                "FINNIFTY",
-                "SENSEX"
-              ],
               "type": "string",
+              "pattern": "^[A-Z0-9&-]{1,20}$",
               "default": "NIFTY",
               "title": "Symbol"
             }
@@ -181,13 +176,8 @@
             "in": "query",
             "required": false,
             "schema": {
-              "enum": [
-                "NIFTY",
-                "BANKNIFTY",
-                "FINNIFTY",
-                "SENSEX"
-              ],
               "type": "string",
+              "pattern": "^[A-Z0-9&-]{1,20}$",
               "default": "NIFTY",
               "title": "Symbol"
             }
@@ -275,6 +265,111 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/QuoteBatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stocks": {
+      "get": {
+        "tags": [
+          "stocks"
+        ],
+        "summary": "List Stocks",
+        "operationId": "list_stocks_api_v1_stocks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StocksResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stocks/{symbol}/history": {
+      "get": {
+        "tags": [
+          "stocks"
+        ],
+        "summary": "Stock History",
+        "operationId": "stock_history_api_v1_stocks__symbol__history_get",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockHistoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stocks/sync": {
+      "post": {
+        "tags": [
+          "stocks"
+        ],
+        "summary": "Fetch More Days",
+        "description": "Fetch missing past days from NSE in the background.",
+        "operationId": "fetch_more_days_api_v1_stocks_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockSyncSchema"
                 }
               }
             }
@@ -1623,13 +1718,8 @@
             "in": "query",
             "required": false,
             "schema": {
-              "enum": [
-                "NIFTY",
-                "BANKNIFTY",
-                "FINNIFTY",
-                "SENSEX"
-              ],
               "type": "string",
+              "pattern": "^[A-Z0-9&-]{1,20}$",
               "default": "NIFTY",
               "title": "Symbol"
             }
@@ -1690,13 +1780,8 @@
             "in": "query",
             "required": false,
             "schema": {
-              "enum": [
-                "NIFTY",
-                "BANKNIFTY",
-                "FINNIFTY",
-                "SENSEX"
-              ],
               "type": "string",
+              "pattern": "^[A-Z0-9&-]{1,20}$",
               "default": "NIFTY",
               "title": "Symbol"
             }
@@ -3097,13 +3182,8 @@
             "in": "query",
             "required": false,
             "schema": {
-              "enum": [
-                "NIFTY",
-                "BANKNIFTY",
-                "FINNIFTY",
-                "SENSEX"
-              ],
               "type": "string",
+              "pattern": "^[A-Z0-9&-]{1,20}$",
               "default": "NIFTY",
               "title": "Symbol"
             }
@@ -4692,12 +4772,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "dates": {
@@ -4925,12 +5000,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "from_date": {
@@ -5160,12 +5230,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "from_date": {
@@ -6209,12 +6274,7 @@
           },
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "expiry": {
@@ -7023,12 +7083,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "days": {
@@ -7939,12 +7994,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "from_date": {
@@ -7980,12 +8030,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "bars_written": {
@@ -8056,12 +8101,7 @@
           },
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol",
             "default": "NIFTY"
           },
@@ -8162,12 +8202,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "exchange": {
@@ -8183,7 +8218,7 @@
             "title": "Lot Size"
           },
           "strike_step": {
-            "type": "integer",
+            "type": "number",
             "title": "Strike Step"
           },
           "tick_size": {
@@ -8280,12 +8315,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "trade_date": {
@@ -8317,12 +8347,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "trade_date": {
@@ -9817,12 +9842,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "expiry": {
@@ -10005,12 +10025,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "exchange": {
@@ -10056,7 +10071,7 @@
             "title": "Lot Size"
           },
           "strike_step": {
-            "type": "integer",
+            "type": "number",
             "title": "Strike Step"
           },
           "futures_contract_id": {
@@ -10987,12 +11002,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "spot": {
@@ -11628,12 +11638,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "trade_date": {
@@ -11821,12 +11826,7 @@
           },
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "expiry": {
@@ -11921,12 +11921,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol",
             "default": "NIFTY"
           },
@@ -11972,12 +11967,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol",
             "default": "NIFTY"
           },
@@ -12051,12 +12041,7 @@
         "properties": {
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "previous_as_of": {
@@ -12158,6 +12143,398 @@
         ],
         "title": "SimulatorStepResponse"
       },
+      "StockDaySchema": {
+        "properties": {
+          "trade_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trade Date"
+          },
+          "spot": {
+            "type": "number",
+            "title": "Spot"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "volatility": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volatility"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "atm_strike": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atm Strike"
+          },
+          "atm_iv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atm Iv"
+          },
+          "straddle": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Straddle"
+          },
+          "future_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Future Price"
+          },
+          "future_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Future Change Pct"
+          },
+          "future_oi": {
+            "type": "integer",
+            "title": "Future Oi"
+          },
+          "future_oi_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Future Oi Change Pct"
+          },
+          "build_up": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "LONG_BUILDUP",
+                  "SHORT_BUILDUP",
+                  "SHORT_COVERING",
+                  "LONG_UNWINDING"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Up"
+          },
+          "pcr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pcr"
+          },
+          "call_oi": {
+            "type": "integer",
+            "title": "Call Oi"
+          },
+          "put_oi": {
+            "type": "integer",
+            "title": "Put Oi"
+          },
+          "option_lots": {
+            "type": "integer",
+            "title": "Option Lots"
+          },
+          "traded_strikes": {
+            "type": "integer",
+            "title": "Traded Strikes"
+          },
+          "position_limit_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Limit Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trade_date",
+          "spot",
+          "change_pct",
+          "volatility",
+          "expiry",
+          "atm_strike",
+          "atm_iv",
+          "straddle",
+          "future_price",
+          "future_change_pct",
+          "future_oi",
+          "future_oi_change_pct",
+          "build_up",
+          "pcr",
+          "call_oi",
+          "put_oi",
+          "option_lots",
+          "traded_strikes",
+          "position_limit_pct"
+        ],
+        "title": "StockDaySchema",
+        "description": "NSE's closing figures of one stock on one day. None means that they do not tell."
+      },
+      "StockHistoryResponse": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/StockDaySchema"
+            },
+            "type": "array",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "days"
+        ],
+        "title": "StockHistoryResponse"
+      },
+      "StockRowSchema": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "industry": {
+            "type": "string",
+            "title": "Industry"
+          },
+          "lot_size": {
+            "type": "integer",
+            "title": "Lot Size"
+          },
+          "banned": {
+            "type": "boolean",
+            "title": "Banned"
+          },
+          "iv_rank": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iv Rank"
+          },
+          "iv_percentile": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iv Percentile"
+          },
+          "iv_days": {
+            "type": "integer",
+            "title": "Iv Days"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StockDaySchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "industry",
+          "lot_size",
+          "banned",
+          "iv_rank",
+          "iv_percentile",
+          "iv_days",
+          "day"
+        ],
+        "title": "StockRowSchema"
+      },
+      "StockSyncRequest": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "maximum": 900.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "default": 365
+          }
+        },
+        "type": "object",
+        "title": "StockSyncRequest"
+      },
+      "StockSyncSchema": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "done_days": {
+            "type": "integer",
+            "title": "Done Days"
+          },
+          "total_days": {
+            "type": "integer",
+            "title": "Total Days"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem"
+          }
+        },
+        "type": "object",
+        "required": [
+          "running",
+          "done_days",
+          "total_days",
+          "message",
+          "problem"
+        ],
+        "title": "StockSyncSchema"
+      },
+      "StocksResponse": {
+        "properties": {
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          },
+          "ban_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ban Day"
+          },
+          "stored_days": {
+            "type": "integer",
+            "title": "Stored Days"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/StockSyncSchema"
+          },
+          "stocks": {
+            "items": {
+              "$ref": "#/components/schemas/StockRowSchema"
+            },
+            "type": "array",
+            "title": "Stocks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trade_date",
+          "ban_day",
+          "stored_days",
+          "sync",
+          "stocks"
+        ],
+        "title": "StocksResponse"
+      },
       "StrategyCreateRequest": {
         "properties": {
           "name": {
@@ -12168,12 +12545,7 @@
           },
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "mode": {
@@ -12249,12 +12621,7 @@
           },
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "exchange": {
@@ -12495,12 +12862,7 @@
           },
           "symbol": {
             "type": "string",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol"
           },
           "mode": {
@@ -12801,12 +13163,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "NIFTY",
-                  "BANKNIFTY",
-                  "FINNIFTY",
-                  "SENSEX"
-                ]
+                "pattern": "^[A-Z0-9&-]{1,20}$"
               },
               {
                 "type": "null"
@@ -13217,12 +13574,7 @@
           },
           "symbol": {
             "default": "NIFTY",
-            "enum": [
-              "NIFTY",
-              "BANKNIFTY",
-              "FINNIFTY",
-              "SENSEX"
-            ],
+            "pattern": "^[A-Z0-9&-]{1,20}$",
             "title": "Symbol",
             "type": "string"
           },
@@ -13292,12 +13644,7 @@
           "symbol": {
             "anyOf": [
               {
-                "enum": [
-                  "NIFTY",
-                  "BANKNIFTY",
-                  "FINNIFTY",
-                  "SENSEX"
-                ],
+                "pattern": "^[A-Z0-9&-]{1,20}$",
                 "type": "string"
               },
               {

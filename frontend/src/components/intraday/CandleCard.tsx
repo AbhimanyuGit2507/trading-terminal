@@ -55,7 +55,7 @@ function Row({ name, candle, live }: { name: string; candle: MinuteCandle | unde
   );
 }
 
-/** How far the candle now forming has moved from its open, for the index and the chosen option. */
+/** How far the candle now forming has moved from its open, for the index or share and the chosen option. */
 export function CandleCard({ rows, live }: { rows: Array<{ name: string; candle: MinuteCandle | undefined }>; live: boolean }) {
   return (
     <section className={CARD} aria-label="Current 1-minute candle">

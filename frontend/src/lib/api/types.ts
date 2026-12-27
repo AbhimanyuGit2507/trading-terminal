@@ -2,7 +2,8 @@ import type { components } from "@shared/types/api";
 
 export type ApiSchemas = components["schemas"];
 
-export type IndexSymbol = ApiSchemas["InstrumentSpecSchema"]["symbol"];
+/** NIFTY, BANKNIFTY, FINNIFTY, SENSEX or the NSE symbol of a stock. */
+export type MarketSymbol = ApiSchemas["InstrumentSpecSchema"]["symbol"];
 export type ExchangeSegment = ApiSchemas["InstrumentSpecSchema"]["exchange"];
 export type OptionSide = ApiSchemas["StrategyLegSchema"]["side"];
 export type LegOptionType = ApiSchemas["StrategyLegSchema"]["option_type"];
@@ -39,7 +40,7 @@ export type HistoryIngestResponse = ApiSchemas["HistoryIngestResponse"] & {
 export interface IngestJobStatus {
   job_id: string | null;
   status: "idle" | "running" | "completed" | "failed" | "cancelled";
-  symbol: IndexSymbol;
+  symbol: MarketSymbol;
   expiry_flag: HistoryIngestFlag;
   from_date: string | null;
   to_date: string | null;
@@ -122,6 +123,11 @@ export type AlertItem = ApiSchemas["AlertSchema"];
 export type AlertSettings = ApiSchemas["AlertSettingsSchema"];
 export type PriceAlert = ApiSchemas["PriceAlertSchema"];
 export type TradeBookName = Journal["book"];
+export type Stocks = ApiSchemas["StocksResponse"];
+export type StockRow = ApiSchemas["StockRowSchema"];
+export type StockDay = ApiSchemas["StockDaySchema"];
+export type StockHistory = ApiSchemas["StockHistoryResponse"];
+export type StockSync = ApiSchemas["StockSyncSchema"];
 export type WsTickFrame = ApiSchemas["WsTickFrameSchema"];
 
 export interface MarketScheduleResponse {

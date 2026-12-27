@@ -291,7 +291,7 @@ export function OptionChainFullPanel() {
               PCR: <strong className="text-slate-200">{showPrice(profile?.pcr ?? pcr)}</strong> ·
               Max Pain:{" "}
               <strong className="text-slate-200">
-                {showPrice(profile?.max_pain ?? maxPain, 0)}
+                {(profile?.max_pain ?? maxPain) || NO_PRICE}
               </strong>
             </p>
           </div>

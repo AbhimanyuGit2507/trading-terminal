@@ -21,6 +21,7 @@ import { ALERT_KINDS } from "@/lib/journal";
 import { legLabel } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
 import { useStrategyStore } from "@/stores/strategyStore";
+import { isIndex, spotContractId } from "@/lib/stocks";
 import { useUiStore } from "@/stores/uiStore";
 
 const DELIVERY = { PENDING: "sending", SENT: "sent", FAILED: "not delivered", OFF: "shown here only" } as const;
@@ -84,7 +85,7 @@ export function AlertsModal() {
 
   const options = legs.filter((l) => l.status === "OPEN" && l.enabled);
   const targets = [
-    { value: "spot", label: `${symbol} index`, ids: [`IDX_I:${symbol}:SPOT`] },
+    { value: "spot", label: isIndex(symbol) ? `${symbol} index` : `${symbol} share`, ids: [spotContractId(symbol)] },
     ...options.map((l) => ({ value: l.leg_id, label: legLabel(l), ids: [l.contract_id] })),
     ...(options.length > 1 && options.length <= 8
       ? [{ value: "all", label: "Prices of all legs added up", ids: options.map((l) => l.contract_id) }]

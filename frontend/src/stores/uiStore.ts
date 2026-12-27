@@ -1,13 +1,13 @@
 import { create } from "zustand";
 import type { AtmBasis } from "@/lib/atm";
-import type { IndexSymbol } from "@/lib/api/types";
+import type { MarketSymbol } from "@/lib/api/types";
 
 export type ThemeMode = "dark";
 export type PnlUnit = "INR" | "POINTS";
 export type DisplayQtyMode = "lots" | "qty";
 export type StrikeWindow = 15 | 25 | 999;
 export type ActiveDrawer = null | "strategies" | "orders" | "dhan" | "ingest" | "admin" | "alerts";
-export type NavMode = "home" | "intraday" | "backtest" | "simulator" | "builder" | "portfolio" | "option_chain" | "charts" | "automation" | "journal" | "accounts";
+export type NavMode = "home" | "intraday" | "stocks" | "backtest" | "simulator" | "builder" | "portfolio" | "option_chain" | "charts" | "automation" | "journal" | "accounts";
 export type PayoffRightTab =
   | "graph"
   | "strategy"
@@ -19,7 +19,7 @@ export type PayoffRightTab =
 export type ChartsSubTab = "rolling_straddle" | "oi_profile" | "iv_skew";
 
 export interface IngestPromptContext {
-  symbol: IndexSymbol;
+  symbol: MarketSymbol;
   fromDate: string;
   toDate: string;
   reason: string;

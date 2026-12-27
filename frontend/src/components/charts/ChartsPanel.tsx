@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getAvailableSimulatorDates, getOiProfile, getRollingStraddle } from "@/lib/api/client";
 import type { OiProfileResponse, RollingStraddleResponse } from "@/lib/api/types";
 import { formatCompactOi, getIstDateStr } from "@/lib/format";
-import { showPrice } from "@/lib/prices";
+import { NO_PRICE, showPrice } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { type ChartsSubTab, useUiStore } from "@/stores/uiStore";
 
@@ -510,7 +510,7 @@ export function ChartsPanel() {
                 {showPrice(oiProfile.pcr)}
               </strong>{" "}
               · Max Pain:{" "}
-              <strong className="text-slate-200">{showPrice(oiProfile.max_pain, 0)}</strong>
+              <strong className="text-slate-200">{oiProfile.max_pain || NO_PRICE}</strong>
             </span>
           )}
 

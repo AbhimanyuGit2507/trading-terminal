@@ -17,6 +17,7 @@ import { type AtmBasis, basisPrice, nearestStrike } from "@/lib/atm";
 import { formatCompactOi, formatShortExpiry, formatSignedCompactOi } from "@/lib/format";
 import { isPriced, showPrice, showWith, whyNotLive } from "@/lib/prices";
 import { useAtm } from "@/stores/atm";
+import { priceDigits } from "@/lib/stocks";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
@@ -49,6 +50,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
   const maxPain = useMarketStore((s) => s.maxPain);
   const maxOi = useMarketStore((s) => s.maxOi);
   const symbol = useMarketStore((s) => s.symbol);
+  const digits = priceDigits(symbol);
   const exchange = useMarketStore((s) => s.exchange);
   const expiries = useMarketStore((s) => s.expiries);
   const selectedChainExpiry = useMarketStore((s) => s.selectedChainExpiry);
@@ -440,7 +442,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
                 key={opt.key}
                 title={
                   priced
-                    ? `${opt.label} ${price.toFixed(1)}: ATM is ${nearestStrike(price, strikes)}`
+                    ? `${opt.label} ${price.toFixed(digits)}: ATM is ${nearestStrike(price, strikes)}`
                     : opt.key === "fut" && simMode === "simulator"
                       ? "Futures prices are not stored for past days"
                       : `No ${opt.label} price is available right now`
@@ -471,7 +473,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
           <div className="font-mono text-slate-300">
             Straddle Prem:{" "}
             <strong className="text-amber-300">
-              {straddlePremium > 0 ? straddlePremium.toFixed(1) : "--"}
+              {straddlePremium > 0 ? straddlePremium.toFixed(digits) : "--"}
             </strong>
           </div>
         </div>
@@ -562,6 +564,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
                   isAtm={strike === effectiveAtmStrike}
                   atmStrike={effectiveAtmStrike}
                   maxOi={maxOi}
+                  digits={digits}
                   cePosition={positionsByStrikeType[`${strike}:CE`]}
                   pePosition={positionsByStrikeType[`${strike}:PE`]}
                   onAddLeg={handleAddLeg}
@@ -584,14 +587,14 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
                 <>
                   <span>
                     <strong className="text-emerald-300">CE {hoveredStrike}</strong>{" "}
-                    Bid {showPrice(hr.ce_bid, 1)}/{showPrice(hr.ce_ask, 1)} · θ{" "}
-                    {showWith(hr.ce_ltp, hr.ce_theta, 1)} · ΔOI{" "}
+                    Bid {showPrice(hr.ce_bid, digits)}/{showPrice(hr.ce_ask, digits)} · θ{" "}
+                    {showWith(hr.ce_ltp, hr.ce_theta, digits)} · ΔOI{" "}
                     {formatSignedCompactOi(hr.ce_oi_change)}
                   </span>
                   <span>
                     <strong className="text-rose-300">PE {hoveredStrike}</strong>{" "}
-                    Bid {showPrice(hr.pe_bid, 1)}/{showPrice(hr.pe_ask, 1)} · θ{" "}
-                    {showWith(hr.pe_ltp, hr.pe_theta, 1)} · ΔOI{" "}
+                    Bid {showPrice(hr.pe_bid, digits)}/{showPrice(hr.pe_ask, digits)} · θ{" "}
+                    {showWith(hr.pe_ltp, hr.pe_theta, digits)} · ΔOI{" "}
                     {formatSignedCompactOi(hr.pe_oi_change)}
                   </span>
                 </>
@@ -627,7 +630,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
               }}
               className="disabled:pointer-events-none disabled:opacity-30 rounded border border-emerald-500/40 bg-emerald-600/20 px-2 py-1 text-left font-semibold text-emerald-300 hover:bg-emerald-600 hover:text-white"
             >
-              Buy CE ₹{showPrice(ctxRow.ce_ltp, 1)}
+              Buy CE ₹{showPrice(ctxRow.ce_ltp, digits)}
             </button>
             <button
               type="button"
@@ -638,7 +641,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
               }}
               className="disabled:pointer-events-none disabled:opacity-30 rounded border border-rose-500/40 bg-rose-600/20 px-2 py-1 text-left font-semibold text-rose-300 hover:bg-rose-600 hover:text-white"
             >
-              Sell CE ₹{showPrice(ctxRow.ce_ltp, 1)}
+              Sell CE ₹{showPrice(ctxRow.ce_ltp, digits)}
             </button>
             <button
               type="button"
@@ -649,7 +652,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
               }}
               className="disabled:pointer-events-none disabled:opacity-30 rounded border border-emerald-500/40 bg-emerald-600/20 px-2 py-1 text-left font-semibold text-emerald-300 hover:bg-emerald-600 hover:text-white"
             >
-              Buy PE ₹{showPrice(ctxRow.pe_ltp, 1)}
+              Buy PE ₹{showPrice(ctxRow.pe_ltp, digits)}
             </button>
             <button
               type="button"
@@ -660,7 +663,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
               }}
               className="disabled:pointer-events-none disabled:opacity-30 rounded border border-rose-500/40 bg-rose-600/20 px-2 py-1 text-left font-semibold text-rose-300 hover:bg-rose-600 hover:text-white"
             >
-              Sell PE ₹{showPrice(ctxRow.pe_ltp, 1)}
+              Sell PE ₹{showPrice(ctxRow.pe_ltp, digits)}
             </button>
           </div>
           <div className="mt-1 space-y-0.5 border-t border-slate-800 pt-1">

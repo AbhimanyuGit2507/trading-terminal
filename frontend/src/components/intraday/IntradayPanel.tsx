@@ -2,10 +2,11 @@
 
 import { Settings2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { StockPicker } from "@/components/stocks/StockPicker";
 import { BUTTON, CARD, Choice, FIELD, NumberBox, Problem, QUIET_BUTTON, errorText } from "@/components/ui/panel";
 import { accountSizes, copyingAccounts } from "@/lib/accounts";
 import { openIntradayTrade, saveIntradaySettings, wasRefused } from "@/lib/api/client";
-import type { IndexSymbol, IntradaySettings, IntradayTrade, OptionSide } from "@/lib/api/types";
+import type { MarketSymbol, IntradaySettings, IntradayTrade, OptionSide } from "@/lib/api/types";
 import { formatInr, formatShortExpiry, getIstDateStr } from "@/lib/format";
 import {
   type Level,
@@ -20,16 +21,17 @@ import {
   resultAt,
 } from "@/lib/intraday";
 import { isPriced, showPrice } from "@/lib/prices";
+import { INDICES, isIndex, spotContractId, stockWarning } from "@/lib/stocks";
 import { useAccountsStore } from "@/stores/accountsStore";
 import { useIntradayStore } from "@/stores/intradayStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
+import { bannedToday, useStocksStore } from "@/stores/stocksStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 import { CandleCard } from "./CandleCard";
 import { PriceExits } from "./PriceExits";
 import { TradeList } from "./TradeList";
 
-const INDEXES: IndexSymbol[] = ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"];
 const LABEL = "text-[11px] font-semibold text-slate-400";
 
 function DefaultsForm({ settings, onDone }: { settings: IntradaySettings; onDone: () => void }) {
@@ -124,6 +126,8 @@ export function IntradayPanel() {
   const stopped = useRiskStore((s) => Boolean(s.riskState?.daily_kill_switch_active));
   const accounts = useAccountsStore((s) => s.accounts);
 
+  const stocks = useStocksStore((s) => s.data);
+
   const [kind, setKind] = useState<"CE" | "PE">("CE");
   const [side, setSide] = useState<OptionSide>("BUY");
   const [picked, setPicked] = useState<{ chain: string; strike: number } | null>(null);
@@ -167,6 +171,7 @@ export function IntradayPanel() {
   const autoExit = auto?.mode === mode ? auto.on : !real;
   const usualTime = settings ? defaultExitTime(settings, expiry, product, real) : "";
   const exitTime = ownTime ?? usualTime;
+  const refused = stockWarning({ symbol, expiry, today: getIstDateStr(), banned: bannedToday(stocks, symbol) })?.tone === "bad";
   const expiresToday = expiry !== "" && expiry === getIstDateStr(new Date().toISOString());
   const count = lots !== null && Number.isInteger(lots) && lots > 0 ? lots : null;
   const name = `${symbol} ${strike ?? ""} ${kind === "CE" ? "call" : "put"}, ${expiry ? formatShortExpiry(expiry) : ""}`;
@@ -191,6 +196,8 @@ export function IntradayPanel() {
     ? "Trading is stopped. Unlock it at the top first."
     : mode === "DHAN_SANDBOX"
       ? "This page works on Paper or Live. Switch at the top."
+      : refused
+        ? "New positions are not allowed here today. The line at the top says why."
       : !live
         ? "Live prices are needed to trade here. Connect Dhan, or wait for the market to open."
         : !contract || !isPriced(price)
@@ -205,7 +212,7 @@ export function IntradayPanel() {
                   ? `The target must be ${side === "BUY" ? "above" : "below"} the price now.`
                   : null;
 
-  const show = async (nextSymbol: IndexSymbol, nextExpiry?: string) => {
+  const show = async (nextSymbol: MarketSymbol, nextExpiry?: string) => {
     setProblem(null);
     try {
       const snap = await loadChain(nextSymbol, nextExpiry);
@@ -276,14 +283,17 @@ export function IntradayPanel() {
 
           <div className="mt-3 flex flex-wrap gap-3">
             <div>
-              <div className={LABEL}>Index</div>
+              <div className={LABEL}>Index or stock</div>
               <div className="mt-1 flex">
                 <Choice
                   label="Index"
-                  value={symbol}
+                  value={isIndex(symbol) ? symbol : ""}
                   onChange={(s) => s !== symbol && void show(s)}
-                  options={INDEXES.map((s) => ({ value: s, label: s }))}
+                  options={INDICES.map((s) => ({ value: s as string, label: s as string }))}
                 />
+                <span className="ml-1 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
+                  <StockPicker symbol={symbol} onPick={(s) => void show(s)} className="px-2.5 py-1.5" />
+                </span>
               </div>
             </div>
             <label className={LABEL}>
@@ -499,7 +509,7 @@ export function IntradayPanel() {
         <CandleCard
           live={live}
           rows={[
-            { name: symbol, candle: candles[`IDX_I:${symbol}:SPOT`] },
+            { name: symbol, candle: candles[spotContractId(symbol)] },
             ...(contract ? [{ name: `${strike} ${kind}`, candle: candles[contract] }] : []),
           ]}
         />

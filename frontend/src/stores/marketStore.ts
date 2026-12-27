@@ -8,7 +8,7 @@ import type {
   ExchangeSegment,
   ExpiryInfo,
   FeedStatus,
-  IndexSymbol,
+  MarketSymbol,
   InstrumentSpec,
   LegQuote,
   MarketScheduleResponse,
@@ -21,7 +21,7 @@ import { isPriced } from "@/lib/prices";
 
 export interface MarketState {
   instruments: InstrumentSpec[];
-  symbol: IndexSymbol;
+  symbol: MarketSymbol;
   exchange: ExchangeSegment;
   selectedChainExpiry: string;
   expiries: ExpiryInfo[];
@@ -69,7 +69,7 @@ export interface MarketState {
   mergeActiveLegQuotes: (quotes: Record<string, LegQuote>) => void;
   /** Take the server's answer for these contracts. One it left out has no price. */
   replaceLegQuotes: (asked: string[], quotes: Record<string, LegQuote>) => void;
-  loadChain: (symbol: IndexSymbol, expiry?: string, asOf?: string) => Promise<OptionChainSnapshot>;
+  loadChain: (symbol: MarketSymbol, expiry?: string, asOf?: string) => Promise<OptionChainSnapshot>;
   refreshActiveLegQuotes: (contractIds: string[], asOf?: string) => Promise<void>;
   /** Forget every leg price. Needed when moving between live prices and a replay. */
   resetQuotes: () => void;

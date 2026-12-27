@@ -14,7 +14,7 @@ import { copiesText, copyingAccounts, hasCopyProblem } from "@/lib/accounts";
 import type {
   ClosedLegRecord,
   ExecutionResult,
-  IndexSymbol,
+  MarketSymbol,
   LegQuote,
   MarginBreakdown,
   OptionSide,
@@ -231,7 +231,7 @@ function strategyPayload(s: ModeWorkspaceSnapshot, mode: "builder" | "simulator"
     name: s.strategyName.trim() || "Untitled Strategy",
     symbol: (s.legs[0]?.symbol ??
       s.closedLegs[0]?.symbol ??
-      useMarketStore.getState().symbol) as IndexSymbol,
+      useMarketStore.getState().symbol) as MarketSymbol,
     mode,
     legs: s.legs,
     closed_legs: s.closedLegs,

@@ -2,20 +2,21 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Download, Square, X } from "lucide-react";
+import { SymbolSelect } from "@/components/stocks/SymbolSelect";
 import { DatePicker } from "@/components/ui/DatePicker";
 import {
   cancelDhanHistoryIngest,
   getDhanIngestStatus,
   startDhanHistoryIngest,
 } from "@/lib/api/client";
-import type { HistoryIngestFlag, IndexSymbol, IngestJobStatus } from "@/lib/api/types";
+import type { HistoryIngestFlag, MarketSymbol, IngestJobStatus } from "@/lib/api/types";
 import { getIstDateStr, shiftIstDateStr, shiftIstMonthsStr } from "@/lib/format";
 import { noteUse } from "@/lib/rest";
+import { isIndex } from "@/lib/stocks";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
 
-const SYMBOLS: IndexSymbol[] = ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"];
 
 function isoYearsAgo(years: number): string {
   return shiftIstDateStr(getIstDateStr(), -365 * years);
@@ -38,7 +39,7 @@ export function IngestHistoryModal() {
   const loadAvailableDates = useSimulatorStore((s) => s.loadAvailableDates);
 
   const isOpen = activeDrawer === "ingest";
-  const [symbol, setSymbol] = useState<IndexSymbol>(currentSymbol);
+  const [symbol, setSymbol] = useState<MarketSymbol>(currentSymbol);
   const [fromDate, setFromDate] = useState(""); // filled in on opening: the page is built on another day
   const [toDate, setToDate] = useState("");
   const [expiryFlag, setExpiryFlag] = useState<HistoryIngestFlag>("ALL");
@@ -228,22 +229,16 @@ export function IngestHistoryModal() {
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="ingest-symbol" className="block text-slate-400">
-              Index
+              Index or stock
             </label>
-            <select
+            <SymbolSelect
               id="ingest-symbol"
               autoFocus
               disabled={isRunning}
               value={symbol}
-              onChange={(e) => setSymbol(e.target.value as IndexSymbol)}
+              onChange={setSymbol}
               className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white disabled:opacity-50"
-            >
-              {SYMBOLS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+            />
           </div>
           <div>
             <label htmlFor="ingest-flag" className="block text-slate-400">
@@ -251,8 +246,9 @@ export function IngestHistoryModal() {
             </label>
             <select
               id="ingest-flag"
-              disabled={isRunning}
-              value={expiryFlag}
+              disabled={isRunning || !isIndex(symbol)}
+              title={isIndex(symbol) ? undefined : "Stocks have monthly expiries only"}
+              value={isIndex(symbol) ? expiryFlag : "MONTH"}
               onChange={(e) => setExpiryFlag(e.target.value as HistoryIngestFlag)}
               className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white disabled:opacity-50"
             >

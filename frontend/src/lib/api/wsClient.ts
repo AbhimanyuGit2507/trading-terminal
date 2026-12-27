@@ -1,6 +1,6 @@
 import { clearTerminalKey, getTerminalKey } from "@/lib/auth";
 import { logUiEvent } from "@/lib/devLogger";
-import type { IndexSymbol, WsSubscribeMessage, WsTickFrame } from "./types";
+import type { MarketSymbol, WsSubscribeMessage, WsTickFrame } from "./types";
 
 const DEFAULT_WS_URL =
   process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/api/v1/ws/stream";
@@ -123,7 +123,7 @@ export class MarketStreamClient {
     };
   }
 
-  subscribe(symbol: IndexSymbol, chainExpiry: string | null, activeContracts: string[]): void {
+  subscribe(symbol: MarketSymbol, chainExpiry: string | null, activeContracts: string[]): void {
     this.currentSub = {
       action: "subscribe",
       symbol,

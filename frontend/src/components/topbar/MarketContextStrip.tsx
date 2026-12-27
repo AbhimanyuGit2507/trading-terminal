@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { PlusCircle } from "lucide-react";
 import type { OptionSide } from "@/lib/api/types";
 import { formatShortExpiry } from "@/lib/format";
+import { priceDigits } from "@/lib/stocks";
 import { useMarketStore } from "@/stores/marketStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -43,13 +44,15 @@ export function MarketContextStrip() {
   const indiaVix = useMarketStore((s) => s.indiaVix);
   const lotSize = useMarketStore((s) => s.lotSize);
 
+  const digits = priceDigits(symbol);
+
   const addLeg = useStrategyStore((s) => s.addLeg);
   const defaultLots = useUiStore((s) => s.defaultLots);
   const navMode = useUiStore((s) => s.navMode);
 
-  if (["home", "backtest", "automation", "journal", "accounts"].includes(navMode)) return null;
+  if (["home", "stocks", "backtest", "automation", "journal", "accounts"].includes(navMode)) return null;
 
-  // Index futures expire monthly, so this is often later than the options on screen.
+  // Futures expire monthly, so this is often later than the options on screen.
   const futuresExpiry = futuresContractId.split(":")[2] ?? "";
 
   const handleAddFuture = (side: OptionSide) => {
@@ -101,7 +104,7 @@ export function MarketContextStrip() {
             <div className="pop-enter absolute left-0 top-full z-40 mt-1 flex items-center gap-2 rounded-lg border border-slate-700 bg-[#111827] px-3 py-2 shadow-2xl">
               <span className="font-mono text-[11px] text-slate-300">
                 {symbol} FUT ({futuresExpiry ? formatShortExpiry(futuresExpiry) : "--"}) @{" "}
-                <strong className="text-white">{futuresPrice.toFixed(1)}</strong>
+                <strong className="text-white">{futuresPrice.toFixed(digits)}</strong>
               </span>
               <button
                 type="button"
@@ -132,18 +135,18 @@ export function MarketContextStrip() {
         <div className="flex flex-wrap items-center gap-4 font-mono text-xs">
           <div>
             <span className="font-sans text-slate-400">Day Open: </span>
-            <strong className="text-slate-100">{dayOpen > 0 ? dayOpen.toFixed(1) : "--"}</strong>
+            <strong className="text-slate-100">{dayOpen > 0 ? dayOpen.toFixed(digits) : "--"}</strong>
           </div>
 
           <div>
             <span className="font-sans text-slate-400">Spot: </span>
             <strong className="text-white">
-              {spot > 0 ? spot.toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "--"}
+              {spot > 0 ? spot.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits }) : "--"}
             </strong>
             {spot > 0 && dayOpen > 0 && (
               <span className={`ml-1 text-[11px] ${chgColor}`}>
                 ({spotChange >= 0 ? "+" : ""}
-                {spotChange.toFixed(1)}pt, {spotChangePct >= 0 ? "+" : ""}
+                {spotChange.toFixed(digits)}pt, {spotChangePct >= 0 ? "+" : ""}
                 {spotChangePct.toFixed(2)}%)
               </span>
             )}
@@ -152,14 +155,14 @@ export function MarketContextStrip() {
           <div>
             <span className="font-sans text-slate-400">Fut: </span>
             <strong className="text-sky-300">
-              {futuresPrice > 0 ? futuresPrice.toFixed(1) : "--"}
+              {futuresPrice > 0 ? futuresPrice.toFixed(digits) : "--"}
             </strong>
           </div>
 
           <div>
             <span className="font-sans text-slate-400">Synth Fut: </span>
             <strong className="text-teal-300">
-              {forwardPrice > 0 ? forwardPrice.toFixed(1) : "--"}
+              {forwardPrice > 0 ? forwardPrice.toFixed(digits) : "--"}
             </strong>
             {selectedChainExpiry && (
               <span className="ml-1 font-sans text-[10px] text-slate-400">

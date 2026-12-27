@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { BASE, CATEGORY, Chart, GRID, INK, NEGATIVE, POSITIVE } from "@/components/automation/charts";
 import { BUTTON, errorText, Fact, money, Problem, TH } from "@/components/ui/panel";
 import { runCrashDrill } from "@/lib/api/client";
-import type { CrashDrillResult, IndexSymbol, StrategyLeg } from "@/lib/api/types";
+import type { CrashDrillResult, MarketSymbol, StrategyLeg } from "@/lib/api/types";
 import { formatInr, formatShortExpiry } from "@/lib/format";
 import { quoteIvToDecimal } from "@/lib/quant";
+import { isIndex } from "@/lib/stocks";
 import { useMarketStore } from "@/stores/marketStore";
 
 type Day = CrashDrillResult["worst"][number];
@@ -56,7 +57,7 @@ export function CrashDrill({
   legs: StrategyLeg[];
   spot: number;
   asOf: string;
-  symbol: IndexSymbol;
+  symbol: MarketSymbol;
 }) {
   const [result, setResult] = useState<CrashDrillResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +105,10 @@ export function CrashDrill({
           {result && (
             <p className="text-xs text-slate-400">
               {result.days.toLocaleString("en-IN")} real days, {result.first_day} to {result.last_day}
-              {symbol !== "NIFTY" && ". NIFTY's moves are used for this index too"}
+              {symbol !== "NIFTY" &&
+                (isIndex(symbol)
+                  ? ". NIFTY's moves are used for this index too"
+                  : `. These are NIFTY's moves. ${symbol} alone can move much further, above all on its own results or news`)}
             </p>
           )}
         </div>

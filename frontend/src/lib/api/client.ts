@@ -37,7 +37,10 @@ import type {
   FundLimitResponse,
   HistoryIngestRequest,
   HistoryIngestResponse,
-  IndexSymbol,
+  MarketSymbol,
+  StockHistory,
+  StockSync,
+  Stocks,
   IngestJobStatus,
   InstrumentSpec,
   IntradayMtmRequest,
@@ -194,14 +197,14 @@ export function getInstruments(asOf?: string): Promise<InstrumentSpec[]> {
   return apiFetch<InstrumentSpec[]>(`/api/v1/market/instruments${qs}`);
 }
 
-export function getExpiries(symbol: IndexSymbol, asOf?: string): Promise<ExpiryInfo[]> {
+export function getExpiries(symbol: MarketSymbol, asOf?: string): Promise<ExpiryInfo[]> {
   const params = new URLSearchParams({ symbol });
   if (asOf) params.set("as_of", asOf);
   return apiFetch<ExpiryInfo[]>(`/api/v1/market/expiries?${params.toString()}`);
 }
 
 export function getOptionChain(
-  symbol: IndexSymbol,
+  symbol: MarketSymbol,
   expiry?: string,
   asOf?: string
 ): Promise<OptionChainSnapshot> {
@@ -316,7 +319,7 @@ export function deleteStrategy(id: string): Promise<void> {
   });
 }
 
-export function getAvailableSimulatorDates(symbol: IndexSymbol): Promise<AvailableDatesResponse> {
+export function getAvailableSimulatorDates(symbol: MarketSymbol): Promise<AvailableDatesResponse> {
   return apiFetch<AvailableDatesResponse>(
     `/api/v1/simulator/available-dates?symbol=${encodeURIComponent(symbol)}`
   );
@@ -497,7 +500,7 @@ export function checkStrategyRule(id: string): Promise<PaperCheck> {
 }
 
 export function getRollingStraddle(
-  symbol: IndexSymbol,
+  symbol: MarketSymbol,
   tradeDate?: string
 ): Promise<RollingStraddleResponse> {
   const params = new URLSearchParams({ symbol });
@@ -506,7 +509,7 @@ export function getRollingStraddle(
 }
 
 export function getOiProfile(
-  symbol: IndexSymbol,
+  symbol: MarketSymbol,
   expiry?: string,
   asOf?: string
 ): Promise<OiProfileResponse> {
@@ -790,4 +793,16 @@ export function changeIntradayTrade(
 
 export function closeIntradayTrade(id: string, part?: { lots: number; out_of: number }): Promise<IntradayTrade> {
   return apiFetch(`/api/v1/intraday/trades/${id}/close`, { method: "POST", body: JSON.stringify(part ?? {}) });
+}
+
+export function getStocks(): Promise<Stocks> {
+  return apiFetch<Stocks>("/api/v1/stocks");
+}
+
+export function getStockHistory(symbol: string): Promise<StockHistory> {
+  return apiFetch<StockHistory>(`/api/v1/stocks/${encodeURIComponent(symbol)}/history`);
+}
+
+export function fetchStockHistory(days: number): Promise<StockSync> {
+  return apiFetch<StockSync>("/api/v1/stocks/sync", { method: "POST", body: JSON.stringify({ days }) });
 }

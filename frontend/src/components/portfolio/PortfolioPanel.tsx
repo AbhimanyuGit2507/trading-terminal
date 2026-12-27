@@ -23,7 +23,7 @@ import {
 } from "@/lib/api/client";
 import { goTo } from "@/lib/navigation";
 import type {
-  IndexSymbol,
+  MarketSymbol,
   LegQuote,
   StrategyResponse,
 } from "@/lib/api/types";
@@ -38,6 +38,7 @@ import {
 } from "@/lib/portfolio/portfolioCalc";
 import { NO_PRICE, showWith } from "@/lib/prices";
 import { inUse } from "@/lib/rest";
+import { isIndex } from "@/lib/stocks";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -50,13 +51,14 @@ const KINDS: Array<{ kind: MoneyKind; label: string }> = [
   { kind: "PRACTICE", label: "Practice" },
 ];
 
-const SYMBOL_FILTERS: Array<"ALL" | IndexSymbol> = [
+const SYMBOL_FILTERS = [
   "ALL",
   "NIFTY",
   "BANKNIFTY",
   "FINNIFTY",
   "SENSEX",
-];
+  "STOCKS",
+] as const;
 
 function formatContractLabel(
   optionType: "CE" | "PE" | "FUT",
@@ -88,7 +90,7 @@ export function PortfolioPanel() {
   const [error, setError] = useState<string | null>(null);
   const [lastUpdatedIso, setLastUpdatedIso] = useState<string | null>(null);
 
-  const [symbolFilter, setSymbolFilter] = useState<"ALL" | IndexSymbol>("ALL");
+  const [symbolFilter, setSymbolFilter] = useState<(typeof SYMBOL_FILTERS)[number]>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "OPEN" | "CLOSED">("ALL");
   const [kindFilter, setKindFilter] = useState<"ALL" | MoneyKind>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
@@ -195,7 +197,7 @@ export function PortfolioPanel() {
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return evaluatedRows.filter((row) => {
-      if (symbolFilter !== "ALL" && row.strategy.symbol !== symbolFilter) return false;
+      if (symbolFilter !== "ALL" && (isIndex(row.strategy.symbol) ? row.strategy.symbol : "STOCKS") !== symbolFilter) return false;
       if (kindFilter !== "ALL" && moneyKind(row.strategy) !== kindFilter) return false;
       if (statusFilter === "OPEN" && !row.isActive) return false;
       if (statusFilter === "CLOSED" && row.isActive) return false;

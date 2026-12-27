@@ -1,12 +1,13 @@
 import type {
   ExchangeSegment,
-  IndexSymbol,
+  MarketSymbol,
   OptionChainRow,
   OptionChainSnapshot,
   OptionSide,
   StrategyLeg,
 } from "./api/types";
 import { isPriced } from "./prices";
+import { isIndex } from "./stocks";
 
 export type PresetKey =
   | "short_straddle"
@@ -41,7 +42,7 @@ function makeLegFromRow(
   side: OptionSide,
   lots: number,
   snapshot: {
-    symbol: IndexSymbol;
+    symbol: MarketSymbol;
     exchange: ExchangeSegment;
     expiry: string;
     lot_size: number;
@@ -83,9 +84,13 @@ export function buildPresetLegs(
     Math.abs(r.strike - chain.atm_strike) < Math.abs(best.strike - chain.atm_strike) ? r : best
   ).strike;
 
-  /** Strikes are counted in exchange steps, so one that has no price is never swapped for another. */
+  const listed = [...byStrike.keys()].sort((a, b) => a - b);
+  /**
+   * Index strikes are counted in exchange steps, so a missing one is never swapped for another.
+   * Stocks have uneven steps, so theirs are counted along the list the exchange gives.
+   */
   const leg = (type: "CE" | "PE", side: OptionSide, steps = 0, from = chain): StrategyLeg | null => {
-    const strike = atm + steps * chain.strike_step;
+    const strike = isIndex(chain.symbol) ? atm + steps * chain.strike_step : listed[listed.indexOf(atm) + steps];
     const row = from === chain ? byStrike.get(strike) : from.rows.find((r) => r.strike === strike);
     if (!row || !isPriced(type === "CE" ? row.ce_ltp : row.pe_ltp)) return null;
     return makeLegFromRow(row, type, side, lots, from);

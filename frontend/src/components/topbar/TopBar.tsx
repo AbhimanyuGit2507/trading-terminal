@@ -13,9 +13,11 @@ import {
   Radio,
   Sliders,
 } from "lucide-react";
-import type { ExecutionMode, IndexSymbol } from "@/lib/api/types";
+import { StockPicker } from "@/components/stocks/StockPicker";
+import type { ExecutionMode } from "@/lib/api/types";
 import { copiesText, hasCopyProblem } from "@/lib/accounts";
 import { formatDhanPill } from "@/lib/dhanStatus";
+import { INDICES } from "@/lib/stocks";
 import { switchIndex } from "@/lib/switchIndex";
 import { getIstDateStr } from "@/lib/format";
 import { goTo } from "@/lib/navigation";
@@ -25,8 +27,6 @@ import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 import { type ChartsSubTab, type NavMode, useUiStore } from "@/stores/uiStore";
 
-const SYMBOLS: IndexSymbol[] = ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"];
-
 const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
   { key: "home", label: "Home" },
   { key: "intraday", label: "Intraday" },
@@ -35,14 +35,15 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
   { key: "simulator", label: "Simulator" },
   { key: "portfolio", label: "Portfolio" },
   { key: "option_chain", label: "Option Chain" },
+  { key: "stocks", label: "Stocks" },
   { key: "charts", label: "Charts" },
   { key: "automation", label: "Automation" },
   { key: "journal", label: "Journal" },
   { key: "accounts", label: "Accounts" },
 ];
 
-/** Pages that choose their own index, or need none. */
-const OWN_INDEX: NavMode[] = ["home", "intraday", "backtest", "automation", "journal", "accounts"];
+/** Pages that choose their own index or stock, or need none. */
+const OWN_INDEX: NavMode[] = ["home", "intraday", "stocks", "backtest", "automation", "journal", "accounts"];
 
 export function TopBar() {
   const [chartsDropdownOpen, setChartsDropdownOpen] = useState(false);
@@ -84,8 +85,6 @@ export function TopBar() {
   const isTriggeringKill = useRiskStore((s) => s.isTriggeringKill);
   const requestModeSwitch = useRiskStore((s) => s.requestModeSwitch);
   const armOrTriggerKillSwitch = useRiskStore((s) => s.armOrTriggerKillSwitch);
-
-  const handleSymbolChange = (next: IndexSymbol) => switchIndex(next);
 
   const handleNavClick = async (nextNav: NavMode) => {
     setChartsDropdownOpen((o) => nextNav === "charts" && !o);
@@ -250,16 +249,16 @@ export function TopBar() {
             })}
           </nav>
 
-          {/* Index selector, only on pages that follow it */}
+          {/* Index or stock, only on pages that follow it */}
           {!OWN_INDEX.includes(navMode) && (
             <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
-              {SYMBOLS.map((sym) => {
+              {INDICES.map((sym) => {
                 const active = sym === symbol;
                 return (
                   <button
                     key={sym}
                     type="button"
-                    onClick={() => void handleSymbolChange(sym)}
+                    onClick={() => void switchIndex(sym)}
                     className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
                       active
                         ? "bg-blue-600 text-white shadow-sm"
@@ -270,6 +269,7 @@ export function TopBar() {
                   </button>
                 );
               })}
+              <StockPicker symbol={symbol} onPick={(next) => void switchIndex(next)} />
             </div>
           )}
         </div>

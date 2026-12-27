@@ -1,4 +1,4 @@
-import type { IndexSymbol } from "@/lib/api/types";
+import type { MarketSymbol } from "@/lib/api/types";
 import { holdsDhanWork } from "@/lib/orders/book";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -13,7 +13,7 @@ const KEY = "tradefastly_workspace_v1";
 interface StoredWorkspace {
   /** Which browser tab wrote this. */
   tab?: string;
-  symbol: IndexSymbol;
+  symbol: MarketSymbol;
   simDatetimeIso: string;
   workspaces: Record<"builder" | "simulator", ModeWorkspaceSnapshot>;
 }
@@ -43,7 +43,7 @@ function wouldLosePositions(next: StoredWorkspace): boolean {
 }
 
 /** Bring back both workspaces after a refresh. Returns the index the user was looking at. */
-export function restoreWorkspaces(): IndexSymbol | null {
+export function restoreWorkspaces(): MarketSymbol | null {
   try {
     const raw = window.localStorage.getItem(KEY);
     if (!raw) return null;

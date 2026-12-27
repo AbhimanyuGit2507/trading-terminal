@@ -279,6 +279,7 @@ async def _stock_data_loop() -> None:
     data, scrip = get_stock_data(), get_scrip_master()
     restored = False
     while True:
+        failed = False
         for step in (
             data.restore if not restored else None,
             scrip.ensure_loaded,
@@ -293,8 +294,9 @@ async def _stock_data_loop() -> None:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - this loop must keep running, and one source is not the other
+                failed = True
                 logger.warning("Stock data check failed: %s", redact_secrets(str(exc)) or type(exc).__name__)
-        await asyncio.sleep(1200.0 if restored else 30.0)
+        await asyncio.sleep(60.0 if not restored or scrip.loaded_at is None else 300.0 if failed else 1200.0)
 
 
 async def _load_state() -> bool:

@@ -388,7 +388,7 @@ export function StrategyBuilderPanel() {
   };
 
   const handleRolloverLeg = async (leg: StrategyLeg) => {
-    // Index futures expire monthly only.
+    // Futures expire monthly only.
     const nextExpObj = expiries.find(
       (e) => e.expiry_date > leg.expiry && (leg.option_type !== "FUT" || e.is_monthly)
     );
@@ -449,7 +449,7 @@ export function StrategyBuilderPanel() {
       entry_iv: nextIv,
     });
     setLastExecutionNotice(
-      `Rolled ${baseLeg.strike ?? "FUT"} ${baseLeg.option_type} to ${formatShortExpiry(nextExpObj.expiry_date)} @ ₹${nextPrice.toFixed(1)}`,
+      `Rolled ${baseLeg.strike ?? "FUT"} ${baseLeg.option_type} to ${formatShortExpiry(nextExpObj.expiry_date)} @ ₹${nextPrice.toFixed(2)}`,
       "ok"
     );
   };
@@ -1136,8 +1136,8 @@ export function StrategyBuilderPanel() {
               >
                 <span>
                   {c.side} {c.strike ?? "FUT"} {c.option_type} (
-                  {c.lots_closed} lots) · {c.entry_price.toFixed(1)} →{" "}
-                  {c.exit_price.toFixed(1)}
+                  {c.lots_closed} lots) · {c.entry_price.toFixed(2)} →{" "}
+                  {c.exit_price.toFixed(2)}
                   <span className="text-slate-500">
                     {" "}
                     · {formatIstShort(c.entry_time)} → {formatIstShort(c.closed_at)}

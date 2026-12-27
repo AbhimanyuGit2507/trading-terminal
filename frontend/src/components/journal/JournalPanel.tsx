@@ -165,11 +165,11 @@ export function JournalPanel() {
             {book === "PAPER"
               ? "Your paper trades in this app."
               : journal?.synced_at
-                ? `Index trades from your Dhan account since ${journal.synced_from}. Last checked ${formatIstDateTime(journal.synced_at)}.`
+                ? `Futures and options trades from your Dhan account since ${journal.synced_from}. Last checked ${formatIstDateTime(journal.synced_at)}.`
                 : "Copy your trade history from Dhan to start. This only reads; it can't place orders."}
             {journal && journal.ignored_trades > 0 && ` ${journal.ignored_trades} share and stock option fills are left out.`}
             {journal && (journal.unreadable_trades ?? 0) > 0 &&
-              ` ${journal.unreadable_trades} index fills came without contract details and are missing here.`}
+              ` ${journal.unreadable_trades} fills came without contract details and are missing here.`}
           </p>
           {syncNote && <p className="text-xs text-emerald-400">{syncNote}</p>}
           <Problem text={error} />
@@ -198,9 +198,9 @@ export function JournalPanel() {
           </div>
           {summary.unknown_trades > 0 && (
             <p className="text-xs text-amber-300">
-              {summary.unknown_trades} trade{summary.unknown_trades === 1 ? " was" : "s were"} held to expiry, and the index
-              close that decides the result is not stored, so {summary.unknown_trades === 1 ? "it is" : "they are"} not counted.
-              NIFTY closes come from the download under Automation. Other indices are not covered yet.
+              {summary.unknown_trades} trade{summary.unknown_trades === 1 ? " was" : "s were"} held to expiry, and the
+              closing price that decides the result is not stored, so {summary.unknown_trades === 1 ? "it is" : "they are"} not counted.
+              NIFTY closes come from the download under Automation. Stock closes come every evening. Other indices are not covered yet.
             </p>
           )}
 

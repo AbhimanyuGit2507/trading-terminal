@@ -4,7 +4,7 @@ import {
   jumpSimulator,
   stepSimulator,
 } from "@/lib/api/client";
-import type { IndexSymbol, SimulatorStepResponse, SimulatorStepSize } from "@/lib/api/types";
+import type { MarketSymbol, SimulatorStepResponse, SimulatorStepSize } from "@/lib/api/types";
 import { getIstDateStr, shiftIstDateStr } from "@/lib/format";
 import { legLabel } from "@/lib/orders/book";
 import { useMarketStore } from "./marketStore";
@@ -21,7 +21,7 @@ let _requestSeq = 0;
 let _queuedStep: SimulatorStepSize | null = null;
 
 function buildStepCacheKey(
-  symbol: IndexSymbol,
+  symbol: MarketSymbol,
   chainExpiry: string,
   curIso: string,
   step: SimulatorStepSize,
@@ -58,7 +58,7 @@ export function clearSimulatorPrefetchCache(): void {
 }
 
 function prefetchAdjacentSteps(
-  symbol: IndexSymbol,
+  symbol: MarketSymbol,
   chainExpiry: string,
   fromIso: string,
   stepsToPrefetch: SimulatorStepSize[]
@@ -124,7 +124,7 @@ export interface SimulatorState {
   setAutoStepSize: (step: SimulatorStepSize) => void;
   togglePlay: () => void;
   stopPlay: () => void;
-  loadAvailableDates: (symbol: IndexSymbol) => Promise<string[]>;
+  loadAvailableDates: (symbol: MarketSymbol) => Promise<string[]>;
   promptBeyondCache: (requestedDate?: string) => void;
   jumpToDateTime: (targetIso: string) => Promise<void>;
   stepTime: (step: SimulatorStepSize) => Promise<void>;

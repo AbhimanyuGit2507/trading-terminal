@@ -12,6 +12,8 @@ interface OptionChainRowItemProps {
   isAtm: boolean;
   atmStrike: number;
   maxOi: number;
+  /** Decimals of a price: a cheap stock option moves by one paisa. */
+  digits: number;
   cePosition?: { side: OptionSide; lots: number };
   pePosition?: { side: OptionSide; lots: number };
   onAddLeg: (strike: number, optionType: "CE" | "PE", side: OptionSide) => void;
@@ -29,6 +31,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
   isAtm,
   atmStrike,
   maxOi,
+  digits,
   cePosition,
   pePosition,
   onAddLeg,
@@ -101,7 +104,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
             </button>
           </div>
           <div className="text-right font-mono">
-            <span className="font-semibold text-slate-100">{showPrice(row.ce_ltp, 1)}</span>
+            <span className="font-semibold text-slate-100">{showPrice(row.ce_ltp, digits)}</span>
             {addons.showDelta && (
               <span className="ml-1 text-[10px] text-slate-400">
                 ({showWith(row.ce_ltp, row.ce_delta, 2)})
@@ -166,7 +169,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
       <td className={`${CELL} px-2 py-1.5 ${peBg}`}>
         <div className="flex items-center justify-between gap-1">
           <div className="text-left font-mono">
-            <span className="font-semibold text-slate-100">{showPrice(row.pe_ltp, 1)}</span>
+            <span className="font-semibold text-slate-100">{showPrice(row.pe_ltp, digits)}</span>
             {addons.showDelta && (
               <span className="ml-1 text-[10px] text-slate-400">
                 ({showWith(row.pe_ltp, row.pe_delta, 2)})

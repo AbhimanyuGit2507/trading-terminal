@@ -340,6 +340,8 @@ class StrategyEngine:
         self.closes = closes or {}  # day -> (NIFTY close, India VIX close)
         self.last_day: tuple[date, float] | None = None  # the stored day before, and its last price
         self.filtered = 0
+        if req.expiry_only and not is_index(req.symbol):
+            raise ValueError("Dhan takes no new stock option positions on their expiry day, so there is nothing to test.")
         self.entry_min = _hhmm_to_minutes(req.entry_time)
         self.exit_min = _hhmm_to_minutes(req.exit_time)
         if req.strategy_type == "intraday" and self.exit_min <= self.entry_min:
@@ -372,7 +374,7 @@ class StrategyEngine:
             raise ValueError("Use either a breakout or a wait percentage on a leg, not both.")
         if rule.watch == "PREMIUM":
             if rule.target_x is not None:
-                raise ValueError("A target in range heights needs a breakout of the index.")
+                raise ValueError("A target in range heights needs a price breakout.")
             if rule.stop_at != "NONE" and any(
                 leg.when not in ("BOTH", _natural_side(leg)) for leg in self.req.legs
             ):
@@ -387,8 +389,9 @@ class StrategyEngine:
 
     def _pick_expiry(self, day: date) -> date:
         listed = self._listed_expiries(day)
-        if self.req.strategy_type != "intraday":
-            listed = [e for e in listed if e.expiry_date > day]  # must survive the night
+        if self.req.strategy_type != "intraday" or not is_index(self.req.symbol):
+            # Must survive the night, and Dhan opens no stock options on their expiry day.
+            listed = [e for e in listed if e.expiry_date > day]
         if self.req.expiry_rule == "MONTHLY":
             return next(e.expiry_date for e in listed if e.is_monthly)
         return listed[1 if self.req.expiry_rule == "NEXT" else 0].expiry_date

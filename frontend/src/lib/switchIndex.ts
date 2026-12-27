@@ -1,11 +1,11 @@
-import type { IndexSymbol } from "@/lib/api/types";
+import type { MarketSymbol } from "@/lib/api/types";
 import { getIstDateStr } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 
-/** Show another index: its live chain, or in the simulator its prices of the same past moment. */
-export async function switchIndex(next: IndexSymbol): Promise<void> {
+/** Show another index or stock: its live chain, or in the simulator its prices of the same past moment. */
+export async function switchIndex(next: MarketSymbol): Promise<void> {
   const market = useMarketStore.getState();
   if (next === market.symbol) return;
   const sim = useSimulatorStore.getState();

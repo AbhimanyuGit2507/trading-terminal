@@ -87,7 +87,7 @@ export const READY_STRATEGIES: ReadyStrategy[] = [
   {
     id: "straddle",
     name: "Morning straddle",
-    idea: "Sell the call and the put nearest the index, each with a 25% stop.",
+    idea: "Sell the call and the put nearest the price, each with a 25% stop.",
     risk: "Earns on quiet days. A jump past the stops costs more than planned.",
     rules: { legs: [newLeg("CE", "SELL", 0, 25), newLeg("PE", "SELL", 0, 25)] },
   },
@@ -115,7 +115,7 @@ export const READY_STRATEGIES: ReadyStrategy[] = [
   {
     id: "orb_buy",
     name: "Opening range breakout",
-    idea: "Watch the index until 9:45. Buy a call if it breaks above, a put if it breaks below.",
+    idea: "Watch the price until 9:45. Buy a call if it breaks above, a put if it breaks below.",
     risk: "You can lose only the premium, but most breakouts fail.",
     rules: {
       entry_time: "09:15",
@@ -126,7 +126,7 @@ export const READY_STRATEGIES: ReadyStrategy[] = [
   {
     id: "orb_spread",
     name: "Breakout with a spread",
-    idea: "The same breakout, but sell the option the index is moving away from, with a hedge.",
+    idea: "The same breakout, but sell the option the price is moving away from, with a hedge.",
     risk: "Both profit and loss are capped.",
     rules: {
       entry_time: "09:15",

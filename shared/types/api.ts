@@ -89,6 +89,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Stocks */
+        get: operations["list_stocks_api_v1_stocks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stocks/{symbol}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stock History */
+        get: operations["stock_history_api_v1_stocks__symbol__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stocks/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch More Days
+         * @description Fetch missing past days from NSE in the background.
+         */
+        post: operations["fetch_more_days_api_v1_stocks_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/alerts": {
         parameters: {
             query?: never;
@@ -1763,11 +1817,8 @@ export interface components {
         };
         /** AvailableDatesResponse */
         AvailableDatesResponse: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /** Dates */
             dates: string[];
             /** Expiry Dates */
@@ -1857,11 +1908,8 @@ export interface components {
         };
         /** BacktestRunRequest */
         BacktestRunRequest: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * From Date
              * Format: date
@@ -1950,11 +1998,8 @@ export interface components {
         };
         /** BacktestRunResponse */
         BacktestRunResponse: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * From Date
              * Format: date
@@ -2358,11 +2403,8 @@ export interface components {
             leg_id: string;
             /** Contract Id */
             contract_id: string;
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * Expiry
              * Format: date
@@ -2658,11 +2700,8 @@ export interface components {
         };
         /** CrashDrillResponse */
         CrashDrillResponse: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /** Days */
             days: number;
             /**
@@ -3004,11 +3043,8 @@ export interface components {
         };
         /** HistoryIngestRequest */
         HistoryIngestRequest: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * From Date
              * Format: date
@@ -3028,11 +3064,8 @@ export interface components {
         };
         /** HistoryIngestResponse */
         HistoryIngestResponse: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /** Bars Written */
             bars_written: number;
             /** Files Written */
@@ -3062,9 +3095,8 @@ export interface components {
             /**
              * Symbol
              * @default NIFTY
-             * @enum {string}
              */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            symbol: string;
             /**
              * Expiry Flag
              * @default WEEK
@@ -3109,11 +3141,8 @@ export interface components {
         };
         /** InstrumentSpecSchema */
         InstrumentSpecSchema: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * Exchange
              * @enum {string}
@@ -3158,11 +3187,8 @@ export interface components {
         };
         /** IntradayMtmRequest */
         IntradayMtmRequest: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * Trade Date
              * Format: date
@@ -3178,11 +3204,8 @@ export interface components {
         };
         /** IntradayMtmResponse */
         IntradayMtmResponse: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * Trade Date
              * Format: date
@@ -3722,11 +3745,8 @@ export interface components {
         };
         /** OiProfileResponse */
         OiProfileResponse: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /** Expiry */
             expiry?: string | null;
             /** Spot */
@@ -3796,11 +3816,8 @@ export interface components {
         };
         /** OptionChainSnapshotSchema */
         OptionChainSnapshotSchema: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * Exchange
              * @enum {string}
@@ -4194,11 +4211,8 @@ export interface components {
         };
         /** PayoffEvaluateRequest */
         PayoffEvaluateRequest: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /** Spot */
             spot: number;
             /**
@@ -4455,11 +4469,8 @@ export interface components {
         };
         /** RollingStraddleResponse */
         RollingStraddleResponse: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * Trade Date
              * Format: date
@@ -4535,11 +4546,8 @@ export interface components {
             leg_id: string;
             /** Contract Id */
             contract_id: string;
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * Expiry
              * Format: date
@@ -4580,9 +4588,8 @@ export interface components {
             /**
              * Symbol
              * @default NIFTY
-             * @enum {string}
              */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            symbol: string;
             /**
              * Target Dt
              * Format: date-time
@@ -4600,9 +4607,8 @@ export interface components {
             /**
              * Symbol
              * @default NIFTY
-             * @enum {string}
              */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            symbol: string;
             /**
              * Current As Of
              * Format: date-time
@@ -4627,11 +4633,8 @@ export interface components {
         };
         /** SimulatorStepResponse */
         SimulatorStepResponse: {
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * Previous As Of
              * Format: date-time
@@ -4677,15 +4680,121 @@ export interface components {
              */
             realized_pnl_delta: string;
         };
+        /**
+         * StockDaySchema
+         * @description NSE's closing figures of one stock on one day. None means that they do not tell.
+         */
+        StockDaySchema: {
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+            /** Spot */
+            spot: number;
+            /** Change Pct */
+            change_pct: number | null;
+            /** Volatility */
+            volatility: number | null;
+            /** Expiry */
+            expiry: string | null;
+            /** Atm Strike */
+            atm_strike: number | null;
+            /** Atm Iv */
+            atm_iv: number | null;
+            /** Straddle */
+            straddle: number | null;
+            /** Future Price */
+            future_price: number | null;
+            /** Future Change Pct */
+            future_change_pct: number | null;
+            /** Future Oi */
+            future_oi: number;
+            /** Future Oi Change Pct */
+            future_oi_change_pct: number | null;
+            /** Build Up */
+            build_up: ("LONG_BUILDUP" | "SHORT_BUILDUP" | "SHORT_COVERING" | "LONG_UNWINDING") | null;
+            /** Pcr */
+            pcr: number | null;
+            /** Call Oi */
+            call_oi: number;
+            /** Put Oi */
+            put_oi: number;
+            /** Option Lots */
+            option_lots: number;
+            /** Traded Strikes */
+            traded_strikes: number;
+            /** Position Limit Pct */
+            position_limit_pct: number | null;
+        };
+        /** StockHistoryResponse */
+        StockHistoryResponse: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Days */
+            days: components["schemas"]["StockDaySchema"][];
+        };
+        /** StockRowSchema */
+        StockRowSchema: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Industry */
+            industry: string;
+            /** Lot Size */
+            lot_size: number;
+            /** Banned */
+            banned: boolean;
+            /** Iv Rank */
+            iv_rank: number | null;
+            /** Iv Percentile */
+            iv_percentile: number | null;
+            /** Iv Days */
+            iv_days: number;
+            day: components["schemas"]["StockDaySchema"] | null;
+        };
+        /** StockSyncRequest */
+        StockSyncRequest: {
+            /**
+             * Days
+             * @default 365
+             */
+            days: number;
+        };
+        /** StockSyncSchema */
+        StockSyncSchema: {
+            /** Running */
+            running: boolean;
+            /** Done Days */
+            done_days: number;
+            /** Total Days */
+            total_days: number;
+            /** Message */
+            message: string;
+            /** Problem */
+            problem: string;
+        };
+        /** StocksResponse */
+        StocksResponse: {
+            /** Trade Date */
+            trade_date: string | null;
+            /** Ban Day */
+            ban_day: string | null;
+            /** Stored Days */
+            stored_days: number;
+            sync: components["schemas"]["StockSyncSchema"];
+            /** Stocks */
+            stocks: components["schemas"]["StockRowSchema"][];
+        };
         /** StrategyCreateRequest */
         StrategyCreateRequest: {
             /** Name */
             name: string;
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * Mode
              * @default builder
@@ -4714,11 +4823,8 @@ export interface components {
             leg_id: string;
             /** Contract Id */
             contract_id: string;
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /**
              * Exchange
              * @default NSE_FNO
@@ -4791,11 +4897,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
-            /**
-             * Symbol
-             * @enum {string}
-             */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            /** Symbol */
+            symbol: string;
             /** Mode */
             mode: string;
             /** Legs */
@@ -4907,7 +5010,7 @@ export interface components {
             /** Name */
             name?: string | null;
             /** Symbol */
-            symbol?: ("NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX") | null;
+            symbol?: string | null;
             /** Mode */
             mode?: ("builder" | "simulator" | "paper" | "live") | null;
             /** Legs */
@@ -5050,9 +5153,8 @@ export interface components {
             /**
              * Symbol
              * @default NIFTY
-             * @enum {string}
              */
-            symbol: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+            symbol: string;
             /**
              * Chain Expiry
              * @default null
@@ -5083,7 +5185,7 @@ export interface components {
              * Symbol
              * @default null
              */
-            symbol: ("NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX") | null;
+            symbol: string | null;
             /**
              * Chain Expiry
              * @default null
@@ -5200,7 +5302,7 @@ export interface operations {
     list_expiries_api_v1_market_expiries_get: {
         parameters: {
             query?: {
-                symbol?: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+                symbol?: string;
                 as_of?: string | null;
                 count?: number;
             };
@@ -5233,7 +5335,7 @@ export interface operations {
     get_option_chain_api_v1_market_chain_get: {
         parameters: {
             query?: {
-                symbol?: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+                symbol?: string;
                 expiry?: string | null;
                 as_of?: string | null;
             };
@@ -5283,6 +5385,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuoteBatchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_stocks_api_v1_stocks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StocksResponse"];
+                };
+            };
+        };
+    };
+    stock_history_api_v1_stocks__symbol__history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockHistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fetch_more_days_api_v1_stocks_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockSyncSchema"];
                 };
             };
             /** @description Validation Error */
@@ -6317,7 +6503,7 @@ export interface operations {
     get_rolling_straddle_api_v1_charts_rolling_straddle_get: {
         parameters: {
             query?: {
-                symbol?: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+                symbol?: string;
                 trade_date?: string | null;
             };
             header?: never;
@@ -6349,7 +6535,7 @@ export interface operations {
     get_oi_profile_api_v1_charts_oi_profile_get: {
         parameters: {
             query?: {
-                symbol?: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+                symbol?: string;
                 expiry?: string | null;
                 as_of?: string | null;
             };
@@ -7317,7 +7503,7 @@ export interface operations {
     get_available_dates_api_v1_simulator_available_dates_get: {
         parameters: {
             query?: {
-                symbol?: "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+                symbol?: string;
             };
             header?: never;
             path?: never;

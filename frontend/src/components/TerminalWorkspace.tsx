@@ -26,6 +26,8 @@ import { OptionChainTable } from "@/components/option-chain/OptionChainTable";
 import { PayoffPanel } from "@/components/payoff/PayoffPanel";
 import { PortfolioPanel } from "@/components/portfolio/PortfolioPanel";
 import { SimulatorBar } from "@/components/simulator/SimulatorBar";
+import { StockNotice } from "@/components/stocks/StockNotice";
+import { StocksPanel } from "@/components/stocks/StocksPanel";
 import { MarketContextStrip } from "@/components/topbar/MarketContextStrip";
 import { PriceStatus } from "@/components/topbar/PriceStatus";
 import { TopBar } from "@/components/topbar/TopBar";
@@ -41,6 +43,7 @@ import { useIntradayStore } from "@/stores/intradayStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
+import { useStocksStore } from "@/stores/stocksStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 import { applyThemeToDocument, useUiStore } from "@/stores/uiStore";
 
@@ -147,6 +150,7 @@ export function TerminalWorkspace() {
     (window as { tfStarted?: boolean }).tfStarted = true; // layout.tsx offers a reload without this
     applyThemeToDocument();
     restorePage();
+    useStocksStore.getState().restore();
     void ensureBackendAwakeAndAuthed();
     const stopResting = restWhenUnused();
 
@@ -350,6 +354,7 @@ export function TerminalWorkspace() {
         <SimulatorBar />
         <MarketContextStrip />
         <PriceStatus />
+        <StockNotice />
       </div>
 
       <main className="flex shrink-0 flex-col lg:min-h-0 lg:flex-1 lg:overflow-hidden">
@@ -379,6 +384,12 @@ export function TerminalWorkspace() {
         {navMode === "intraday" && (
           <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
             {backendPhase === "ready" && <IntradayPanel />}
+          </div>
+        )}
+
+        {navMode === "stocks" && (
+          <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
+            {backendPhase === "ready" && <StocksPanel />}
           </div>
         )}
 

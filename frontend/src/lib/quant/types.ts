@@ -1,11 +1,11 @@
-export type IndexSymbol = "NIFTY" | "BANKNIFTY" | "FINNIFTY" | "SENSEX";
+export type MarketSymbol = string; // NIFTY, BANKNIFTY, FINNIFTY, SENSEX or an NSE stock
 export type ExchangeSegment = "NSE_FNO" | "BSE_FNO";
 export type OptionSide = "BUY" | "SELL";
 export type LegOptionType = "CE" | "PE" | "FUT";
 
 export interface QuantLeg {
   leg_id: string;
-  symbol: IndexSymbol;
+  symbol: MarketSymbol;
   expiry: string; // YYYY-MM-DD
   option_type: LegOptionType;
   side: OptionSide;

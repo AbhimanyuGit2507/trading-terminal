@@ -2,9 +2,10 @@
 
 import { Play, Plus, Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { SymbolSelect } from "@/components/stocks/SymbolSelect";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { BUTTON, CARD, Choice, FIELD, NumberBox, Problem, QUIET_BUTTON, TH } from "@/components/ui/panel";
-import type { BacktestLegRule, BacktestRunRequest, BreakoutRule, IndexSymbol } from "@/lib/api/types";
+import type { BacktestLegRule, BacktestRunRequest, BreakoutRule } from "@/lib/api/types";
 import {
   applyReady,
   DEFAULT_BREAKOUT,
@@ -22,7 +23,7 @@ const INPUT = `${FIELD} w-full min-w-0`;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 const ENTRY_KINDS = [
   { value: "TIME", label: "At a set time" },
-  { value: "INDEX", label: "Index breakout" },
+  { value: "INDEX", label: "Price breakout" },
   { value: "PREMIUM", label: "Premium breakout" },
 ] as const;
 
@@ -80,7 +81,7 @@ export function StrategyForm({ stored, running, error, onTest }: { stored: strin
   const chooseEntry = (kind: "TIME" | "INDEX" | "PREMIUM") => {
     if (kind === "TIME") return patch({ breakout: null, legs: request.legs.map((l) => ({ ...l, when: "BOTH" })) });
     const next = { ...(breakout ?? DEFAULT_BREAKOUT), watch: kind };
-    // These two only mean something when the index decides.
+    // These two only mean something when the price of the index or share decides.
     if (kind === "PREMIUM") Object.assign(next, { target_x: null, max_trades: 1 });
     patch({ breakout: next, legs: kind === "PREMIUM" ? request.legs.map((l) => ({ ...l, when: "BOTH" as const })) : request.legs });
   };
@@ -130,12 +131,8 @@ export function StrategyForm({ stored, running, error, onTest }: { stored: strin
       </div>
 
       <div className="grid grid-cols-2 gap-3 border-t border-slate-800 pt-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
-        <Labelled label="Index">
-          <select value={request.symbol} onChange={(e) => patch({ symbol: e.target.value as IndexSymbol })} className={INPUT}>
-            {["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"].map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
+        <Labelled label="Index or stock">
+          <SymbolSelect value={request.symbol} onChange={(symbol) => patch({ symbol })} className={INPUT} />
         </Labelled>
         <Labelled label="From">
           <DatePicker label="From" value={request.from_date} max={getIstDateStr()} onChange={(day) => setDates(day, request.to_date, true)} className={INPUT} />
@@ -270,7 +267,7 @@ function Legs({
         <table className="block w-full whitespace-nowrap text-xs sm:table">
           <thead className="hidden text-left text-[11px] text-slate-400 sm:table-header-group">
             <tr>
-              {sides && <th className={TH}>If the index breaks</th>}
+              {sides && <th className={TH}>If the price breaks</th>}
               <th className={TH}>Side</th>
               <th className={TH}>Type</th>
               <th className={TH}>Lots</th>
@@ -293,8 +290,8 @@ function Legs({
             {request.legs.map((leg, idx) => (
               <tr key={idx} className="flex flex-wrap items-start gap-x-2 border-b border-slate-800 py-2 align-top last:border-0 sm:table-row sm:border-0">
                 {sides && (
-                  <Cell label="If the index breaks">
-                    <select aria-label="If the index breaks" value={leg.when} onChange={(e) => setLeg(idx, { when: e.target.value as BacktestLegRule["when"] })} className={FIELD}>
+                  <Cell label="If the price breaks">
+                    <select aria-label="If the price breaks" value={leg.when} onChange={(e) => setLeg(idx, { when: e.target.value as BacktestLegRule["when"] })} className={FIELD}>
                       <option value="UP">Above</option>
                       <option value="DOWN">Below</option>
                       <option value="BOTH">Either way</option>

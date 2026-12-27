@@ -24,9 +24,24 @@ from app.services.stock_days import StockData, StockDay
 router = APIRouter(prefix="/stocks", tags=["stocks"])
 
 
+_SPLIT_PCT = 25.0  # no stock moves this far in a day; a split or bonus share makes its price jump
+_SPLIT_GAP = 5.0
+
+
+def _changes(day: StockDay) -> tuple[float | None, float | None]:
+    """Change of the share and of its future. Around a split NSE compares old prices with new ones."""
+    share = round((day.spot / day.prev_close - 1) * 100, 2) if day.prev_close else None
+    future = day.future_change_pct
+    if future is None:
+        return share, None
+    if abs(future) > _SPLIT_PCT:
+        return None, None
+    return share if share is None or abs(share - future) <= _SPLIT_GAP else None, future
+
+
 def _build_up(day: StockDay) -> StockBuildUp | None:
     """Who is acting: price and open interest of the futures read together."""
-    price, oi = day.future_change_pct, day.future_oi_change
+    price, oi = _changes(day)[1], day.future_oi_change
     if not price or not oi:
         return None
     if oi > 0:
@@ -36,19 +51,20 @@ def _build_up(day: StockDay) -> StockBuildUp | None:
 
 def _day(day: StockDay) -> StockDaySchema:
     oi_before = day.future_oi - day.future_oi_change
+    share_change, future_change = _changes(day)
     return StockDaySchema(
         trade_date=day.trade_date,
         spot=day.spot,
-        change_pct=round((day.spot / day.prev_close - 1) * 100, 2) if day.prev_close else None,
+        change_pct=share_change,
         volatility=day.volatility,
         expiry=day.expiry,
         atm_strike=day.atm_strike,
         atm_iv=day.atm_iv,
         straddle=day.straddle,
         future_price=day.future_price,
-        future_change_pct=day.future_change_pct,
+        future_change_pct=future_change,
         future_oi=day.future_oi,
-        future_oi_change_pct=round(day.future_oi_change / oi_before * 100, 2) if oi_before > 0 else None,
+        future_oi_change_pct=round(day.future_oi_change / oi_before * 100, 2) if oi_before > 0 and future_change is not None else None,
         build_up=_build_up(day),
         pcr=round(day.put_oi / day.call_oi, 2) if day.call_oi else None,
         call_oi=day.call_oi,
