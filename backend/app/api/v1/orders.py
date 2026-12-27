@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_account_hub, get_dhan_broker, get_execution_provider, get_notifier
+from app.core.bad_input import BAD_INPUT, is_bad_input
 from app.core.contracts import contract_name
 from app.db.models import LiveOrderModel, VirtualOrderModel
 from app.db.session import get_db_session
@@ -71,6 +72,8 @@ async def execute_orders(
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Order conflict / duplicate idempotency key.") from exc
     except SQLAlchemyError as exc:
+        if is_bad_input(exc):
+            raise HTTPException(status_code=422, detail=BAD_INPUT) from exc
         raise HTTPException(status_code=503, detail="The order database is not available right now.") from exc
 
 

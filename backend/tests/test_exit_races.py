@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
+import time
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -10,7 +12,9 @@ from types import SimpleNamespace
 import pytest
 
 from app import main
+from app.providers import dhan_broker
 from app.providers.dhan_broker import DhanBrokerError
+from app.schemas.domain import IntradayTradeUpdate
 from app.services.intraday import IntradayError
 from app.services.risk_guard import NOT_LOADED
 from tests.test_accounts import MUM, RAVI, Family, family, leg  # noqa: F401
@@ -204,3 +208,57 @@ async def test_a_kill_switch_pressed_before_the_settings_were_read_still_counts(
         guard.kill_switch_engaged_at = None
         await guard.load_or_init(session)  # as after another restart
     assert (guard.daily_kill_switch_active, guard.exit_incomplete) == (True, True)
+
+
+async def test_an_exit_does_not_stand_behind_another_contracts_slow_order(room: Room) -> None:  # noqa: F811
+    home = room.home
+    await home.send([leg(CE, "BUY", 2)], to=[])
+    home.dad.fill = lambda b: waits(b) if b["securityId"] != home.dad.orders["O1"]["securityId"] else _sells(90.0)(b)
+    home.broker._poll_timeout_s = 1.0
+    entry = asyncio.create_task(home.send([leg(PE, "BUY")], to=[]))
+    while len(home.dad.posted) < 2:
+        await asyncio.sleep(0.005)
+    # Two exits of the same two lots at once: one closes them, the other is refused. Neither waits.
+    exits = [home.send([leg(CE, "SELL", 2)], "SQUARE_OFF_ALL", to=[]) for _ in range(2)]
+    results = await asyncio.gather(*exits, return_exceptions=True)
+    assert not entry.done()
+    assert home.dad.net(CE) == 0
+    assert sorted(type(r).__name__ for r in results) == ["DhanBrokerError", "ExecutionResultSchema"]
+    assert (await entry).fills[0].status == "PENDING"
+    assert home.broker._busy == {}
+
+
+async def test_two_orders_never_leave_in_the_same_moment(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setattr(dhan_broker, "_MIN_ORDER_GAP_S", 0.05)
+    left: list[float] = []
+
+    async def go() -> None:
+        await room.home.broker._pace()
+        left.append(time.monotonic())
+
+    await asyncio.gather(*(go() for _ in range(4)))
+    assert all(b - a > 0.03 for a, b in itertools.pairwise(left))
+
+
+async def test_a_new_stop_is_watched_from_its_first_second(room: Room) -> None:  # noqa: F811
+    pause = asyncio.create_task(room.desk.pause())  # five seconds, with nothing to watch
+    await asyncio.sleep(0.01)
+    trade = await room.open(auto_exit=False)
+    await asyncio.wait_for(pause, 0.5)
+    pause = asyncio.create_task(room.desk.pause())
+    await asyncio.sleep(0.01)
+    async with room.home.sessions() as session:
+        await room.desk.change(session, trade.id, IntradayTradeUpdate(stop_price=80))
+    await asyncio.wait_for(pause, 0.5)
+
+
+async def test_what_the_kill_switch_closed_shows_as_closed_at_once(room: Room) -> None:  # noqa: F811
+    trade = await room.open(auto_exit=False)
+    room.now += timedelta(seconds=40)
+    await room.state()
+    room.home.dad.positions.clear()
+    room.now += timedelta(seconds=5)
+    assert (await room.state()).trades[0].status == "OPEN"
+    room.desk.kill_switch_done()
+    assert (await room.state()).trades[0].status == "CLOSED"
+    assert (await room.trade(trade)).exit_reason == "Closed by the kill switch"

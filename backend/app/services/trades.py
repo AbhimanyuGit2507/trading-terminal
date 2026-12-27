@@ -2,7 +2,8 @@
 
 Fills come from Dhan's own trade history (everything in the account, including orders placed in
 the Dhan app) or from this app's paper orders. Legs opened together count as one trade, so the
-winning and losing sides of a spread are never mistaken for a win and a loss.
+winning and losing sides of a spread are never mistaken for a win and a loss. What is opened after
+everything was closed is a new trade, however soon: limits on trades and losses count on it.
 """
 
 from __future__ import annotations
@@ -255,7 +256,8 @@ def build_trades(fills: Iterable[Fill], closes: IndexCloses, now: datetime) -> l
     for leg in sorted(legs, key=lambda x: x.opened_at):
         _settle(leg, closes, now)
         trade = latest.get(leg.symbol)
-        if trade is None or leg.opened_at - trade.opened_at > OPENED_TOGETHER:
+        over = trade is not None and trade.closed_at is not None and trade.closed_at <= leg.opened_at
+        if trade is None or over or leg.opened_at - trade.opened_at > OPENED_TOGETHER:
             trade = latest[leg.symbol] = Trade(leg.symbol)
             trades.append(trade)
         trade.legs.append(leg)

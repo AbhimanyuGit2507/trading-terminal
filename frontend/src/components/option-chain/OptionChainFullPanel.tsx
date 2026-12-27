@@ -265,7 +265,7 @@ export function OptionChainFullPanel() {
     <div
       ref={containerRef}
       style={{ "--pane-left-w": `${splitPct}%` } as CSSProperties}
-      className="flex h-full min-h-0 flex-col overflow-hidden lg:flex-row"
+      className="flex min-h-0 flex-col lg:h-full lg:flex-row lg:overflow-hidden"
     >
       <div className="split-left-pane shrink-0 overflow-hidden border-b border-slate-800 lg:border-b-0">
         <OptionChainTable />
@@ -279,7 +279,7 @@ export function OptionChainFullPanel() {
         onDoubleClick={() => setSplitPct(58)}
         className="hidden h-full w-1 shrink-0 cursor-col-resize touch-none bg-slate-800 transition-colors hover:bg-teal-500/80 active:bg-teal-400 lg:block"
       />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#111827]">
+      <div className="flex h-[420px] min-w-0 shrink-0 flex-col overflow-hidden bg-[#111827] lg:h-auto lg:min-h-0 lg:flex-1 lg:shrink">
         <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[#0e1523] px-3 py-1.5">
           <div>
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">

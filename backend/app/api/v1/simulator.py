@@ -614,11 +614,11 @@ async def ingest_dhan_history(
         iv_backfilled=stats.iv_backfilled,
         requests_made=stats.requests_made,
         skipped_windows=stats.skipped_windows,
-        available_dates=hist_provider.get_available_dates(req.symbol),
+        available_dates=await asyncio.to_thread(hist_provider.get_available_dates, req.symbol),
     )
 
 
-def _snapshot_ingest_status(hist_provider: ParquetHistoricalProvider) -> IngestJobStatusResponse:
+async def _snapshot_ingest_status(hist_provider: ParquetHistoricalProvider) -> IngestJobStatusResponse:
     sym: IndexSymbol = _ingest_job["symbol"]  # type: ignore[assignment]
     return IngestJobStatusResponse(
         job_id=_ingest_job["job_id"],  # type: ignore[arg-type]
@@ -634,7 +634,7 @@ def _snapshot_ingest_status(hist_provider: ParquetHistoricalProvider) -> IngestJ
         files_written=int(_ingest_job["files_written"]),  # type: ignore[arg-type]
         skipped_windows=int(_ingest_job["skipped_windows"]),  # type: ignore[arg-type]
         error=_ingest_job["error"],  # type: ignore[arg-type]
-        available_dates=hist_provider.get_available_dates(sym),
+        available_dates=await asyncio.to_thread(hist_provider.get_available_dates, sym),
     )
 
 
@@ -729,7 +729,7 @@ async def start_ingest_job(
             await _persist_symbol_partitions(req.symbol, settings.parquet_data_dir)
 
     _ingest_job["task"] = asyncio.create_task(_runner())
-    return _snapshot_ingest_status(hist_provider)
+    return await _snapshot_ingest_status(hist_provider)
 
 
 @router.get("/ingest/status", response_model=IngestJobStatusResponse)
@@ -737,7 +737,7 @@ async def get_ingest_job_status(
     hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
 ) -> IngestJobStatusResponse:
     """Return live progress of the active or most recent background historical ingestion job."""
-    return _snapshot_ingest_status(hist_provider)
+    return await _snapshot_ingest_status(hist_provider)
 
 
 async def stop_ingest_job() -> None:
@@ -755,4 +755,4 @@ async def cancel_ingest_job(
 ) -> IngestJobStatusResponse:
     """Cancel an in-progress historical ingestion job, preserving already-written Parquet partitions."""
     await stop_ingest_job()
-    return _snapshot_ingest_status(hist_provider)
+    return await _snapshot_ingest_status(hist_provider)

@@ -50,6 +50,7 @@ from app.api.v1 import (
     system,
 )
 from app.api.ws import router as ws_router
+from app.core.bad_input import BAD_INPUT, is_bad_input
 from app.core.calendar import shift_to_previous_trading_day
 from app.core.config import get_settings
 from app.core.logging_config import configure_logging
@@ -200,6 +201,8 @@ async def _watch_loop() -> None:
 
 def _tell_kill_switch(result: KillSwitchTriggerResponse) -> None:
     get_account_hub().main_stopped(result)
+    if result.flat:
+        get_intraday_desk().kill_switch_done()
     ending = "Everything is closed." if result.flat else " ".join(result.errors) or "Check the Dhan app now."
     # An exit that has to be retried reports again only when its outcome changes.
     get_notifier().notify(
@@ -239,7 +242,7 @@ async def _timed_exit_loop() -> None:
     """Closes Intraday trades at the time or price the user set, only where they switched that on."""
     desk = get_intraday_desk()
     while True:
-        await asyncio.sleep(1.0 if desk.watching_prices else 5.0)
+        await desk.pause()
         try:
             await desk.look_round()
         except asyncio.CancelledError:
@@ -462,6 +465,9 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
         response: Response = await call_next(request)
     except Exception as exc:
         elapsed_ms = (time.perf_counter() - start) * 1000.0
+        if is_bad_input(exc):
+            access_logger.warning("req=%s %s %s -> 422 (%s)", req_id, request.method, path, exc.__class__.__name__)
+            return JSONResponse(status_code=422, content={"detail": BAD_INPUT}, headers={"X-Request-ID": req_id})
         access_logger.exception(
             "req=%s %s %s%s -> 500 UNHANDLED ERROR (%.1fms)",
             req_id,

@@ -10,6 +10,7 @@ from typing import Literal
 from app.core.calendar import InstrumentSpec
 from app.core.contracts import build_option_contract_id, parse_contract_id
 from app.quant.black76 import (
+    SIGMA_FLOOR,
     compute_synthetic_forward,
     greeks_black76_scalar,
     implied_volatility_black76,
@@ -45,8 +46,18 @@ def forward_from_prices(
     )
 
 
+def _own_iv(quote: SideQuote | None, opt: Side, strike: float, forward: float, t_years: float) -> float:
+    """Implied volatility as a fraction, or 0 when the price holds no time value to work it out from."""
+    if quote is None or quote.ltp <= 0:
+        return 0.0
+    iv = quote.iv
+    if iv <= SIGMA_FLOOR and t_years > 0:
+        iv = implied_volatility_black76(quote.ltp, forward, strike, t_years, opt, r=0.0)
+    return iv if iv > SIGMA_FLOOR else 0.0
+
+
 def _side_fields(
-    prefix: str, quote: SideQuote | None, opt: Side, strike: float, forward: float, t_years: float
+    prefix: str, quote: SideQuote | None, opt: Side, strike: float, forward: float, t_years: float, iv: float
 ) -> dict[str, float | int]:
     if quote is None or quote.ltp <= 0:
         # Open interest is a fact of its own: it may be known where no price is.
@@ -56,9 +67,6 @@ def _side_fields(
         fields["oi"] = quote.oi if quote else 0
         fields["oi_change"] = quote.oi_change if quote else 0
     else:
-        iv = quote.iv
-        if iv <= 0 and t_years > 0:
-            iv = implied_volatility_black76(quote.ltp, forward, strike, t_years, opt, r=0.0)
         calc = greeks_black76_scalar(forward, strike, t_years, iv, opt, r=0.0)
         sent = quote.greeks or {}
         fields = {
@@ -87,12 +95,17 @@ def option_row(
     t_years: float,
 ) -> MockOptionRow:
     """`forward` is only used to work out implied volatility and Greeks from the real prices."""
+    call_iv = _own_iv(call, "CE", strike, forward, t_years)
+    put_iv = _own_iv(put, "PE", strike, forward, t_years)
+    # A call and a put of one strike share their volatility. Deep in the money the price is all
+    # intrinsic value, and only the other side can tell.
+    call_iv, put_iv = call_iv or put_iv, put_iv or call_iv
     return MockOptionRow(
         strike=strike,
         ce_contract_id=build_option_contract_id(spec.exchange, symbol, expiry, strike, "CE"),
         pe_contract_id=build_option_contract_id(spec.exchange, symbol, expiry, strike, "PE"),
-        **_side_fields("ce", call, "CE", strike, forward, t_years),  # type: ignore[arg-type]
-        **_side_fields("pe", put, "PE", strike, forward, t_years),  # type: ignore[arg-type]
+        **_side_fields("ce", call, "CE", strike, forward, t_years, call_iv),  # type: ignore[arg-type]
+        **_side_fields("pe", put, "PE", strike, forward, t_years, put_iv),  # type: ignore[arg-type]
     )
 
 

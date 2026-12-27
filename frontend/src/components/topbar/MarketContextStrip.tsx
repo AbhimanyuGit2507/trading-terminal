@@ -47,7 +47,7 @@ export function MarketContextStrip() {
   const defaultLots = useUiStore((s) => s.defaultLots);
   const navMode = useUiStore((s) => s.navMode);
 
-  if (["home", "backtest", "automation", "journal"].includes(navMode)) return null;
+  if (["home", "backtest", "automation", "journal", "accounts"].includes(navMode)) return null;
 
   // Index futures expire monthly, so this is often later than the options on screen.
   const futuresExpiry = futuresContractId.split(":")[2] ?? "";

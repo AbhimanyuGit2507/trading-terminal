@@ -10,7 +10,7 @@ import struct
 import time
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import duckdb
@@ -38,7 +38,7 @@ from app.core.contracts import (
     parse_contract_id,
 )
 from app.core.network import create_dhan_httpx_client, get_egress_proxy_url
-from app.quant.black76 import greeks_black76_scalar, implied_volatility_black76
+from app.quant.black76 import SIGMA_FLOOR, greeks_black76_scalar, implied_volatility_black76
 from app.quant.mock_chain import MockChainData, MockOptionRow
 from app.quant.option_rows import Side, SideQuote, chain_quotes, forward_from_prices, option_row
 from app.schemas.domain import (
@@ -82,6 +82,8 @@ _FULL_BODY_FMT = "<fHIfIIIIIIffff"  # 54 bytes => depth starts at byte 62
 _DEPTH_LEVEL_FMT = "<IIHHff"  # bid qty, ask qty, bid orders, ask orders, bid price, ask price
 
 # Feed disconnect reasons (Annexure: Data API errors)
+_CHAIN_GAP_S = 3.1  # Dhan refuses the same option chain when asked twice within 3 seconds
+_STILL_NOW = timedelta(minutes=5)  # a screen asks for the moment of its last price, which is a little old
 _WS_TOKEN_INVALID = frozenset({807, 808, 809, 810})
 _WS_NO_DATA_PLAN = 806
 _WS_TOO_MANY = 805
@@ -276,6 +278,7 @@ class DhanLiveMarketProvider:
         self._rest_chain_cache: dict[tuple[str, date], tuple[float, MockChainData]] = {}
         self._rest_chain_cooldown_until: dict[tuple[str, date], float] = {}
         self._rest_chain_locks: dict[tuple[str, date], asyncio.Lock] = {}
+        self._rest_chain_asked: dict[tuple[str, date], float] = {}
         self._rest_chain_problem: dict[str, str] = {}
         self._day_open_cache: dict[tuple[str, date], tuple[float, float]] = {}
         self._sub_diff_lock = asyncio.Lock()
@@ -607,6 +610,9 @@ class DhanLiveMarketProvider:
             if not headers or not scrip_id:
                 return None
 
+            # A new login empties the cache, but Dhan still remembers when it was last asked.
+            await asyncio.sleep(max(0.0, self._rest_chain_asked.get(cache_key, 0.0) + _CHAIN_GAP_S - now_mono))
+            now_mono = self._rest_chain_asked[cache_key] = time.monotonic()
             try:
                 resp = await self._post_dhan(
                     DHAN_OPTION_CHAIN_URL,
@@ -748,6 +754,14 @@ class DhanLiveMarketProvider:
         day = await asyncio.to_thread(self.parquet_provider.latest_date, symbol)
         return last_bar(day, expiry).replace(second=59, microsecond=999999, tzinfo=IST) if day else None
 
+    def _looks_back(self, as_of: datetime | None) -> bool:
+        """A moment that is over, as in the Simulator. Live prices must never answer for it."""
+        from app.services.market_schedule import resolve_effective_as_of
+
+        if as_of is None or self.parquet_provider is None:
+            return False
+        return resolve_effective_as_of(None)[0] - resolve_effective_as_of(as_of)[0] > _STILL_NOW
+
     async def get_option_chain(
         self, symbol: str, expiry: date | None = None, as_of: datetime | None = None
     ) -> tuple[MockChainData, list[ExpiryInfo]]:
@@ -762,6 +776,12 @@ class DhanLiveMarketProvider:
             expiry = None  # already expired: move on to the nearest live expiry
         chosen_expiry = expiry or expiries[0].expiry_date
         spec = get_instrument_spec(sym, chosen_expiry)
+
+        if self.parquet_provider is not None and self._looks_back(as_of):
+            with suppress(FileNotFoundError, ValueError, duckdb.Error):
+                return await self.parquet_provider.get_option_chain(sym, expiry=expiry, as_of=now_ist)
+            if now_ist.date() < datetime.now(IST).date():
+                return self._no_prices(sym, chosen_expiry, now_ist), expiries
 
         # 1. No live Dhan data: the last recorded day, else (tests only) the mock, else an empty chain
         if not self.token_manager.market_data_ready():
@@ -906,6 +926,10 @@ class DhanLiveMarketProvider:
         from app.services.market_schedule import resolve_effective_as_of
 
         now_ist, _ = resolve_effective_as_of(as_of)
+        if self.parquet_provider is not None and self._looks_back(as_of):
+            recorded = await self.parquet_provider.get_contract_quotes(contract_ids, as_of=now_ist)
+            if recorded or now_ist.date() < datetime.now(IST).date():
+                return recorded
         if not self.token_manager.market_data_ready():
             # Price positions at the same stored moment as the chain on screen, never at another one.
             by_symbol: dict[str, list[str]] = {}
@@ -978,6 +1002,8 @@ class DhanLiveMarketProvider:
                 continue
             t_years = max(time_to_expiry_years(now_ist, parsed.expiry), 1.0 / (365.0 * 24.0))
             iv = implied_volatility_black76(tick.ltp, forward, parsed.strike, t_years, parsed.kind, r=0.0)
+            if iv <= SIGMA_FLOOR:  # no time value in the price: the chain knows it from the other side
+                iv = base_q.iv / 100.0 if base_q else 0.0
             g = greeks_black76_scalar(forward, parsed.strike, t_years, iv, parsed.kind, r=0.0)
             quotes[cid] = LegQuoteSchema(
                 contract_id=cid,
