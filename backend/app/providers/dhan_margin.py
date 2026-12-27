@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import time
 from datetime import datetime
+from typing import Any
 
 import httpx
 
@@ -18,7 +20,10 @@ from app.quant.payoff import PayoffLeg
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
 
+logger = logging.getLogger(__name__)
+
 DHAN_MARGIN_URL = "https://api.dhan.co/v2/margincalculator"
+DHAN_BASKET_MARGIN_URL = f"{DHAN_MARGIN_URL}/multi"  # with the relief for hedged legs
 
 
 class DhanMarginProvider:
@@ -91,9 +96,7 @@ class DhanMarginProvider:
             total_exposure = 0.0
             total_margin = 0.0
 
-            async def _query_single_leg(
-                client: httpx.AsyncClient, leg: PayoffLeg
-            ) -> tuple[float, float, float]:
+            def _order(leg: PayoffLeg) -> dict[str, object]:
                 cid = (
                     build_future_contract_id(leg.exchange, leg.symbol, leg.expiry)
                     if leg.option_type == "FUT"
@@ -109,8 +112,7 @@ class DhanMarginProvider:
                 if mapped is None:
                     raise ValueError(f"Unmapped contract for Dhan margin: {cid}")
                 exch_seg, sec_id = mapped
-                body = {
-                    "dhanClientId": client_id,
+                return {
                     "exchangeSegment": exch_seg,
                     "transactionType": leg.side,
                     "quantity": leg.lots * leg.lot_size,
@@ -118,7 +120,9 @@ class DhanMarginProvider:
                     "securityId": sec_id,
                     "price": max(0.05, float(leg.entry_price)),
                 }
-                resp = await client.post(DHAN_MARGIN_URL, json=body, headers=headers)
+
+            async def _ask(client: httpx.AsyncClient, url: str, body: dict[str, object]) -> dict[str, object]:
+                resp = await client.post(url, json={"dhanClientId": client_id, **body}, headers=headers)
                 if resp.status_code in (401, 403):
                     await self.token_manager.handle_rejection(
                         resp, data_api=False, http_client=self._external_client
@@ -126,14 +130,45 @@ class DhanMarginProvider:
                     raise PermissionError("Dhan refused the margin request")
                 resp.raise_for_status()
                 data = resp.json()
+                if not isinstance(data, dict):
+                    raise ValueError("Unexpected answer from Dhan's margin calculator")  # noqa: TRY004
+                return data
+
+            async def _query_basket(client: httpx.AsyncClient) -> MarginBreakdown | None:
+                """Dhan's figure for all legs together, or None if it does not give one."""
+                body: dict[str, object] = {
+                    "includePosition": "false",
+                    "includeOrder": "false",
+                    "scripList": [{**_order(leg), "triggerPrice": 0} for leg in active],
+                }
+                try:
+                    data = await _ask(client, DHAN_BASKET_MARGIN_URL, body)
+                    total = float(data.get("totalMargin") or 0.0)  # type: ignore[arg-type]
+                    span = float(data.get("spanMargin") or 0.0)  # type: ignore[arg-type]
+                    exposure = float(data.get("exposure") or 0.0)  # type: ignore[arg-type]
+                except (httpx.HTTPError, ValueError, TypeError) as exc:
+                    logger.warning("No basket margin from Dhan: %s", exc.__class__.__name__)
+                    return None
+                if total <= 0:
+                    return None
+                return MarginBreakdown(round(span, 2), round(exposure, 2), round(total, 2), 0.0, margin_source="dhan_span_api")
+
+            async def _query_single_leg(
+                client: httpx.AsyncClient, leg: PayoffLeg
+            ) -> tuple[float, float, float]:
+                data: dict[str, Any] = await _ask(client, DHAN_MARGIN_URL, _order(leg))
                 return (
                     float(data.get("spanMargin") or 0.0),
                     float(data.get("exposureMargin") or 0.0),
                     float(data.get("totalMargin") or 0.0),
                 )
 
+            basket: MarginBreakdown | None = None
+
             async def _query_legs(client: httpx.AsyncClient) -> None:
-                nonlocal total_span, total_exposure, total_margin
+                nonlocal total_span, total_exposure, total_margin, basket
+                if len(active) > 1 and (basket := await _query_basket(client)) is not None:
+                    return
                 results = await asyncio.gather(*(_query_single_leg(client, leg) for leg in active))
                 for s_m, e_m, t_m in results:
                     total_span += s_m
@@ -145,6 +180,10 @@ class DhanMarginProvider:
             else:
                 async with create_dhan_httpx_client(timeout=10.0) as client:
                     await _query_legs(client)
+
+            if basket is not None:
+                self._cache[key] = (now_ts, basket)
+                return basket
 
             # Apply portfolio hedge awareness against standalone sum using stress model ceiling if multi-leg
             stress = await self.fallback.estimate_margin(active, spot, as_of)

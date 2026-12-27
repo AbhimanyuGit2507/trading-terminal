@@ -19,7 +19,8 @@ from app.db.models import IntradayTradeModel
 from app.db.session import get_db_session
 from app.providers.dhan_ws import DhanLiveMarketProvider
 from app.schemas.domain import (
-    IntradaySettingsSchema,
+    IntradayRule,
+    IntradayRulesSchema,
     IntradayTradeCreate,
     IntradayTradeSchema,
     IntradayTradeUpdate,
@@ -45,13 +46,15 @@ class Room:
         self.home, self.now = home, _day_before_expiry()
         self.told: list[tuple[str, str]] = []
         self.live, self.price = True, 100.0
+        self.prices: dict[str, float] = {}  # of single contracts, where they differ
         market = home.broker._market
         original = market.get_contract_quotes
 
         async def quotes(contract_ids: list[str], as_of: datetime | None = None) -> Any:
             found = await original(contract_ids, as_of=as_of)
+            now = {c: self.prices.get(c, self.price) for c in found}
             return {
-                c: q.model_copy(update={"is_live": self.live, "ltp": self.price, "bid": self.price - 1, "ask": self.price + 1})
+                c: q.model_copy(update={"is_live": self.live, "ltp": now[c], "bid": now[c] - 1, "ask": now[c] + 1})
                 for c, q in found.items()
             }
 
@@ -115,9 +118,15 @@ async def test_default_times_and_the_users_own(room: Room) -> None:
     room.now = datetime.combine(EXPIRY, time(11, 0), IST)
     assert (await room.open(PE)).exit_at.astimezone(IST).time() == time(14, 25)
     async with room.home.sessions() as session:
-        await room.desk.save_settings(session, IntradaySettingsSchema(exit_time="15:10", expiry_exit_time="13:00"))
+        def times(normal: str, expiry: str) -> IntradayRulesSchema:
+            return IntradayRulesSchema(rules=[
+                IntradayRule(id="a", kind="CLOSE_AT", time=normal, days="NORMAL"),
+                IntradayRule(id="b", kind="CLOSE_AT", time=expiry, days="EXPIRY"),
+            ])
+
+        await room.desk.save_rules(session, times("15:10", "13:00"))
         with pytest.raises(IntradayError, match="between"):
-            await room.desk.save_settings(session, IntradaySettingsSchema(exit_time="15:50"))
+            await room.desk.save_rules(session, times("15:50", "13:00"))
     paper = await room.open(PE, mode="PAPER_LIVE")
     assert paper.exit_at.astimezone(IST).time() == time(13, 0)
     assert (await room.trade(normal)).exit_at.replace(tzinfo=None) == normal.exit_at.replace(tzinfo=None)
@@ -385,10 +394,19 @@ def test_api(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:
     try:
         with TestClient(app) as http:
             base = "/api/v1/intraday"
-            settings = http.get(base).json()["settings"]
-            assert (settings["exit_time"], settings["expiry_exit_time"]) == ("15:25", "14:25")
-            assert http.put(f"{base}/settings", json={"exit_time": "25:99"}).status_code == 422
-            assert http.put(f"{base}/settings", json={"exit_time": "08:00"}).status_code == 400
+            rules = http.get(base).json()["rules"]
+            assert [(r["time"], r["days"]) for r in rules["rules"]] == [("15:25", "NORMAL"), ("14:25", "EXPIRY")]
+            assert rules["real"] is False
+            rule = {"id": "a", "kind": "CLOSE_AT", "time": "15:00"}
+            assert http.put(f"{base}/rules", json={"rules": [{**rule, "time": "25:99"}]}).status_code == 422
+            assert http.put(f"{base}/rules", json={"rules": [{**rule, "time": None}]}).status_code == 422
+            assert http.put(f"{base}/rules", json={"rules": [{**rule, "time": "08:00"}]}).status_code == 400
+            assert http.put(f"{base}/stocks", json={"symbols": ["RELIANCE", "NOPE"]}).status_code == 400
+            assert http.put(f"{base}/stocks", json={"symbols": ["RELIANCE", "RELIANCE"]}).json()["symbols"] == ["RELIANCE"]
+            plan = {"id": "p", "name": "Mine", "legs": [{"id": "1", "side": "SELL", "kind": "PE", "offset": -2, "up": True}]}
+            assert http.put(f"{base}/buttons", json={"active": "x", "plans": [plan]}).status_code == 400
+            assert http.put(f"{base}/buttons", json={"active": "p", "plans": [plan]}).status_code == 200
+            assert http.get(base).json()["buttons"]["plans"][0]["legs"][0]["offset"] == -2
             body = {
                 "id": str(uuid.uuid4()), "contract_id": CE, "side": "BUY", "lots": 1,
                 "trading_mode": "PAPER_LIVE", "auto_exit": True,
@@ -398,6 +416,11 @@ def test_api(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:
             url = f"{base}/trades/{body['id']}"
             assert http.patch(url, json={"auto_exit": True, "exit_time": "15:00"}).json()["auto_exit"] is True
             assert http.post(f"{url}/close").json()["status"] == "CLOSED"
+            legs = [{"id": "1", "contract_id": PE, "side": "BUY", "lots": 1}]
+            made = http.post(f"{base}/sets", json={**body, "id": str(uuid.uuid4()), "name": "UP", "legs": legs})
+            assert [t["status"] for t in made.json()["trades"]] == ["OPEN"], made.text
+            left = http.post(f"{base}/exit-all", json={"trading_mode": "PAPER_LIVE"}).json()
+            assert (left["problem"], [t["status"] for t in left["trades"]]) == (None, ["CLOSED"])
             assert http.patch(url, json={"auto_exit": False}).status_code == 400
             assert http.patch(f"{base}/trades/{uuid.uuid4()}", json={"auto_exit": False}).status_code == 404
             assert http.post(f"{base}/trades", json={**body, "id": str(uuid.uuid4()), "lots": 999}).status_code == 403

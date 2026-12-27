@@ -518,14 +518,19 @@ class RiskGuardService:
                 logger.warning("Sandbox fundlimit check skipped (%s)", exc)
                 return
             raise
-        if funds.available_balance < est_margin.total_margin:
+        # Bought legs are paid for before the sold ones bring anything in.
+        premium = sum(p.entry_price * p.lots * p.lot_size for p in payoff_legs if p.side == "BUY")
+        needed = max(est_margin.total_margin, premium)
+        if req.all_or_nothing and est_margin.margin_source != "dhan_span_api":
+            needed = max(needed, est_margin.total_margin + est_margin.hedge_benefit)  # no relief on our word alone
+        if funds.available_balance < needed:
             if env == "SANDBOX" and funds.available_balance <= 0:
                 logger.warning("Sandbox returned ₹0 balance; skipping strict margin block.")
                 return
             raise RiskLimitError(
-                f"Not enough money at Dhan: ₹{funds.available_balance:,.0f} is available, "
-                f"and this needs about ₹{est_margin.total_margin:,.0f}"
-                f"{'' if est_margin.margin_source == 'dhan_span_api' else ' (our estimate)'}."
+                f"Insufficient margin: ₹{funds.available_balance:,.0f} is available at Dhan, "
+                f"and this needs about ₹{needed:,.0f}"
+                f"{'' if est_margin.margin_source == 'dhan_span_api' else ' (our estimate)'}. Nothing was sent."
             )
         # Last, so that a second person is only asked about an order that can go out.
         if env == "LIVE" and self.discipline is not None:

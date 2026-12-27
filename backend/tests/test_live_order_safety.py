@@ -42,6 +42,7 @@ class FakeDhan:
         self.orders: dict[str, dict[str, Any]] = {}
         self.supers: list[dict[str, Any]] = []
         self.positions: list[dict[str, Any]] = []
+        self.funds = 10_000_000
         self.calls: list[tuple[str, str]] = []
         self.posted: list[dict[str, Any]] = []
         self.fill: Callable[[dict[str, Any]], dict[str, Any]] = lambda body: {
@@ -57,7 +58,7 @@ class FakeDhan:
         method = request.method
         self.calls.append((method, path))
         if path == "/fundlimit":
-            return httpx.Response(200, json={"availabelBalance": 10_000_000})
+            return httpx.Response(200, json={"availabelBalance": self.funds})
         if path == "/positions":
             if method == "DELETE":
                 self.on_exit_all()

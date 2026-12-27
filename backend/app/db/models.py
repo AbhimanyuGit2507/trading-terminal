@@ -216,11 +216,19 @@ class LiveOrderModel(Base):
 
 
 class IntradayTradeModel(Base):
-    """One option trade from the Intraday page. Its id is also the key of its entry order."""
+    """One option trade from the Intraday page.
+
+    The key of its entry order is its own id, or that of the set it was opened with.
+    """
 
     __tablename__ = "intraday_trades"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    # Options opened with one press of UP, DOWN or SIDEWAYS share one order and belong together.
+    set_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    set_name: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    leg_id: Mapped[str | None] = mapped_column(String(40), nullable=True)  # which leg of the button's setup
+    follows_rules: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # loss and profit rules
     contract_id: Mapped[str] = mapped_column(String(64), nullable=False)
     side: Mapped[str] = mapped_column(String(8), nullable=False)
     lots: Mapped[int] = mapped_column(Integer, nullable=False)

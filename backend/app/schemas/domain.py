@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, model_validator
 
 # An index, or a stock as NSE writes it (M&M, BAJAJ-AUTO, 360ONE).
 Symbol = Annotated[str, Field(pattern=r"^[A-Z0-9&-]{1,20}$")]
@@ -308,6 +308,8 @@ class BatchOrderRequest(BaseModel):
     # Extra accounts that should also take this new trade. Exits go to every account that copied
     # the trade, whether or not it is listed.
     account_ids: list[str] = Field(default_factory=list, max_length=20)
+    # The sold legs must be affordable too before anything is bought, by Dhan's figure or our highest one.
+    all_or_nothing: bool = False
     legs: list[OrderLegInstruction] = Field(min_length=1)
 
 
@@ -1535,15 +1537,114 @@ IntradayMode = Literal["PAPER_LIVE", "DHAN_LIVE"]
 OptionPrice = Annotated[float, Field(gt=0, le=100_000)]
 
 
-class IntradaySettingsSchema(BaseModel):
-    """When a trade with a timed exit closes, in Indian time."""
+IntradayRuleKind = Literal["CLOSE_AT", "SET_LOSS", "SET_PROFIT", "DAY_LOSS", "DAY_PROFIT", "LAST_ENTRY", "MAX_TRADES"]
 
-    exit_time: IntradayTime = "15:25"
-    expiry_exit_time: IntradayTime = "14:25"  # on the day the option expires
-    # Filled in for a new trade; the user can change or clear them. Percent of the option's price.
-    stop_pct: float | None = Field(default=None, gt=0, lt=100)
-    target_pct: float | None = Field(default=None, gt=0, le=1000)
-    max_loss_inr: float | None = Field(default=None, gt=0)  # to suggest how many lots fit
+
+class IntradayRule(BaseModel):
+    """One rule from the Rules tab. A set is what one press of UP, DOWN or SIDEWAYS opened."""
+
+    id: str = Field(min_length=1, max_length=40)
+    kind: IntradayRuleKind
+    on: bool = True
+    time: IntradayTime | None = None  # CLOSE_AT, LAST_ENTRY
+    # EXPIRY: the day the option expires. NORMAL: every other day.
+    days: Literal["ALL", "NORMAL", "EXPIRY", "MON", "TUE", "WED", "THU", "FRI"] = "ALL"
+    value: float | None = Field(default=None, gt=0, le=1_000_000_000)
+    unit: Literal["INR", "PCT"] = "INR"  # PCT: of the premium the set was opened for
+
+    @model_validator(mode="after")
+    def _complete(self) -> IntradayRule:
+        if self.kind in ("CLOSE_AT", "LAST_ENTRY"):
+            if self.time is None:
+                raise ValueError("Enter a time for this rule.")
+        elif self.value is None:
+            raise ValueError("Enter an amount for this rule.")
+        if self.kind == "MAX_TRADES" and self.value is not None and self.value != int(self.value):
+            raise ValueError("The number of trades must be a whole number.")
+        if self.unit == "PCT" and self.kind not in ("SET_LOSS", "SET_PROFIT"):
+            raise ValueError("Only the loss or profit of one trade can be a percentage.")
+        return self
+
+
+def _usual_rules() -> list[IntradayRule]:
+    return [
+        IntradayRule(id="close-normal", kind="CLOSE_AT", time="15:25", days="NORMAL"),
+        IntradayRule(id="close-expiry", kind="CLOSE_AT", time="14:25", days="EXPIRY"),
+    ]
+
+
+class IntradayRulesSchema(BaseModel):
+    rules: list[IntradayRule] = Field(default_factory=_usual_rules, max_length=30)
+    # Rules send exit orders by themselves, so for real money the user switches them on first.
+    real: bool = False
+
+    @model_validator(mode="after")
+    def _known_apart(self) -> IntradayRulesSchema:
+        if len({r.id for r in self.rules}) != len(self.rules):
+            raise ValueError("Two rules have the same id.")
+        return self
+
+
+class IntradayPlanLeg(BaseModel):
+    """One option of a button's setup, told by its distance, so that it fits every day and every index."""
+
+    id: str = Field(min_length=1, max_length=40)
+    side: OptionSide
+    kind: Literal["CE", "PE"]
+    offset: int = Field(default=0, ge=-60, le=60)  # strikes above (+) or below (-) the one at the money
+    lots: int = Field(default=1, ge=1, le=500)
+    premium: OptionPrice | None = None  # "Match premium" takes the strike that costs about this
+    up: bool = False
+    down: bool = False
+
+
+class IntradayPlan(BaseModel):
+    id: str = Field(min_length=1, max_length=40)  # of the saved strategy it came from, or a ready-made one
+    name: str = Field(min_length=1, max_length=120)
+    legs: list[IntradayPlanLeg] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def _known_apart(self) -> IntradayPlan:
+        if len({leg.id for leg in self.legs}) != len(self.legs):
+            raise ValueError("Two legs have the same id.")
+        return self
+
+
+class IntradayButtonsSchema(BaseModel):
+    """What UP, DOWN and SIDEWAYS do."""
+
+    active: str | None = None  # id of the plan in use
+    plans: list[IntradayPlan] = Field(default_factory=list, max_length=40)
+    boost: int = Field(default=2, ge=2, le=10)  # times the lots, with "Boost power" ticked
+    product_type: ProductType = "MARGIN"
+    one_tap: bool = False  # real orders without the second tap
+    # If the sold legs are refused after the bought ones filled, sell what was bought again.
+    undo: bool = False
+
+
+class IntradayStocksSchema(BaseModel):
+    symbols: list[str] = Field(default_factory=list, max_length=60)
+
+
+class IntradaySetLeg(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    contract_id: str
+    side: OptionSide
+    lots: int = Field(ge=1)
+
+
+class IntradaySetCreate(BaseModel):
+    id: UUID  # made by the screen, so the same press can never open two sets
+    name: Literal["UP", "DOWN", "SIDEWAYS"]
+    trading_mode: IntradayMode
+    product_type: ProductType = "MARGIN"
+    legs: list[IntradaySetLeg] = Field(min_length=1, max_length=8)
+    account_ids: list[str] = Field(default_factory=list, max_length=20)
+
+
+class IntradayExitRequest(BaseModel):
+    trading_mode: IntradayMode
+    set_id: UUID | None = None  # empty: everything that is open from this page
 
 
 class IntradayTradeCreate(BaseModel):
@@ -1569,6 +1670,7 @@ class IntradayTradeUpdate(BaseModel):
     stop_price: OptionPrice | None = None
     target_price: OptionPrice | None = None
     trail_by: OptionPrice | None = None
+    follows_rules: bool | None = None  # the loss and profit rules
 
 
 class IntradayCloseRequest(BaseModel):
@@ -1578,6 +1680,10 @@ class IntradayCloseRequest(BaseModel):
 
 class IntradayTradeSchema(BaseModel):
     id: UUID
+    set_id: UUID | None = None
+    set_name: str | None = None
+    leg_id: str | None = None
+    follows_rules: bool = False
     contract_id: str
     name: str
     side: OptionSide
@@ -1604,8 +1710,17 @@ class IntradayTradeSchema(BaseModel):
     accounts: list[AccountCopySchema] = Field(default_factory=list)
 
 
+class IntradayOrdersSchema(BaseModel):
+    """What a button did."""
+
+    trades: list[IntradayTradeSchema]
+    problem: str | None = None  # what did not go as asked
+
+
 class IntradayStateSchema(BaseModel):
-    settings: IntradaySettingsSchema
+    rules: IntradayRulesSchema
+    buttons: IntradayButtonsSchema
+    stocks: list[str]  # the ones chosen for this page
     trades: list[IntradayTradeSchema]  # everything open, and what was closed today
 
 

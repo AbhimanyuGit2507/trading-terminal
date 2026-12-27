@@ -1,4 +1,4 @@
-"""The Intraday page: one option, one trade, closed at a set time (/api/v1/intraday/*)."""
+"""The Intraday page: big buttons, their setup, the rules and the trades (/api/v1/intraday/*)."""
 
 from __future__ import annotations
 
@@ -17,9 +17,14 @@ from app.core.security import redact_secrets
 from app.db.session import get_db_session
 from app.providers.virtual_broker import KillSwitchEngagedError, TradingModeMismatchError
 from app.schemas.domain import (
+    IntradayButtonsSchema,
     IntradayCloseRequest,
-    IntradaySettingsSchema,
+    IntradayExitRequest,
+    IntradayOrdersSchema,
+    IntradayRulesSchema,
+    IntradaySetCreate,
     IntradayStateSchema,
+    IntradayStocksSchema,
     IntradayTradeCreate,
     IntradayTradeSchema,
     IntradayTradeUpdate,
@@ -61,14 +66,60 @@ async def get_intraday(
         return await desk.state(session)
 
 
-@router.put("/settings", response_model=IntradaySettingsSchema)
-async def save_intraday_settings(
-    req: IntradaySettingsSchema,
+@router.put("/rules", response_model=IntradayRulesSchema)
+async def save_intraday_rules(
+    req: IntradayRulesSchema,
     session: AsyncSession = Depends(get_db_session),
     desk: IntradayDesk = Depends(get_intraday_desk),
-) -> IntradaySettingsSchema:
+) -> IntradayRulesSchema:
     with _explained():
-        return await desk.save_settings(session, req)
+        return await desk.save_rules(session, req)
+
+
+@router.put("/buttons", response_model=IntradayButtonsSchema)
+async def save_intraday_buttons(
+    req: IntradayButtonsSchema,
+    session: AsyncSession = Depends(get_db_session),
+    desk: IntradayDesk = Depends(get_intraday_desk),
+) -> IntradayButtonsSchema:
+    with _explained():
+        return await desk.save_buttons(session, req)
+
+
+@router.put("/stocks", response_model=IntradayStocksSchema)
+async def save_intraday_stocks(
+    req: IntradayStocksSchema,
+    session: AsyncSession = Depends(get_db_session),
+    desk: IntradayDesk = Depends(get_intraday_desk),
+) -> IntradayStocksSchema:
+    with _explained():
+        return await desk.save_stocks(session, req)
+
+
+@router.post("/sets", response_model=IntradayOrdersSchema)
+async def open_intraday_set(
+    req: IntradaySetCreate,
+    session: AsyncSession = Depends(get_db_session),
+    desk: IntradayDesk = Depends(get_intraday_desk),
+    notifier: Notifier = Depends(get_notifier),
+) -> IntradayOrdersSchema:
+    """UP, DOWN or SIDEWAYS: bought options first, and nothing at all if the margin is not enough."""
+    with _explained():
+        try:
+            return await desk.open_set(session, req)
+        except DisciplineError as exc:
+            notifier.notify("DISCIPLINE", str(exc))
+            raise
+
+
+@router.post("/exit-all", response_model=IntradayOrdersSchema)
+async def exit_all_intraday(
+    req: IntradayExitRequest,
+    session: AsyncSession = Depends(get_db_session),
+    desk: IntradayDesk = Depends(get_intraday_desk),
+) -> IntradayOrdersSchema:
+    with _explained():
+        return await desk.exit_all(session, req)
 
 
 @router.post("/trades", response_model=IntradayTradeSchema)

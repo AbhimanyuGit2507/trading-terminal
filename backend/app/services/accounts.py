@@ -179,7 +179,8 @@ class _Share:
 class TradeOrders:
     """The main account's orders of one Intraday trade. An exit with these closes only that trade's copies."""
 
-    entry: UUID
+    trade: UUID
+    entry: UUID  # shared by trades that were opened together
     exits: tuple[UUID, ...]
     account_ids: tuple[str, ...]
     open_quantity: int  # in the main account, before this exit
@@ -632,7 +633,7 @@ class AccountHub:
             filled[sent] = filled.get(sent, 0) + quantity
         number = 0
         exits = list(own.exits)
-        while str(self._copy_key(only := uuid.uuid5(own.entry, f"copies:{number}"), account.id)) in filled:
+        while str(self._copy_key(only := uuid.uuid5(own.trade, f"copies:{number}"), account.id)) in filled:
             exits.append(only)
             number += 1
         left = filled.get(str(self._copy_key(own.entry, account.id)), 0) - sum(
