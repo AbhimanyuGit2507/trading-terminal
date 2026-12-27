@@ -187,7 +187,9 @@ export function StocksPanel() {
               {data.stocks.length} stocks with options.{" "}
               {data.trade_date
                 ? `Closing figures of ${formatShortExpiry(data.trade_date)}, from ${sync.nse_refuses ? "Dhan" : "NSE"}. New ones come every evening.`
-                : "The closing figures are not here yet."}
+                : sync.nse_refuses
+                  ? "NSE does not answer this server, so the closing figures come from Dhan, after 4 PM on the next trading day."
+                  : "The closing figures are not here yet."}
             </p>
           </div>
           <div className="sm:text-right">
