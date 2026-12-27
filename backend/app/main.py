@@ -329,7 +329,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             asyncio.create_task(_timed_exit_loop()),
             asyncio.create_task(get_notifier().run()),
             asyncio.create_task(_watch_loop()),
-            asyncio.create_task(stay_connected_loop(get_token_manager(), risk_guard, get_account_hub(), get_notifier())),
+            asyncio.create_task(stay_connected_loop(get_token_manager(), get_account_hub(), get_notifier())),
             asyncio.create_task(_nse_daily_prices_loop()),
         ]
 

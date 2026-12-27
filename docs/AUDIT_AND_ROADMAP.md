@@ -17,7 +17,7 @@ Scores out of 10, by judgement, against that goal.
 | Phone use | 2 | 7.5 | Works, but the Builder is still dense |
 | Ease of use | 3 | 8 | Home page with what is open now, ready strategies and plain verdicts are in. Dad has not tried them yet |
 | Learning from your own trades | 0 | 7 | Dhan's real history format not yet seen |
-| Hosting | 3 | 4 | Free Render plan. The server sleeps when there is nothing to watch, but a free server can still be restarted or run out of hours |
+| Hosting | 3 | 4 | Free Render plan. The server is kept awake through the trading week, but a free server can still be restarted or run out of hours |
 | Automation | 0 | 6 | Any tested strategy can run on paper, not yet seen on a live market day; no live orders on purpose |
 | **Overall** | **4** | **8** | The first live test, hosting, and the gaps in [COMPETITION.md](COMPETITION.md) |
 
@@ -71,11 +71,10 @@ A token lasts 24 hours. The server extends it by itself every morning and evenin
 Render's free plan gives 750 hours a month and puts the server to sleep after 15 minutes without a visitor.
 
 - **Every day at 8:00 and 18:30** (up to 15 minutes later) Vercel opens `/api/wake`, which wakes the server for about 15 minutes. It extends the Dhan logins and stores the day's prices. The times are in `frontend/vercel.json`.
-- **A second visitor** comes from GitHub at about 8:07 and 18:37 (`.github/workflows/wake.yml`), because Vercel's visits did not always get through: on 27 December 2026 the live site's visits failed 5 times out of 5 while the server slept, although the same page worked from a preview copy. GitHub stops such schedules after 60 days without activity in the repository; switch it on again under Actions.
-- **On a trading day it stays awake from the morning visit until 16:05** only if there is something to watch: an open Intraday trade, an active paper rule or strategy, or a price alert.
-- **With real orders in the last 45 days, or while in real mode,** it also stays awake through the nights between trading days.
+- **A second visitor** comes from GitHub at about 8:07 and 18:37 (`.github/workflows/wake.yml`), but neither can be relied on: on 27 December 2026 Render answered both with `502 no-deploy` for minutes while the server slept, and woke at once for other visitors. GitHub stops such schedules after 60 days without activity in the repository; switch it on again under Actions.
+- **From the first trading morning to 16:05 on the last day of the week it stays awake,** nights and a single holiday included, while a Dhan login is live. That is about 450 hours a month. On weekends it sleeps, so the login ends then: paste a new token before the week's first market open.
 - **An open page** keeps the server awake while it is used. After 15 minutes without a touch it pauses if the market is closed, or if it is in the background with no open Builder orders. A touch carries on. A page left open carries on by itself when the market opens.
-- Both visits can be missed: Vercel and GitHub promise only their best effort. Then the server sleeps until someone opens the app.
+- If both visits fail, the server sleeps until someone opens the app.
 
 ## Journal, rules, alerts and crash drill
 

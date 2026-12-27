@@ -1,29 +1,17 @@
-"""The free server sleeps when there is nothing to watch, and Dhan logins are extended in time."""
+"""The free server stays awake through the trading week, and Dhan logins are extended in time."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
 
 import pytest
-from sqlalchemy import update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
 from app.core.calendar import IST
-from app.db.models import (
-    Base,
-    IntradayTradeModel,
-    PaperRuleModel,
-    PriceAlertModel,
-    StrategyRuleModel,
-)
 from app.services import stay_connected
 from app.services.market_schedule import MarketScheduleService
 from app.services.stay_connected import (
-    needs_the_server,
     renew_logins,
     should_renew,
     should_stay_awake,
@@ -37,62 +25,15 @@ def at(day: int, hour: int, minute: int = 0) -> datetime:
 
 
 @pytest.mark.parametrize(
-    ("when", "watching", "real_money"),
+    ("when", "awake"),
     [
-        (at(4, 7, 40), False, False), (at(4, 8, 5), True, True), (at(4, 12), True, True),
-        (at(4, 23), False, True), (at(5, 3), False, True), (at(8, 16), True, True),
-        (at(8, 17), False, False), (at(9, 12), False, False), (at(10, 23), False, False),
+        (at(4, 7, 40), False), (at(4, 8, 5), True), (at(4, 23), True), (at(5, 3), True),
+        (at(8, 16), True), (at(8, 17), False), (at(9, 12), False), (at(10, 23), False), (at(11, 3), False),
+        (at(25, 23), True), (at(26, 12), True), (at(27, 3), True),  # Tuesday the 26th is a holiday
     ],
 )
-def test_awake_only_while_something_is_watched(when: datetime, watching: bool, real_money: bool) -> None:
-    assert should_stay_awake(when, SCHEDULE, real_money=False, to_watch=True) is watching
-    assert should_stay_awake(when, SCHEDULE, real_money=True, to_watch=False) is real_money
-    assert should_stay_awake(when, SCHEDULE, real_money=False, to_watch=False) is False
-
-
-async def test_what_keeps_the_server_awake(monkeypatch: pytest.MonkeyPatch) -> None:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(stay_connected, "AsyncSessionLocal", sessions)
-    monkeypatch.setattr(stay_connected, "get_market_schedule", lambda: SCHEDULE)
-    armed = False
-
-    async def refresh_live_armed(_: Any) -> bool:
-        return armed
-
-    guards: Any = [SimpleNamespace(refresh_live_armed=refresh_live_armed)]
-    trade = IntradayTradeModel(
-        id=uuid4(), contract_id="NIFTY:2027-01-05:24000:CE", side="BUY", lots=1, lot_size=65,
-        trading_mode="PAPER_LIVE", product_type="INTRADAY", exit_at=at(4, 15, 20), status="OPEN",
-    )
-    alert = PriceAlertModel(contract_ids=["NIFTY:SPOT"], direction="ABOVE", level=25000)
-    paper = PaperRuleModel(name="Condor", rule_json={}, active=True)
-    strategy = StrategyRuleModel(name="Breakout", request_json={}, paper=True)
-    noon = at(4, 12)
-    assert await needs_the_server(noon, guards) is False
-    for row, over in ((trade, {"status": "CLOSED"}), (alert, {"triggered_at": noon}),
-                      (paper, {"active": False}), (strategy, {"paper": False})):
-        async with sessions() as session:
-            session.add(row)
-            await session.commit()
-            assert await needs_the_server(noon, guards) is True, row
-            assert await needs_the_server(at(9, 12), guards) is False  # a Saturday
-            for name, value in over.items():
-                setattr(row, name, value)
-            await session.commit()
-        assert await needs_the_server(noon, guards) is False, row
-    async with sessions() as session:  # switched off, but its last trade is still open
-        await session.execute(update(StrategyRuleModel).values(state_json={"open": [{}]}))
-        await session.commit()
-    assert await needs_the_server(noon, guards) is True
-    assert await needs_the_server(at(4, 23), guards) is False
-    armed = True
-    assert await needs_the_server(at(4, 23), guards) is True
-    await engine.dispose()
-    monkeypatch.setattr(stay_connected, "AsyncSessionLocal", lambda: (_ for _ in ()).throw(OSError("down")))
-    assert await needs_the_server(noon, guards) is True  # not knowing is no reason to sleep
+def test_awake_through_the_trading_week(when: datetime, awake: bool) -> None:
+    assert should_stay_awake(when, SCHEDULE) is awake
 
 
 @pytest.mark.parametrize(
