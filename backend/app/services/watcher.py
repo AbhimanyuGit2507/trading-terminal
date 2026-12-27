@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.calendar import IST, is_trading_day, options_close
 from app.core.contracts import build_spot_contract_id, contract_name, parse_contract_id
+from app.core.money import indian
 from app.core.security import redact_secrets
 from app.db.models import BrokerTradeModel, PriceAlertModel
 from app.providers.dhan_broker import DhanBrokerError
@@ -41,7 +42,7 @@ _TRADES_EVERY = timedelta(seconds=30)
 
 
 def rupees(value: float) -> str:
-    return f"{'-' if value < 0 else '+'}₹{abs(value):,.0f}"
+    return f"{'-' if value < 0 else '+'}₹{indian(abs(value))}"
 
 
 class Watcher:
@@ -132,8 +133,8 @@ class Watcher:
             if guard.last_net_mtm_inr <= -limit * share:
                 self.notifier.notify(
                     "RISK",
-                    f"⚠️ Today's loss is ₹{-guard.last_net_mtm_inr:,.0f}, {share:.0%} of your "
-                    f"₹{limit:,.0f} limit. Everything is closed automatically at the limit.",
+                    f"⚠️ Today's loss is ₹{indian(-guard.last_net_mtm_inr)}, {share:.0%} of your "
+                    f"₹{indian(limit)} limit. Everything is closed automatically at the limit.",
                     key=f"loss:{now.date()}:{share}",
                 )
                 return
@@ -258,7 +259,7 @@ def day_summary(trades: list[Trade], day: date, rules_on: bool) -> str | None:
     won, charges = sum(t.net > 0 for t in closed), sum(e.fees for e in exits)
     lines = [
         f"Today: {rupees(sum(e.net for e in exits))} after charges{', without what expired today' if expired else ''}.",
-        f"{len(closed)} trade{'s' * (len(closed) != 1)} closed, {won} won. Charges ₹{charges:,.0f}.",
+        f"{len(closed)} trade{'s' * (len(closed) != 1)} closed, {won} won. Charges ₹{indian(charges)}.",
     ]
     if expired:
         lines.append(f"{expired} held to expiry. The result is known once the closing price is published.")

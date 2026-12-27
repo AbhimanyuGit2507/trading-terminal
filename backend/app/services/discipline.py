@@ -15,6 +15,7 @@ from statistics import median
 
 from app.core.calendar import get_instrument_spec
 from app.core.contracts import parse_contract_id
+from app.core.money import indian
 from app.schemas.domain import DisciplineRules
 from app.services.trades import OPENED_TOGETHER, Trade
 
@@ -186,7 +187,7 @@ def broken_rules(
         reasons.append(f"you have closed {len(losses)} losing trade{'s' * (len(losses) != 1)} today")
     lost = -sum(e.net for t in history for e in t.exits_on(today))
     if rules.stop_after_loss_inr is not None and lost >= rules.stop_after_loss_inr:
-        reasons.append(f"you have locked in a loss of ₹{lost:,.0f} today")
+        reasons.append(f"you have locked in a loss of ₹{indian(lost)} today")
     if rules.pause_after_loss_min is not None and losses:
         resume = losses[-1] + timedelta(minutes=rules.pause_after_loss_min)
         if losses[-1] <= new.at < resume:

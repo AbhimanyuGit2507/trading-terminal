@@ -814,7 +814,7 @@ class DhanExecutionProvider:
         best = quote.ask if instr.side == "BUY" else quote.bid
         ref = best if best > 0 else quote.ltp
         ticks = req.limit_buffer_ticks if req.limit_buffer_ticks is not None else 2
-        buffer = ticks * tick
+        buffer = max(ticks * tick, ref * (req.limit_buffer_pct or 0) / 100)
         if is_exit:
             buffer = max(buffer, ref * _EXIT_BUFFER_FRACTION)
         return snap(ref + buffer if instr.side == "BUY" else ref - buffer), order_type
@@ -1318,13 +1318,13 @@ class DhanExecutionProvider:
             if hedge_failed:
                 bad = next((r for r in leg_rows if r.status != "TRADED"), leg_rows[-1])
                 filled = sum(r.filled_qty for r in leg_rows)
-                note = (
-                    f"BUY {contract_name(plan.instr.contract_id)} did not fill completely ({bad.status}"
-                    f"{f', {bad.oms_error}' if bad.oms_error else ''}); SELL legs aborted for "
-                    "margin safety."
+                name = contract_name(plan.instr.contract_id)
+                why = bad.oms_error or (
+                    "The price moved away" if bad.status == "CANCELLED" else "Dhan has not confirmed it"
                 )
+                note = f"{name} could not be bought{' completely' if filled else ''}, so nothing was sold. {why.rstrip('.')}."
                 if filled:
-                    note += f" {filled} quantity did fill and is open."
+                    note += f" {filled} of it did fill."
                 return finish(position + 1, note)
 
         await self._wait_for_fills(session, env, rows)

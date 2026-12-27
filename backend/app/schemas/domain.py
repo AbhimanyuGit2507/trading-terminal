@@ -303,6 +303,8 @@ class BatchOrderRequest(BaseModel):
     product_type: ProductType | None = None
     order_type: BrokerOrderType | None = None
     limit_buffer_ticks: int | None = Field(default=None, ge=0, le=50)
+    # At least this much of the price, in %, past the bid or ask. It fills at the best price there is either way.
+    limit_buffer_pct: float | None = Field(default=None, ge=0, le=5)
     slice_if_frozen: bool = True
     as_of: datetime | None = None
     # Extra accounts that should also take this new trade. Exits go to every account that copied
@@ -1790,3 +1792,77 @@ class StockHistoryResponse(BaseModel):
 
 class StockSyncRequest(BaseModel):
     days: int = Field(default=365, ge=1, le=900)  # calendar days back from today
+
+
+# -------------------------------------------------------------- Screener
+
+ScreenerField = Literal[
+    "price", "change", "change_pct", "volume", "market_cap", "pe", "from_high_pct", "from_low_pct",
+    "iv", "iv_rank", "oi_change_pct", "option_lots",
+]
+
+
+class ScreenerRowSchema(BaseModel):
+    """One share with options. None means that the figure is not known."""
+
+    symbol: str
+    name: str
+    sector: str
+    indices: list[str]
+    lot_size: int
+    banned: bool
+    price: float | None  # Dhan's last price
+    change: float | None  # today, against the close before
+    change_pct: float | None
+    volume: int | None  # shares traded today
+    market_cap: float | None  # crore rupees
+    pe: float | None
+    from_high_pct: float | None  # below the highest price of 52 weeks: 0 or less
+    from_low_pct: float | None
+    iv: float | None  # at the money, at the last stored close, like everything below
+    iv_rank: float | None
+    build_up: StockBuildUp | None
+    oi_change_pct: float | None
+    option_lots: int | None
+
+
+class ScreenerResponse(BaseModel):
+    rows: list[ScreenerRowSchema]
+    priced_at: datetime | None  # when Dhan was asked
+    traded_on: date | None  # the day of the prices; None when Dhan does not say, as on days without trading
+    facts_date: date  # of the share counts and earnings behind market cap and P/E
+    problem: str = ""  # why prices are missing
+
+
+class ScreenerCondition(BaseModel):
+    field: ScreenerField
+    min: float | None = None
+    max: float | None = None
+
+    @model_validator(mode="after")
+    def _a_range(self) -> ScreenerCondition:
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError("The lowest value is above the highest.")
+        return self
+
+
+class SavedScreener(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=60)
+    indices: list[str] = Field(default_factory=list, max_length=20)  # any of these; empty: all
+    sectors: list[str] = Field(default_factory=list, max_length=60)
+    build_ups: list[StockBuildUp] = Field(default_factory=list, max_length=4)
+    conditions: list[ScreenerCondition] = Field(default_factory=list, max_length=20)
+    sort: ScreenerField = "market_cap"
+    descending: bool = True
+    top: int | None = Field(default=None, ge=1, le=300)  # only the first so many
+
+
+class SavedScreenersSchema(BaseModel):
+    screeners: list[SavedScreener] = Field(default_factory=list, max_length=40)
+
+    @model_validator(mode="after")
+    def _known_apart(self) -> SavedScreenersSchema:
+        if len({s.id for s in self.screeners}) != len(self.screeners):
+            raise ValueError("Two screeners have the same id.")
+        return self

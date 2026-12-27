@@ -3,17 +3,15 @@
 import { useState } from "react";
 import { BUTTON, CARD, FIELD, Problem, QUIET_BUTTON, errorText, money } from "@/components/ui/panel";
 import { copiesText, hasCopyProblem } from "@/lib/accounts";
-import { changeIntradayTrade, closeIntradayTrade } from "@/lib/api/client";
+import { changeIntradayTrade, closeIntradayTrade, exitAllIntraday } from "@/lib/api/client";
 import type { IntradayTrade, IntradayTradeUpdate } from "@/lib/api/types";
 import { getIstDateStr } from "@/lib/format";
-import { exitRange, exitsText, isOpenTrade, istClock, resultAt, statusText } from "@/lib/intraday";
+import { type TradeSet, exitRange, exitsText, inSets, isOpenTrade, istClock, resultAt, statusText, totalPnl } from "@/lib/intraday";
 import { showPrice } from "@/lib/prices";
 import { useIntradayStore } from "@/stores/intradayStore";
 import { PriceExits } from "./PriceExits";
 
 type Run = (work: () => Promise<IntradayTrade>) => Promise<boolean>;
-
-const levelOf = (level: { price: number } | { pct: number } | null) => (level && "price" in level ? level.price : null);
 
 function ExitsForm({ trade, busy, run, onDone }: { trade: IntradayTrade; busy: boolean; run: Run; onDone: () => void }) {
   const [before] = useState(trade);
@@ -22,6 +20,7 @@ function ExitsForm({ trade, busy, run, onDone }: { trade: IntradayTrade; busy: b
   const [stop, setStop] = useState(trade.stop_price ?? null);
   const [target, setTarget] = useState(trade.target_price ?? null);
   const [trail, setTrail] = useState(trade.trail_by ?? null);
+  const [follows, setFollows] = useState(trade.follows_rules ?? false);
   const expiresToday = trade.contract_id.includes(getIstDateStr(new Date().toISOString()));
 
   const save = async (e: React.FormEvent) => {
@@ -33,6 +32,7 @@ function ExitsForm({ trade, busy, run, onDone }: { trade: IntradayTrade; busy: b
     if (stop !== (before.stop_price ?? null)) req.stop_price = stop;
     if (target !== (before.target_price ?? null)) req.target_price = target;
     if (trail !== (before.trail_by ?? null)) req.trail_by = trail;
+    if (follows !== (before.follows_rules ?? false)) req.follows_rules = follows;
     if (Object.keys(req).length === 0 || (await run(() => changeIntradayTrade(trade.id, req)))) onDone();
   };
 
@@ -68,12 +68,15 @@ function ExitsForm({ trade, busy, run, onDone }: { trade: IntradayTrade; busy: b
         stop={stop}
         target={target}
         trail={trail}
-        onStop={(level) => setStop(levelOf(level))}
-        onTarget={(level) => setTarget(levelOf(level))}
+        onStop={setStop}
+        onTarget={setTarget}
         onTrail={setTrail}
-        offerPct={false}
         disabled={busy}
       />
+      <label className="mt-3 flex min-h-9 cursor-pointer items-center gap-2 text-xs font-semibold text-slate-200">
+        <input type="checkbox" className="h-4 w-4 accent-blue-500" checked={follows} disabled={busy} onChange={(e) => setFollows(e.target.checked)} />
+        Also close by my loss and profit rules
+      </label>
       <div className="mt-3 flex gap-2">
         <button type="submit" disabled={busy} className={`${BUTTON} bg-blue-600 hover:bg-blue-500`}>
           {busy ? "Saving…" : "Save exits"}
@@ -195,46 +198,147 @@ function OpenTrade({ trade }: { trade: IntradayTrade }) {
   );
 }
 
-export function TradeList({ trades }: { trades: IntradayTrade[] }) {
-  const open = trades.filter(isOpenTrade);
-  const done = trades.filter((t) => !isOpenTrade(t));
+/** What one press of UP, DOWN or SIDEWAYS opened: closed together, or leg by leg. */
+function OpenSet({ set }: { set: TradeSet }) {
+  const { put, load } = useIntradayStore();
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const first = set.trades[0]!;
+  const real = first.trading_mode === "DHAN_LIVE";
+  const close = async () => {
+    if (real && !asking) return setAsking(true);
+    setBusy(true);
+    setProblem(null);
+    try {
+      const done = await exitAllIntraday(first.trading_mode, set.id);
+      put(...done.trades);
+      setProblem(done.problem ?? null);
+    } catch (err) {
+      setProblem(errorText(err));
+    } finally {
+      void load();
+      setAsking(false);
+      setBusy(false);
+    }
+  };
+  return (
+    <li className="py-3" aria-label={`${set.name}, opened at ${istClock(first.opened_at)}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <span className="text-sm font-bold text-slate-100">{set.name}</span>
+          <span className={`ml-2 rounded px-1.5 py-0.5 text-[11px] font-semibold text-white ${real ? "bg-rose-600" : "bg-blue-600"}`}>{real ? "Real" : "Paper"}</span>
+          <span className="ml-2 text-[11px] text-slate-400">since {istClock(first.opened_at)}</span>
+        </div>
+        <span className="text-lg font-bold tabular-nums">{set.pnl != null ? money(set.pnl) : <span className="text-slate-400">--</span>}</span>
+      </div>
+      {set.trades.some(isOpenTrade) && set.trades.length > 1 && (
+        <button type="button" disabled={busy} onClick={() => void close()} className={`${BUTTON} mt-2 w-full bg-rose-600 hover:bg-rose-500`}>
+          {busy ? "Closing…" : asking ? `Yes, close the real ${set.name}` : `Close all of ${set.name}`}
+        </button>
+      )}
+      <Problem text={problem} />
+      <ul className="mt-1 divide-y divide-slate-800/60 border-l-2 border-slate-700 pl-3">
+        {set.trades.map((t) =>
+          isOpenTrade(t) ? (
+            <OpenTrade key={t.id} trade={t} />
+          ) : (
+            <li key={t.id} className="flex justify-between gap-3 py-2 text-xs text-slate-300">
+              <span>
+                {t.side === "BUY" ? "Bought" : "Sold"} {t.name} · {statusText(t)}
+                {t.message ? `: ${t.message}` : ""}
+              </span>
+              {t.pnl != null && <span className="font-bold tabular-nums">{money(t.pnl)}</span>}
+            </li>
+          )
+        )}
+      </ul>
+    </li>
+  );
+}
+
+function DoneTrade({ trade: t }: { trade: IntradayTrade }) {
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 text-xs">
+      <span className="text-slate-200">
+        {t.set_name ? "" : t.trading_mode === "DHAN_LIVE" ? "Real: " : "Paper: "}
+        {t.side === "BUY" ? "Bought" : "Sold"} {t.name}
+        <span className="text-slate-400">
+          {" "}
+          · {statusText(t)}
+          {t.message ? `: ${t.message}` : ""}
+          {t.exit_price != null && `, ${showPrice(t.entry_price)} to ${showPrice(t.exit_price)}`}
+        </span>
+        {copiesText(t.accounts) && (
+          <span className={`block text-[11px] ${hasCopyProblem(t.accounts) ? "text-amber-300" : "text-slate-400"}`}>
+            Other accounts: {copiesText(t.accounts)}
+          </span>
+        )}
+      </span>
+      <span className="font-bold tabular-nums">
+        {t.pnl != null ? money(t.pnl) : t.status === "CLOSED" ? <span className="text-slate-400">See Dhan</span> : null}
+      </span>
+    </li>
+  );
+}
+
+function DoneSet({ set }: { set: TradeSet }) {
+  const opened = set.trades.filter((t) => t.status !== "FAILED");
+  const why = opened.length > 0 ? null : set.trades.find((t) => t.message)?.message;
+  const pnl = totalPnl(opened);
+  return (
+    <li className="py-2 text-xs">
+      <details>
+        <summary className="cursor-pointer text-slate-200">
+          <span className="inline-flex w-[calc(100%-1.25rem)] flex-wrap items-baseline justify-between gap-x-4 align-top">
+            <span className="min-w-0">
+              <b>{set.name}</b>, {set.trades[0]!.trading_mode === "DHAN_LIVE" ? "real" : "paper"}
+              <span className="text-slate-400">
+                {" "}
+                · {opened.length === 0 ? `Not opened${why ? `: ${why}` : ""}` : `${opened.length} option${opened.length === 1 ? "" : "s"}, opened at ${istClock(set.trades[0]!.opened_at)}`}
+              </span>
+              {set.trades.some((t) => hasCopyProblem(t.accounts)) && <span className="block text-amber-300">Another account had a problem. Open this to see it.</span>}
+            </span>
+            {opened.length > 0 && <span className="font-bold tabular-nums">{pnl !== null ? money(pnl) : <span className="text-slate-400">See Dhan</span>}</span>}
+          </span>
+        </summary>
+        <ul className="ml-4 mt-1 divide-y divide-slate-800/60">
+          {set.trades.map((t) => (
+            <DoneTrade key={t.id} trade={t} />
+          ))}
+        </ul>
+      </details>
+    </li>
+  );
+}
+
+export function TradeList({ trades, mode }: { trades: IntradayTrade[]; mode: string }) {
+  const sets = inSets(trades);
+  const open = sets.filter((s) => s.trades.some(isOpenTrade));
+  const done = sets.filter((s) => !s.trades.some(isOpenTrade));
+  const today = totalPnl(trades.filter((t) => t.trading_mode === mode));
   return (
     <section className={CARD} aria-label="My intraday trades">
-      <h2 className="text-sm font-bold text-slate-100">Open now</h2>
+      <div className="flex items-baseline justify-between">
+        <h2 className="text-sm font-bold text-slate-100">Open now</h2>
+        {today !== null && (
+          <span className="text-xs text-slate-400">
+            Today, {mode === "DHAN_LIVE" ? "real" : "paper"}: <b className="tabular-nums">{money(today)}</b>
+          </span>
+        )}
+      </div>
       {open.length === 0 ? (
         <p className="mt-1 text-xs text-slate-400">Nothing is open from this page. Trades from the Builder stay in the Builder.</p>
       ) : (
         <ul className="divide-y divide-slate-800">
-          {open.map((t) => (
-            <OpenTrade key={t.id} trade={t} />
-          ))}
+          {open.map((s) => (s.name ? <OpenSet key={s.id} set={s} /> : <OpenTrade key={s.id} trade={s.trades[0]!} />))}
         </ul>
       )}
       {done.length > 0 && (
         <>
           <h2 className="mt-3 border-t border-slate-800 pt-3 text-sm font-bold text-slate-100">Finished today</h2>
           <ul className="divide-y divide-slate-800">
-            {done.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 text-xs">
-                <span className="text-slate-200">
-                  {t.trading_mode === "DHAN_LIVE" ? "Real" : "Paper"}: {t.side === "BUY" ? "bought" : "sold"} {t.name}
-                  <span className="text-slate-400">
-                    {" "}
-                    · {statusText(t)}
-                    {t.message ? `: ${t.message}` : ""}
-                    {t.exit_price != null && `, ${showPrice(t.entry_price)} to ${showPrice(t.exit_price)}`}
-                  </span>
-                  {copiesText(t.accounts) && (
-                    <span className={`block text-[11px] ${hasCopyProblem(t.accounts) ? "text-amber-300" : "text-slate-400"}`}>
-                      Other accounts: {copiesText(t.accounts)}
-                    </span>
-                  )}
-                </span>
-                <span className="font-bold tabular-nums">
-                  {t.pnl != null ? money(t.pnl) : t.status === "CLOSED" ? <span className="text-slate-400">See Dhan</span> : null}
-                </span>
-              </li>
-            ))}
+            {done.map((set) => (set.name ? <DoneSet key={set.id} set={set} /> : <DoneTrade key={set.id} trade={set.trades[0]!} />))}
           </ul>
         </>
       )}

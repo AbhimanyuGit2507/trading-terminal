@@ -47,6 +47,7 @@ from app.api.v1 import (
     market,
     orders,
     risk,
+    screener,
     simulator,
     stocks,
     strategies,
@@ -582,6 +583,7 @@ async def health(request: Request) -> dict[str, str | bool]:
 
 
 app.include_router(market.router, prefix=settings.api_v1_prefix)
+app.include_router(screener.router, prefix=settings.api_v1_prefix)
 app.include_router(stocks.router, prefix=settings.api_v1_prefix)
 app.include_router(alerts.router, prefix=settings.api_v1_prefix)
 app.include_router(journal.router, prefix=settings.api_v1_prefix)

@@ -198,7 +198,7 @@ async def test_sell_legs_abort_if_buy_hedge_rejected(tmp_path: Any) -> None:
         )
         res = await broker.execute_orders(session, req, uuid.uuid4())
         assert res.complete is False
-        assert "SELL legs aborted" in (res.message or "")
+        assert "so nothing was sold" in (res.message or "")
         assert [f.status for f in res.fills] == ["REJECTED"]
 
     await engine.dispose()

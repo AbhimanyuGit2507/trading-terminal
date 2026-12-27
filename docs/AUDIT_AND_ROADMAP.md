@@ -54,12 +54,9 @@ Index options trade until 15:45 since 7 December 2026 (15:40 from 3 August 2026,
 
 ## Intraday page
 
-One call or put at a time. The server watches it, so the browser may be closed.
+How it works now: [INTRADAY.md](INTRADAY.md). The server watches the trades, so the browser may be closed.
 
-- **Exits:** a time (15:25, or 14:25 on expiry day), a stop loss, a target and a trailing stop. All can be changed while the trade is open.
-- **Before the order:** what is lost at the stop, and how many lots fit the user's own limit.
-- **While it is open:** close now, close half, or move the stop to the entry price.
-- **Real positions:** closed automatically only on trades where the user switched an exit on for that trade. This is the one exception to "automation never sends real orders". It can only close, never open.
+- **Real positions** are closed automatically only on trades where the user switched an exit on: at the trade itself, or for all new ones in Rules. This is the one exception to "automation never sends real orders". It can only close, never open.
 - **Several accounts:** the copies are closed with the main one, and what did not close is shown and tried again. Only this trade's own copies are closed, also when the Builder holds the same option. A slow account does not hold up the stop.
 - **Limits:** the server looks at the price every second or so and then sends an ordinary order. In a jump the fill can be well past the stop. A stop is not a promise.
 

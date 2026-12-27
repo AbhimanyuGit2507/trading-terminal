@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.calendar import IST, ExpiryInfo, is_trading_day
+from app.core.money import indian
 from app.core.security import redact_secrets
 from app.db.models import StrategyRuleLogModel, StrategyRuleModel, StrategyRuleTradeModel
 from app.providers.dhan_ws import DhanLiveMarketProvider
@@ -378,7 +379,7 @@ class StrategyRunner:
                     net_pnl=Decimal(str(record.net_pnl)),
                 )
             )
-            notes = [*notes, ("EXITED", f"Trade finished ({record.exit_reason}): ₹{record.net_pnl:,.0f} after charges")]
+            notes = [*notes, ("EXITED", f"Trade finished ({record.exit_reason}): ₹{indian(record.net_pnl)} after charges")]
         fresh = []
         for kind, message in notes:
             if kind == "PROBLEM" and await self._said_today(session, rule.id, now.date(), message):

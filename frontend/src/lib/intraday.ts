@@ -1,8 +1,5 @@
-import type { IntradaySettings, IntradayTrade, MinuteCandle, OptionSide, ProductType } from "@/lib/api/types";
+import type { IntradayRule, IntradayRules, IntradayTrade, MinuteCandle, OptionSide } from "@/lib/api/types";
 import { formatInr, getIstDateStr } from "@/lib/format";
-
-/** Dhan closes MIS trades itself at 15:25, so ours must be done before that. */
-export const LATEST_MIS_EXIT = "15:20";
 
 /** Options trade until 3:45 PM, but one that expires today only until 3:30 PM. The server checks too. */
 export function exitRange(expiresToday: boolean): { min: string; max: string } {
@@ -31,16 +28,72 @@ export function istClock(iso: string): string {
   });
 }
 
-/** When a new trade closes by itself, from the settings. The server uses the same rule. */
-export function defaultExitTime(
-  settings: IntradaySettings,
-  expiry: string,
-  product: ProductType,
-  real: boolean,
-  now: Date = new Date()
-): string {
-  const time = expiry === getIstDateStr(now.toISOString()) ? settings.expiry_exit_time : settings.exit_time;
-  return real && product === "INTRADAY" && time > LATEST_MIS_EXIT ? LATEST_MIS_EXIT : time;
+type Kind = IntradayRule["kind"];
+
+export const RULE_KINDS: Record<Kind, { label: string; needs: "time" | "amount" | "count"; about: string }> = {
+  CLOSE_AT: { label: "Close all at a time", needs: "time", about: "Trades opened after you save this close at that time." },
+  SET_LOSS: { label: "Stop loss of a trade", needs: "amount", about: "Everything one button opened is closed together at this loss." },
+  SET_PROFIT: { label: "Target of a trade", needs: "amount", about: "Everything one button opened is closed together at this profit." },
+  DAY_LOSS: { label: "Most I lose in a day", needs: "amount", about: "Closes everything from this page and allows no new trades until tomorrow." },
+  DAY_PROFIT: { label: "Enough profit for a day", needs: "amount", about: "Closes everything from this page and allows no new trades until tomorrow." },
+  LAST_ENTRY: { label: "No new trades after", needs: "time", about: "The buttons stop working at that time. EXIT ALL always works." },
+  MAX_TRADES: { label: "Most trades in a day", needs: "count", about: "Each press of UP, DOWN or SIDEWAYS counts as one." },
+};
+
+export const RULE_DAYS: Record<NonNullable<IntradayRule["days"]>, string> = {
+  ALL: "every day",
+  NORMAL: "days without expiry",
+  EXPIRY: "expiry day",
+  MON: "Mondays",
+  TUE: "Tuesdays",
+  WED: "Wednesdays",
+  THU: "Thursdays",
+  FRI: "Fridays",
+};
+
+export function ruleText(rule: IntradayRule): string {
+  const { needs } = RULE_KINDS[rule.kind];
+  if (needs === "time") return `${clockText(rule.time ?? "")}, ${RULE_DAYS[rule.days ?? "ALL"]}`;
+  if (needs === "count") return String(rule.value ?? "");
+  return rule.unit === "PCT" ? `${rule.value}% of the premium` : formatInr(rule.value ?? 0, 0);
+}
+
+const DAY_CODES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+
+/** The time from the rules that counts for an option of this expiry today. The server uses the same rule. */
+export function ruleTime(rules: IntradayRules, kind: "CLOSE_AT" | "LAST_ENTRY", expiry: string, now: Date = new Date()): string | null {
+  const today = getIstDateStr(now.toISOString());
+  const day = DAY_CODES[new Date(`${today}T12:00:00Z`).getUTCDay()];
+  const times = rules.rules
+    .filter((r) => r.on !== false && r.kind === kind && r.time && ["ALL", expiry === today ? "EXPIRY" : "NORMAL", day].includes(r.days ?? "ALL"))
+    .map((r) => r.time as string);
+  return times.length ? times.reduce((a, b) => (a < b ? a : b)) : null;
+}
+
+export interface TradeSet {
+  id: string;
+  name: string | null; // UP, DOWN or SIDEWAYS
+  trades: IntradayTrade[];
+  pnl: number | null;
+}
+
+/** Trades that were opened with one press stay together. */
+export function inSets(trades: IntradayTrade[]): TradeSet[] {
+  const sets = new Map<string, TradeSet>();
+  for (const t of trades) {
+    const id = t.set_id ?? t.id;
+    const set = sets.get(id) ?? { id, name: t.set_name ?? null, trades: [], pnl: null };
+    set.trades.push(t);
+    sets.set(id, set);
+  }
+  return [...sets.values()].map((s) => ({ ...s, pnl: totalPnl(s.trades) }));
+}
+
+/** Together, or null when the result of one of them is not known. */
+export function totalPnl(trades: IntradayTrade[]): number | null {
+  const filled = trades.filter((t) => t.filled_lots);
+  if (filled.length === 0 || filled.some((t) => t.pnl == null)) return null;
+  return filled.reduce((sum, t) => sum + (t.pnl ?? 0), 0);
 }
 
 export function points(value: number): string {
@@ -88,36 +141,13 @@ export function statusText(trade: IntradayTrade): string {
     case "FAILED":
       return "Not opened";
     default:
-      return trade.auto_exit ? `Closes at ${clockText(istClock(trade.exit_at))}` : "No timed exit";
+      return trade.auto_exit ? `Closes at ${clockText(istClock(trade.exit_at))}` : "No closing time";
   }
-}
-
-const TICK = 0.05;
-
-export function toTick(price: number): number {
-  return Math.max(TICK, Math.round(Math.round(price / TICK) * TICK * 100) / 100);
-}
-
-/** A stop or target as the user gave it: a price, or a percentage that follows the option's price. */
-export type Level = { price: number } | { pct: number } | null;
-
-/** A bought option loses when it falls, a sold one when it rises. */
-export function levelPrice(kind: "stop" | "target", side: OptionSide, price: number, level: Level): number | null {
-  if (!level) return null;
-  if ("price" in level) return level.price;
-  const up = (side === "BUY") === (kind === "target");
-  return toTick(price * (1 + ((up ? 1 : -1) * level.pct) / 100));
 }
 
 /** What the trade makes (or loses, below 0) when it closes at that price. */
 export function resultAt(side: OptionSide, entry: number, exit: number, quantity: number): number {
   return (side === "BUY" ? exit - entry : entry - exit) * quantity;
-}
-
-/** How many lots keep a loss at the stop within the user's limit. */
-export function lotsWithin(maxLoss: number, side: OptionSide, entry: number, stop: number, lotSize: number): number {
-  const perLot = -resultAt(side, entry, stop, lotSize);
-  return perLot > 0 ? Math.floor(maxLoss / perLot) : 0;
 }
 
 const price = (value: number) => formatInr(value, Number.isInteger(value) ? 0 : 2);
@@ -130,14 +160,4 @@ export function exitsText(trade: Pick<IntradayTrade, "stop_price" | "target_pric
   if (trade.target_price != null) parts.push(`target ${price(trade.target_price)}`);
   const text = parts.join(", ");
   return text && text[0].toUpperCase() + text.slice(1);
-}
-
-/** What to say beside the button when a trade did not simply open. */
-export function openingProblem(trade: IntradayTrade): string | null {
-  if (trade.status === "FAILED") return `Nothing was opened. ${trade.message ?? "The order was not filled."}`;
-  if (trade.status === "WAITING")
-    return "The order is waiting to fill. If nobody takes it within a minute, it is cancelled.";
-  if (trade.status === "OPEN" && trade.filled_lots < trade.lots)
-    return `Only ${trade.filled_lots} of ${trade.lots} lots were filled.`;
-  return null;
 }

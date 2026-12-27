@@ -144,6 +144,7 @@ export function buildExitRequest(legs: StrategyLeg[], ctx: ExitContext): BatchOr
     trading_mode: ctx.mode,
     action: ctx.whole ? "SQUARE_OFF_ALL" : "PARTIAL_EXIT",
     slice_if_frozen: true,
+    all_or_nothing: false,
     as_of: ctx.asOf,
     order_type: typed ? "LIMIT" : isDhanMode(ctx.mode) ? ctx.orderType : "MARKET",
     legs: legs.map((l) => ({

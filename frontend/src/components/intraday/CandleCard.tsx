@@ -9,12 +9,16 @@ function tone(value: number): string {
   return value > 0 ? "text-emerald-400" : value < 0 ? "text-rose-400" : "text-slate-100";
 }
 
-function Row({ name, candle, live }: { name: string; candle: MinuteCandle | undefined; live: boolean }) {
+function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  return now;
+}
+
+function Row({ name, candle, live, now }: { name: string; candle: MinuteCandle | undefined; live: boolean; now: number }) {
   const move = candleIsCurrent(candle, now) ? candleMove(candle) : null;
 
   return (
@@ -55,16 +59,53 @@ function Row({ name, candle, live }: { name: string; candle: MinuteCandle | unde
   );
 }
 
-/** How far the candle now forming has moved from its open, for the index or share and the chosen option. */
-export function CandleCard({ rows, live }: { rows: Array<{ name: string; candle: MinuteCandle | undefined }>; live: boolean }) {
+function Line({ name, candle, now }: { name: string; candle: MinuteCandle | undefined; now: number }) {
+  const move = candleIsCurrent(candle, now) ? candleMove(candle) : null;
+  const cell = (value: number | undefined) => (
+    <td className={`py-1.5 pl-3 text-right font-mono tabular-nums ${value === undefined ? "text-slate-500" : tone(value)}`}>
+      {value === undefined ? "--" : points(value)}
+    </td>
+  );
+  return (
+    <tr>
+      <th scope="row" className="py-1.5 text-left font-semibold text-slate-200">
+        {name}
+      </th>
+      {cell(move?.now)}
+      {cell(move?.high)}
+      {cell(move?.low)}
+    </tr>
+  );
+}
+
+/** How far the candle now forming has moved from its open: the index or share, and the options of the buttons. */
+export function CandleCard({ main, options, live }: {
+  main: { name: string; candle: MinuteCandle | undefined };
+  options: Array<{ name: string; candle: MinuteCandle | undefined }>;
+  live: boolean;
+}) {
+  const now = useNow();
   return (
     <section className={CARD} aria-label="Current 1-minute candle">
-      <h2 className="text-sm font-bold text-slate-100">Current 1-minute candle</h2>
-      <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
-        {rows.map((r) => (
-          <Row key={r.name} {...r} live={live} />
-        ))}
-      </div>
+      <h2 className="mb-2 text-sm font-bold text-slate-100">Current 1-minute candle</h2>
+      <Row {...main} live={live} now={now} />
+      {options.length > 0 && live && (
+        <table className="mt-2 w-full text-xs">
+          <thead className="text-[11px] text-slate-400">
+            <tr>
+              <th className="text-left font-normal">Points from open</th>
+              <th className="pl-3 text-right font-normal">Now</th>
+              <th className="pl-3 text-right font-normal">High</th>
+              <th className="pl-3 text-right font-normal">Low</th>
+            </tr>
+          </thead>
+          <tbody>
+            {options.map((o) => (
+              <Line key={o.name} {...o} now={now} />
+            ))}
+          </tbody>
+        </table>
+      )}
     </section>
   );
 }

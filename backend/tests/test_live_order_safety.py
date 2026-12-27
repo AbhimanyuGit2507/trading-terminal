@@ -6,7 +6,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -18,12 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.calendar import IST, get_expiries, get_instrument_spec
 from app.core.contracts import build_option_contract_id
+from app.core.money import indian
 from app.db.base import Base
 from app.db.models import LiveOrderModel, RiskConfigModel
 from app.providers.dhan_broker import DhanBrokerError, DhanExecutionProvider
 from app.providers.margin_provider import StressMarginProvider
 from app.providers.mock_static import MockStaticProvider
-from app.schemas.domain import BatchOrderRequest, OrderLegInstruction
+from app.schemas.domain import BatchOrderRequest, LegQuoteSchema, OrderLegInstruction
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
 from app.services.risk_guard import RiskGuardService
@@ -217,7 +218,7 @@ async def test_unfilled_hedge_is_cancelled_and_sell_not_sent(desk: Desk) -> None
     assert [b["transactionType"] for b in desk.dhan.posted] == ["BUY"]
     assert ("DELETE", "/orders/O1") in desk.dhan.calls
     assert res.fills[0].status == "CANCELLED"
-    assert "SELL legs aborted" in res.message
+    assert "so nothing was sold. The price moved away." in res.message
 
 
 async def test_exit_uses_the_real_position(desk: Desk) -> None:
@@ -504,3 +505,19 @@ async def test_an_exit_goes_out_without_prices(
     async with asyncio.timeout(5):
         await desk.send([leg(CE, "BUY", limit_price=None)], "SQUARE_OFF_ALL")
     assert (desk.dhan.posted[-1]["transactionType"], desk.dhan.posted[-1]["orderType"]) == ("BUY", "MARKET")
+
+
+@pytest.mark.parametrize(("room", "side", "price"), [(None, "BUY", "100.10"), (2.0, "BUY", "102.00"), (2.0, "SELL", "97.00")])
+def test_a_one_press_order_leaves_room_for_a_moving_price(room: float | None, side: str, price: str) -> None:
+    quote = LegQuoteSchema(
+        contract_id=CE, expiry=date(2026, 12, 1), option_type="CE", ltp=99.5, bid=99, ask=100, iv=12, delta=0, gamma=0,
+        theta=0, vega=0, forward_price=24000, updated_at=datetime.now(UTC), is_live=True,
+    )
+    instr = OrderLegInstruction(contract_id=CE, side=side, lots=1, lot_size=LOT)  # type: ignore[arg-type]
+    req = BatchOrderRequest(trading_mode="DHAN_LIVE", legs=[instr], limit_buffer_pct=room)
+    got, _ = DhanExecutionProvider._price_leg(req, instr, "LIVE", {CE: quote}, "LIMIT", is_exit=False)
+    assert got == Decimal(price)
+
+
+def test_rupees_have_indian_commas() -> None:
+    assert [indian(v) for v in (0, 999.6, 1999815, 49_41_899, -150000)] == ["0", "1,000", "19,99,815", "49,41,899", "-1,50,000"]

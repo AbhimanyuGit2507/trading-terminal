@@ -89,6 +89,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/screener": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Screener Table */
+        get: operations["get_screener_table_api_v1_screener_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/screener/saved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Saved Screeners */
+        get: operations["get_saved_screeners_api_v1_screener_saved_get"];
+        /** Save Screeners */
+        put: operations["save_screeners_api_v1_screener_saved_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stocks": {
         parameters: {
             query?: never;
@@ -803,7 +838,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/intraday/settings": {
+    "/api/v1/intraday/rules": {
         parameters: {
             query?: never;
             header?: never;
@@ -811,9 +846,80 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Save Intraday Settings */
-        put: operations["save_intraday_settings_api_v1_intraday_settings_put"];
+        /** Save Intraday Rules */
+        put: operations["save_intraday_rules_api_v1_intraday_rules_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/buttons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Intraday Buttons */
+        put: operations["save_intraday_buttons_api_v1_intraday_buttons_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/stocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Intraday Stocks */
+        put: operations["save_intraday_stocks_api_v1_intraday_stocks_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Intraday Set
+         * @description UP, DOWN or SIDEWAYS: bought options first, and nothing at all if the margin is not enough.
+         */
+        post: operations["open_intraday_set_api_v1_intraday_sets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/exit-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Exit All Intraday */
+        post: operations["exit_all_intraday_api_v1_intraday_exit_all_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2123,6 +2229,8 @@ export interface components {
             order_type?: ("LIMIT" | "MARKET") | null;
             /** Limit Buffer Ticks */
             limit_buffer_ticks?: number | null;
+            /** Limit Buffer Pct */
+            limit_buffer_pct?: number | null;
             /**
              * Slice If Frozen
              * @default true
@@ -2132,6 +2240,11 @@ export interface components {
             as_of?: string | null;
             /** Account Ids */
             account_ids?: string[];
+            /**
+             * All Or Nothing
+             * @default false
+             */
+            all_or_nothing: boolean;
             /** Legs */
             legs: components["schemas"]["OrderLegInstruction"][];
         };
@@ -3166,12 +3279,53 @@ export interface components {
              */
             effective_from: string;
         };
+        /**
+         * IntradayButtonsSchema
+         * @description What UP, DOWN and SIDEWAYS do.
+         */
+        IntradayButtonsSchema: {
+            /** Active */
+            active?: string | null;
+            /** Plans */
+            plans?: components["schemas"]["IntradayPlan"][];
+            /**
+             * Boost
+             * @default 2
+             */
+            boost: number;
+            /**
+             * Product Type
+             * @default MARGIN
+             * @enum {string}
+             */
+            product_type: "MARGIN" | "INTRADAY";
+            /**
+             * One Tap
+             * @default false
+             */
+            one_tap: boolean;
+            /**
+             * Undo
+             * @default false
+             */
+            undo: boolean;
+        };
         /** IntradayCloseRequest */
         IntradayCloseRequest: {
             /** Lots */
             lots?: number | null;
             /** Out Of */
             out_of?: number | null;
+        };
+        /** IntradayExitRequest */
+        IntradayExitRequest: {
+            /**
+             * Trading Mode
+             * @enum {string}
+             */
+            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /** Set Id */
+            set_id?: string | null;
         };
         /** IntradayMtmPoint */
         IntradayMtmPoint: {
@@ -3220,32 +3374,163 @@ export interface components {
             points: components["schemas"]["IntradayMtmPoint"][];
         };
         /**
-         * IntradaySettingsSchema
-         * @description When a trade with a timed exit closes, in Indian time.
+         * IntradayOrdersSchema
+         * @description What a button did.
          */
-        IntradaySettingsSchema: {
+        IntradayOrdersSchema: {
+            /** Trades */
+            trades: components["schemas"]["IntradayTradeSchema"][];
+            /** Problem */
+            problem?: string | null;
+        };
+        /** IntradayPlan */
+        IntradayPlan: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Legs */
+            legs: components["schemas"]["IntradayPlanLeg"][];
+        };
+        /**
+         * IntradayPlanLeg
+         * @description One option of a button's setup, told by its distance, so that it fits every day and every index.
+         */
+        IntradayPlanLeg: {
+            /** Id */
+            id: string;
             /**
-             * Exit Time
-             * @default 15:25
+             * Side
+             * @enum {string}
              */
-            exit_time: string;
+            side: "BUY" | "SELL";
             /**
-             * Expiry Exit Time
-             * @default 14:25
+             * Kind
+             * @enum {string}
              */
-            expiry_exit_time: string;
-            /** Stop Pct */
-            stop_pct?: number | null;
-            /** Target Pct */
-            target_pct?: number | null;
-            /** Max Loss Inr */
-            max_loss_inr?: number | null;
+            kind: "CE" | "PE";
+            /**
+             * Offset
+             * @default 0
+             */
+            offset: number;
+            /**
+             * Lots
+             * @default 1
+             */
+            lots: number;
+            /** Premium */
+            premium?: number | null;
+            /**
+             * Up
+             * @default false
+             */
+            up: boolean;
+            /**
+             * Down
+             * @default false
+             */
+            down: boolean;
+        };
+        /**
+         * IntradayRule
+         * @description One rule from the Rules tab. A set is what one press of UP, DOWN or SIDEWAYS opened.
+         */
+        IntradayRule: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "CLOSE_AT" | "SET_LOSS" | "SET_PROFIT" | "DAY_LOSS" | "DAY_PROFIT" | "LAST_ENTRY" | "MAX_TRADES";
+            /**
+             * On
+             * @default true
+             */
+            on: boolean;
+            /** Time */
+            time?: string | null;
+            /**
+             * Days
+             * @default ALL
+             * @enum {string}
+             */
+            days: "ALL" | "NORMAL" | "EXPIRY" | "MON" | "TUE" | "WED" | "THU" | "FRI";
+            /** Value */
+            value?: number | null;
+            /**
+             * Unit
+             * @default INR
+             * @enum {string}
+             */
+            unit: "INR" | "PCT";
+        };
+        /** IntradayRulesSchema */
+        IntradayRulesSchema: {
+            /** Rules */
+            rules?: components["schemas"]["IntradayRule"][];
+            /**
+             * Real
+             * @default false
+             */
+            real: boolean;
+        };
+        /** IntradaySetCreate */
+        IntradaySetCreate: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "UP" | "DOWN" | "SIDEWAYS";
+            /**
+             * Trading Mode
+             * @enum {string}
+             */
+            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /**
+             * Product Type
+             * @default MARGIN
+             * @enum {string}
+             */
+            product_type: "MARGIN" | "INTRADAY";
+            /** Legs */
+            legs: components["schemas"]["IntradaySetLeg"][];
+            /** Account Ids */
+            account_ids?: string[];
+        };
+        /** IntradaySetLeg */
+        IntradaySetLeg: {
+            /** Id */
+            id: string;
+            /** Contract Id */
+            contract_id: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Lots */
+            lots: number;
         };
         /** IntradayStateSchema */
         IntradayStateSchema: {
-            settings: components["schemas"]["IntradaySettingsSchema"];
+            rules: components["schemas"]["IntradayRulesSchema"];
+            buttons: components["schemas"]["IntradayButtonsSchema"];
+            /** Stocks */
+            stocks: string[];
             /** Trades */
             trades: components["schemas"]["IntradayTradeSchema"][];
+        };
+        /** IntradayStocksSchema */
+        IntradayStocksSchema: {
+            /** Symbols */
+            symbols?: string[];
         };
         /** IntradayTradeCreate */
         IntradayTradeCreate: {
@@ -3297,6 +3582,17 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Set Id */
+            set_id?: string | null;
+            /** Set Name */
+            set_name?: string | null;
+            /** Leg Id */
+            leg_id?: string | null;
+            /**
+             * Follows Rules
+             * @default false
+             */
+            follows_rules: boolean;
             /** Contract Id */
             contract_id: string;
             /** Name */
@@ -3380,6 +3676,8 @@ export interface components {
             target_price?: number | null;
             /** Trail By */
             trail_by?: number | null;
+            /** Follows Rules */
+            follows_rules?: boolean | null;
         };
         /** JournalDaySchema */
         JournalDaySchema: {
@@ -4501,6 +4799,114 @@ export interface components {
             /** Enough */
             enough: boolean;
         };
+        /** SavedScreener */
+        SavedScreener: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Indices */
+            indices?: string[];
+            /** Sectors */
+            sectors?: string[];
+            /** Build Ups */
+            build_ups?: ("LONG_BUILDUP" | "SHORT_BUILDUP" | "SHORT_COVERING" | "LONG_UNWINDING")[];
+            /** Conditions */
+            conditions?: components["schemas"]["ScreenerCondition"][];
+            /**
+             * Sort
+             * @default market_cap
+             * @enum {string}
+             */
+            sort: "price" | "change" | "change_pct" | "volume" | "market_cap" | "pe" | "from_high_pct" | "from_low_pct" | "iv" | "iv_rank" | "oi_change_pct" | "option_lots";
+            /**
+             * Descending
+             * @default true
+             */
+            descending: boolean;
+            /** Top */
+            top?: number | null;
+        };
+        /** SavedScreenersSchema */
+        SavedScreenersSchema: {
+            /** Screeners */
+            screeners?: components["schemas"]["SavedScreener"][];
+        };
+        /** ScreenerCondition */
+        ScreenerCondition: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "price" | "change" | "change_pct" | "volume" | "market_cap" | "pe" | "from_high_pct" | "from_low_pct" | "iv" | "iv_rank" | "oi_change_pct" | "option_lots";
+            /** Min */
+            min?: number | null;
+            /** Max */
+            max?: number | null;
+        };
+        /** ScreenerResponse */
+        ScreenerResponse: {
+            /** Rows */
+            rows: components["schemas"]["ScreenerRowSchema"][];
+            /** Priced At */
+            priced_at: string | null;
+            /** Traded On */
+            traded_on: string | null;
+            /**
+             * Facts Date
+             * Format: date
+             */
+            facts_date: string;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+        };
+        /**
+         * ScreenerRowSchema
+         * @description One share with options. None means that the figure is not known.
+         */
+        ScreenerRowSchema: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector: string;
+            /** Indices */
+            indices: string[];
+            /** Lot Size */
+            lot_size: number;
+            /** Banned */
+            banned: boolean;
+            /** Price */
+            price: number | null;
+            /** Change */
+            change: number | null;
+            /** Change Pct */
+            change_pct: number | null;
+            /** Volume */
+            volume: number | null;
+            /** Market Cap */
+            market_cap: number | null;
+            /** Pe */
+            pe: number | null;
+            /** From High Pct */
+            from_high_pct: number | null;
+            /** From Low Pct */
+            from_low_pct: number | null;
+            /** Iv */
+            iv: number | null;
+            /** Iv Rank */
+            iv_rank: number | null;
+            /** Build Up */
+            build_up: ("LONG_BUILDUP" | "SHORT_BUILDUP" | "SHORT_COVERING" | "LONG_UNWINDING") | null;
+            /** Oi Change Pct */
+            oi_change_pct: number | null;
+            /** Option Lots */
+            option_lots: number | null;
+        };
         /**
          * SellCheckSchema
          * @description Are options paying enough to sell right now?
@@ -5390,6 +5796,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuoteBatchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_screener_table_api_v1_screener_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenerResponse"];
+                };
+            };
+        };
+    };
+    get_saved_screeners_api_v1_screener_saved_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedScreenersSchema"];
+                };
+            };
+        };
+    };
+    save_screeners_api_v1_screener_saved_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedScreenersSchema"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedScreenersSchema"];
                 };
             };
             /** @description Validation Error */
@@ -6723,7 +7202,7 @@ export interface operations {
             };
         };
     };
-    save_intraday_settings_api_v1_intraday_settings_put: {
+    save_intraday_rules_api_v1_intraday_rules_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -6732,7 +7211,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["IntradaySettingsSchema"];
+                "application/json": components["schemas"]["IntradayRulesSchema"];
             };
         };
         responses: {
@@ -6742,7 +7221,139 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IntradaySettingsSchema"];
+                    "application/json": components["schemas"]["IntradayRulesSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_intraday_buttons_api_v1_intraday_buttons_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayButtonsSchema"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayButtonsSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_intraday_stocks_api_v1_intraday_stocks_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayStocksSchema"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStocksSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_intraday_set_api_v1_intraday_sets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradaySetCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayOrdersSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exit_all_intraday_api_v1_intraday_exit_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayExitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayOrdersSchema"];
                 };
             };
             /** @description Validation Error */

@@ -31,6 +31,7 @@ from app.services.notifier import Notifier
 from app.services.paper_engine import PaperEngine
 from app.services.parquet_persistence import save_parquet_dir_to_db
 from app.services.risk_guard import RiskGuardService
+from app.services.screener import Screener
 from app.services.stock_days import Contract, StockData
 from app.services.trade_book import TradeBook
 from app.services.watcher import Watcher
@@ -91,6 +92,11 @@ def get_stock_data() -> StockData:
         return await fetch_from_dhan(get_market_provider().market_quotes, get_scrip_master(), day, open_before)
 
     return StockData(parquet_dir, back_up, load, save, ask_dhan=ask_dhan)
+
+
+@lru_cache
+def get_screener() -> Screener:
+    return Screener(get_market_provider().market_quotes)
 
 
 @lru_cache

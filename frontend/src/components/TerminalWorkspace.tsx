@@ -138,10 +138,10 @@ export function TerminalWorkspace() {
     [setBuilderHeightPct]
   );
 
-  const intradayChosen = useIntradayStore((s) => (navMode === "intraday" ? s.chosen : null));
+  const intradayChosen = useIntradayStore((s) => (navMode === "intraday" ? s.chosen : ""));
   const activeLegContractsKey = useMemo(() => {
     const wanted = new Set(legs.filter((l) => l.status === "OPEN").map((l) => l.contract_id));
-    if (intradayChosen) wanted.add(intradayChosen);
+    for (const id of intradayChosen.split("|")) if (id) wanted.add(id);
     return [...wanted].sort().join("|");
   }, [legs, intradayChosen]);
 

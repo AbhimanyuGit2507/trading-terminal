@@ -45,10 +45,12 @@ import type {
   InstrumentSpec,
   IntradayMtmRequest,
   IntradayMtmResponse,
-  IntradaySettings,
+  IntradayButtons,
+  IntradayOrders,
+  IntradayRules,
+  IntradaySetCreate,
   IntradayState,
   IntradayTrade,
-  IntradayTradeCreate,
   IntradayTradeUpdate,
   Journal,
   KillSwitchTriggerResponse,
@@ -74,6 +76,8 @@ import type {
   TogetherRequest,
   TogetherResponse,
   StrategyLeg,
+  SavedScreener,
+  Screener,
   StrategyResponse,
   StrategyUpdateRequest,
   TradeBookName,
@@ -776,12 +780,24 @@ export function getIntraday(): Promise<IntradayState> {
   return apiFetch("/api/v1/intraday");
 }
 
-export function saveIntradaySettings(req: IntradaySettings): Promise<IntradaySettings> {
-  return apiFetch("/api/v1/intraday/settings", { method: "PUT", body: JSON.stringify(req) });
+export function saveIntradayRules(req: IntradayRules): Promise<IntradayRules> {
+  return apiFetch("/api/v1/intraday/rules", { method: "PUT", body: JSON.stringify(req) });
 }
 
-export function openIntradayTrade(req: IntradayTradeCreate): Promise<IntradayTrade> {
-  return apiFetch("/api/v1/intraday/trades", { method: "POST", body: JSON.stringify(req) });
+export function saveIntradayButtons(req: IntradayButtons): Promise<IntradayButtons> {
+  return apiFetch("/api/v1/intraday/buttons", { method: "PUT", body: JSON.stringify(req) });
+}
+
+export function saveIntradayStocks(symbols: string[]): Promise<{ symbols: string[] }> {
+  return apiFetch("/api/v1/intraday/stocks", { method: "PUT", body: JSON.stringify({ symbols }) });
+}
+
+export function openIntradaySet(req: IntradaySetCreate): Promise<IntradayOrders> {
+  return apiFetch("/api/v1/intraday/sets", { method: "POST", body: JSON.stringify(req) });
+}
+
+export function exitAllIntraday(trading_mode: IntradaySetCreate["trading_mode"], set_id?: string): Promise<IntradayOrders> {
+  return apiFetch("/api/v1/intraday/exit-all", { method: "POST", body: JSON.stringify({ trading_mode, set_id }) });
 }
 
 export function changeIntradayTrade(
@@ -793,6 +809,18 @@ export function changeIntradayTrade(
 
 export function closeIntradayTrade(id: string, part?: { lots: number; out_of: number }): Promise<IntradayTrade> {
   return apiFetch(`/api/v1/intraday/trades/${id}/close`, { method: "POST", body: JSON.stringify(part ?? {}) });
+}
+
+export function getScreener(): Promise<Screener> {
+  return apiFetch("/api/v1/screener");
+}
+
+export function getSavedScreeners(): Promise<{ screeners: SavedScreener[] }> {
+  return apiFetch("/api/v1/screener/saved");
+}
+
+export function saveScreeners(screeners: SavedScreener[]): Promise<{ screeners: SavedScreener[] }> {
+  return apiFetch("/api/v1/screener/saved", { method: "PUT", body: JSON.stringify({ screeners }) });
 }
 
 export function getStocks(): Promise<Stocks> {

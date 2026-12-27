@@ -1,25 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/api/client";
-import type { IntradayState, IntradayTrade, MinuteCandle } from "@/lib/api/types";
+import type { IntradayRules, IntradayState, IntradayTrade, MinuteCandle } from "@/lib/api/types";
 import {
   candleIsCurrent,
   candleMove,
   clockText,
-  defaultExitTime,
   exitRange,
   exitsText,
+  inSets,
   isOpenTrade,
   istClock,
-  levelPrice,
-  lotsWithin,
-  openingProblem,
   points,
   resultAt,
+  ruleText,
+  ruleTime,
   statusText,
+  totalPnl,
 } from "@/lib/intraday";
 import { useIntradayStore } from "@/stores/intradayStore";
 
-const SETTINGS = { exit_time: "15:25", expiry_exit_time: "14:25", stop_pct: null, target_pct: null, max_loss_inr: null };
+const RULES: IntradayRules = {
+  real: false,
+  rules: [
+    { id: "a", kind: "CLOSE_AT", on: true, time: "15:25", days: "NORMAL", unit: "INR" },
+    { id: "b", kind: "CLOSE_AT", on: true, time: "14:25", days: "EXPIRY", unit: "INR" },
+  ],
+};
 const NOON = new Date("2026-12-29T12:00:00+05:30");
 
 const trade = (over: Partial<IntradayTrade> = {}): IntradayTrade => ({
@@ -30,39 +36,40 @@ const trade = (over: Partial<IntradayTrade> = {}): IntradayTrade => ({
 
 describe("exit times", () => {
   it("uses the expiry-day time only on the day the option expires", () => {
-    expect(defaultExitTime(SETTINGS, "2026-12-29", "MARGIN", true, NOON)).toBe("14:25");
-    expect(defaultExitTime(SETTINGS, "2027-01-05", "MARGIN", true, NOON)).toBe("15:25");
+    expect(ruleTime(RULES, "CLOSE_AT", "2026-12-29", NOON)).toBe("14:25"); // a Tuesday
+    expect(ruleTime(RULES, "CLOSE_AT", "2027-01-05", NOON)).toBe("15:25");
+    expect(ruleTime(RULES, "LAST_ENTRY", "2027-01-05", NOON)).toBeNull();
   });
 
-  it("leaves real MIS trades before Dhan's own exit", () => {
-    expect(defaultExitTime(SETTINGS, "2027-01-05", "INTRADAY", true, NOON)).toBe("15:20");
-    expect(defaultExitTime(SETTINGS, "2027-01-05", "INTRADAY", false, NOON)).toBe("15:25");
-    expect(defaultExitTime(SETTINGS, "2026-12-29", "INTRADAY", true, NOON)).toBe("14:25");
+  it("takes the earliest rule that is on and meant for today", () => {
+    const more = (days: "TUE" | "WED", on: boolean): IntradayRules => ({
+      real: false,
+      rules: [...RULES.rules, { id: "c", kind: "CLOSE_AT", on, time: "13:00", days, unit: "INR" }],
+    });
+    expect(ruleTime(more("TUE", true), "CLOSE_AT", "2027-01-05", NOON)).toBe("13:00");
+    expect(ruleTime(more("TUE", false), "CLOSE_AT", "2027-01-05", NOON)).toBe("15:25");
+    expect(ruleTime(more("WED", true), "CLOSE_AT", "2027-01-05", NOON)).toBe("15:25");
+  });
+
+  it("puts a rule in words", () => {
+    expect(ruleText(RULES.rules[1]!)).toBe("2:25 PM, expiry day");
+    const loss = { id: "l", kind: "SET_LOSS", on: true, value: 2000, days: "ALL", unit: "INR" } as const;
+    expect(ruleText(loss)).toBe("₹2,000");
+    expect(ruleText({ ...loss, value: 30, unit: "PCT" })).toBe("30% of the premium");
   });
 
   it("shows Indian time wherever the browser is", () => {
     expect(istClock("2026-12-29T09:55:00Z")).toBe("15:25");
     expect([clockText("15:25"), clockText("09:05"), clockText("12:00")]).toEqual(["3:25 PM", "9:05 AM", "12:00 PM"]);
     expect(statusText(trade())).toBe("Closes at 3:25 PM");
-    expect(statusText(trade({ auto_exit: false }))).toBe("No timed exit");
+    expect(statusText(trade({ auto_exit: false }))).toBe("No closing time");
   });
 });
 
 describe("stop loss and target", () => {
-  it("puts a percentage on the right side of the price, at a price Dhan accepts", () => {
-    expect(levelPrice("stop", "BUY", 101.3, { pct: 20 })).toBe(81.05);
-    expect(levelPrice("target", "BUY", 100, { pct: 50 })).toBe(150);
-    expect(levelPrice("stop", "SELL", 100, { pct: 30 })).toBe(130);
-    expect(levelPrice("target", "SELL", 100, { pct: 50 })).toBe(50);
-    expect(levelPrice("stop", "BUY", 100, { price: 77 })).toBe(77);
-    expect(levelPrice("stop", "BUY", 100, null)).toBeNull();
-  });
-
-  it("says what is lost at the stop, and how many lots fit a limit", () => {
+  it("says what is won or lost at a price", () => {
     expect(resultAt("BUY", 100, 80, 65)).toBe(-1300);
     expect(resultAt("SELL", 100, 130, 65)).toBe(-1950);
-    expect(lotsWithin(5000, "BUY", 100, 80, 65)).toBe(3);
-    expect(lotsWithin(1000, "BUY", 100, 80, 65)).toBe(0);
   });
 
   it("lets a trade run until just before the option stops trading", () => {
@@ -74,10 +81,11 @@ describe("stop loss and target", () => {
     expect(exitsText(trade({ stop_price: 80, target_price: 150 }))).toBe("Stop loss ₹80, target ₹150");
   });
 
-  it("says beside the button when a trade did not simply open", () => {
-    expect(openingProblem(trade())).toBeNull();
-    expect(openingProblem(trade({ status: "FAILED", message: "No funds." }))).toBe("Nothing was opened. No funds.");
-    expect(openingProblem(trade({ lots: 3, filled_lots: 1 }))).toBe("Only 1 of 3 lots were filled.");
+  it("keeps what one press opened together", () => {
+    const pair = [trade({ id: "1", set_id: "s", set_name: "UP", pnl: 500 }), trade({ id: "2", set_id: "s", set_name: "UP", pnl: -200 })];
+    const sets = inSets([...pair, trade({ id: "3", pnl: null })]);
+    expect(sets.map((s) => [s.name, s.trades.length, s.pnl])).toEqual([["UP", 2, 300], [null, 1, null]]);
+    expect(totalPnl([pair[0]!, trade({ pnl: null })])).toBeNull(); // half a result would mislead
     expect(isOpenTrade(trade({ status: "COPIES" }))).toBe(true);
   });
 });
@@ -103,7 +111,7 @@ describe("the list of trades", () => {
   beforeEach(() => useIntradayStore.setState({ data: null, problem: null }));
 
   it("ignores an answer that was asked before the last change", async () => {
-    const old = { settings: SETTINGS, trades: [] } as IntradayState;
+    const old = { rules: RULES, buttons: { active: null, plans: [], boost: 2, product_type: "MARGIN", one_tap: false, undo: false }, stocks: [], trades: [] } as IntradayState;
     useIntradayStore.setState({ data: old });
     let answer: (v: IntradayState) => void = () => undefined;
     vi.spyOn(api, "getIntraday").mockReturnValue(new Promise((r) => (answer = r)));

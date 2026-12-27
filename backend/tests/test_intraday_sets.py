@@ -131,7 +131,7 @@ async def test_a_bought_leg_that_does_not_fill_stops_the_sold_one(room: Room) ->
     done = await press(room)
     assert sent(room.home.dad) == [("BUY", "PE")]
     assert by_side(done) == {"BUY": "FAILED", "SELL": "FAILED"}
-    assert done.problem and "did not fill" in done.problem
+    assert done.problem and "could not be bought" in done.problem
 
 
 async def test_what_can_not_be_told_apart_is_refused(room: Room) -> None:  # noqa: F811

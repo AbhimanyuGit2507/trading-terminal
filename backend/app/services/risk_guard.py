@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.calendar import IST, get_instrument_spec, to_ist, trading_ends
 from app.core.config import get_settings
 from app.core.contracts import contract_name, is_index, parse_contract_id, symbol_in_words
+from app.core.money import indian
 from app.core.network import create_dhan_httpx_client
 from app.core.security import redact_secrets
 from app.core.stocks import find_stock
@@ -528,8 +529,8 @@ class RiskGuardService:
                 logger.warning("Sandbox returned ₹0 balance; skipping strict margin block.")
                 return
             raise RiskLimitError(
-                f"Insufficient margin: ₹{funds.available_balance:,.0f} is available at Dhan, "
-                f"and this needs about ₹{needed:,.0f}"
+                f"Insufficient margin: ₹{indian(funds.available_balance)} is available at Dhan, "
+                f"and this needs about ₹{indian(needed)}"
                 f"{'' if est_margin.margin_source == 'dhan_span_api' else ' (our estimate)'}. Nothing was sent."
             )
         # Last, so that a second person is only asked about an order that can go out.

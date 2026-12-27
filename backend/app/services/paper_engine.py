@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.calendar import IST, get_instrument_spec, is_trading_day, options_close
+from app.core.money import indian
 from app.core.security import redact_secrets
 from app.db.models import PaperLogModel, PaperRuleModel, PaperTradeModel
 from app.providers.dhan_ws import DhanLiveMarketProvider
@@ -198,7 +199,7 @@ class PaperEngine:
         trade.net_pnl = Decimal(str(net))
         trade.open_pnl = None
         await self._log(
-            session, rule, now, "EXITED", f"{trade.expiry:%d %b} condor closed ({reason}): ₹{net:,.0f} after charges"
+            session, rule, now, "EXITED", f"{trade.expiry:%d %b} condor closed ({reason}): ₹{indian(net)} after charges"
         )
 
     # ---------------------------------------------------------------- entries

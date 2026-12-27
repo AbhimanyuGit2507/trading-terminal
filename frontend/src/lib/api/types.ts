@@ -154,10 +154,21 @@ export interface MarketScheduleUpdateRequest {
   auto_ingest_time_ist?: string;
 }
 
-export type IntradaySettings = Required<ApiSchemas["IntradaySettingsSchema"]>;
-export type IntradayState = ApiSchemas["IntradayStateSchema"] & { settings: IntradaySettings };
+export type IntradayRule = ApiSchemas["IntradayRule"];
+export type IntradayRules = Required<ApiSchemas["IntradayRulesSchema"]>;
+export type IntradayPlanLeg = Required<ApiSchemas["IntradayPlanLeg"]>;
+export type IntradayPlan = Omit<ApiSchemas["IntradayPlan"], "legs"> & { legs: IntradayPlanLeg[] };
+export type IntradayButtons = Omit<Required<ApiSchemas["IntradayButtonsSchema"]>, "plans"> & { plans: IntradayPlan[] };
+export type IntradaySetCreate = ApiSchemas["IntradaySetCreate"];
+export type IntradayOrders = ApiSchemas["IntradayOrdersSchema"];
+export type IntradayState = Omit<ApiSchemas["IntradayStateSchema"], "rules" | "buttons"> & {
+  rules: IntradayRules;
+  buttons: IntradayButtons;
+};
+export type Screener = ApiSchemas["ScreenerResponse"];
+export type ScreenerRow = ApiSchemas["ScreenerRowSchema"];
+export type SavedScreener = Required<ApiSchemas["SavedScreener"]>;
+export type ScreenerField = SavedScreener["sort"];
 export type IntradayTrade = ApiSchemas["IntradayTradeSchema"];
 export type IntradayTradeUpdate = Partial<ApiSchemas["IntradayTradeUpdate"]>;
-export type IntradayTradeCreate = Partial<ApiSchemas["IntradayTradeCreate"]> &
-  Pick<ApiSchemas["IntradayTradeCreate"], "id" | "contract_id" | "side" | "lots" | "trading_mode">;
 export type MinuteCandle = ApiSchemas["MinuteCandleSchema"];

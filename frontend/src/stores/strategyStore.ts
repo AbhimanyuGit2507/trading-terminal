@@ -922,6 +922,7 @@ export const useStrategyStore = create<StrategyState>()(
             order_type: dhan ? risk.orderType : "MARKET",
             limit_buffer_ticks: dhan ? risk.limitBufferTicks : null,
             slice_if_frozen: true,
+            all_or_nothing: false,
             as_of: market.asOfIso || null,
             legs: legs.map((l) => {
               const limit =

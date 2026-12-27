@@ -39,7 +39,7 @@ class _Traded:
     oi: int
 
 
-def _number(value: object) -> float:
+def number(value: object) -> float:
     try:
         number = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
@@ -47,7 +47,7 @@ def _number(value: object) -> float:
     return number if math.isfinite(number) else 0.0
 
 
-def _day_of(value: object) -> date | None:
+def day_of(value: object) -> date | None:
     text = str(value or "")
     for layout in ("%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
         try:
@@ -58,13 +58,13 @@ def _day_of(value: object) -> date | None:
 
 
 def read_quote(quote: Mapping[str, Any]) -> _Traded:
-    price = _number(quote.get("last_price"))
+    price = number(quote.get("last_price"))
     return _Traded(
         price=price,
-        before=round(price - _number(quote.get("net_change")), 2) if price > 0 else 0.0,
-        day=_day_of(quote.get("last_trade_time")),
-        volume=int(_number(quote.get("volume"))),
-        oi=int(_number(quote.get("oi"))),
+        before=round(price - number(quote.get("net_change")), 2) if price > 0 else 0.0,
+        day=day_of(quote.get("last_trade_time")),
+        volume=int(number(quote.get("volume"))),
+        oi=int(number(quote.get("oi"))),
     )
 
 

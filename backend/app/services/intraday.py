@@ -44,6 +44,7 @@ from app.core.calendar import (
     trading_ends,
 )
 from app.core.contracts import contract_name, parse_contract_id
+from app.core.money import indian
 from app.core.security import redact_secrets
 from app.core.stocks import listed_stocks
 from app.db.models import IntradayTradeModel, VirtualOrderModel
@@ -82,6 +83,8 @@ _OLD_SETTINGS_KEY = "intraday_v1"  # from before there were rules
 _RULES_KEY = "intraday_rules_v1"
 _BUTTONS_KEY = "intraday_buttons_v1"
 _STOCKS_KEY = "intraday_stocks_v1"
+# One press should fill in a moving market too, but never at any price.
+_ENTRY_ROOM_PCT = 2.0
 _REACHED_KEY = "intraday_reached_v1"  # the day limits that were reached, by mode
 _OPEN = time(9, 15)
 EARLIEST_EXIT = time(9, 20)
@@ -651,6 +654,7 @@ class IntradayDesk:
                 action="OPEN_LEGS",
                 product_type=first.product_type,  # type: ignore[arg-type]
                 order_type="LIMIT",
+                limit_buffer_pct=_ENTRY_ROOM_PCT,
                 account_ids=first.copy_ids,
                 all_or_nothing=len(trades) > 1,
                 legs=[
@@ -1059,7 +1063,7 @@ class IntradayDesk:
                         if limit > 0 and (total <= -limit if rule.kind == "SET_LOSS" else total >= limit):
                             what = "Loss" if rule.kind == "SET_LOSS" else "Profit"
                             of = f" ({rule.value:g}% of the premium)" if rule.unit == "PCT" else ""
-                            await self._order_out([t.id for t in mine if t in still], f"{what} rule: ₹{limit:,.0f}{of} reached", by_rule=True)
+                            await self._order_out([t.id for t in mine if t in still], f"{what} rule: ₹{indian(limit)}{of} reached", by_rule=True)
 
     async def _judge_day(
         self,
@@ -1077,7 +1081,7 @@ class IntradayDesk:
         total, limit = sum(p for p in parts if p is not None), rule.value or 0
         if not (total <= -limit if rule.kind == "DAY_LOSS" else total >= limit):
             return
-        text = f"Your {'loss' if rule.kind == 'DAY_LOSS' else 'profit'} limit of ₹{limit:,.0f} was reached"
+        text = f"Your {'loss' if rule.kind == 'DAY_LOSS' else 'profit'} limit of ₹{indian(limit)} was reached"
         reached = await read_setting(session, _REACHED_KEY)
         reached[mode] = {"day": now.date().isoformat(), "rule": rule.id, "text": text}
         await write_setting(session, _REACHED_KEY, reached)
@@ -1279,7 +1283,7 @@ class IntradayDesk:
 
     def _report(self, trade: IntradayTradeModel) -> None:
         result = self._booked(trade)
-        ending = f" Result before charges: ₹{result:,.0f}." if result is not None else ""
+        ending = f" Result before charges: ₹{indian(result)}." if result is not None else ""
         self._tell(
             "ORDERS" if _is_live(trade) else "PAPER",
             f"{contract_name(trade.contract_id)} is closed ({trade.exit_reason}).{ending}",

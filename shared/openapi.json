@@ -282,6 +282,87 @@
         }
       }
     },
+    "/api/v1/screener": {
+      "get": {
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Screener Table",
+        "operationId": "get_screener_table_api_v1_screener_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenerResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/screener/saved": {
+      "get": {
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Saved Screeners",
+        "operationId": "get_saved_screeners_api_v1_screener_saved_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedScreenersSchema"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "screener"
+        ],
+        "summary": "Save Screeners",
+        "operationId": "save_screeners_api_v1_screener_saved_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedScreenersSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedScreenersSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stocks": {
       "get": {
         "tags": [
@@ -2098,18 +2179,18 @@
         }
       }
     },
-    "/api/v1/intraday/settings": {
+    "/api/v1/intraday/rules": {
       "put": {
         "tags": [
           "intraday"
         ],
-        "summary": "Save Intraday Settings",
-        "operationId": "save_intraday_settings_api_v1_intraday_settings_put",
+        "summary": "Save Intraday Rules",
+        "operationId": "save_intraday_rules_api_v1_intraday_rules_put",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/IntradaySettingsSchema"
+                "$ref": "#/components/schemas/IntradayRulesSchema"
               }
             }
           },
@@ -2121,7 +2202,172 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IntradaySettingsSchema"
+                  "$ref": "#/components/schemas/IntradayRulesSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intraday/buttons": {
+      "put": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Save Intraday Buttons",
+        "operationId": "save_intraday_buttons_api_v1_intraday_buttons_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntradayButtonsSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayButtonsSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intraday/stocks": {
+      "put": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Save Intraday Stocks",
+        "operationId": "save_intraday_stocks_api_v1_intraday_stocks_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntradayStocksSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayStocksSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intraday/sets": {
+      "post": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Open Intraday Set",
+        "description": "UP, DOWN or SIDEWAYS: bought options first, and nothing at all if the margin is not enough.",
+        "operationId": "open_intraday_set_api_v1_intraday_sets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntradaySetCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayOrdersSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intraday/exit-all": {
+      "post": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Exit All Intraday",
+        "operationId": "exit_all_intraday_api_v1_intraday_exit_all_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntradayExitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayOrdersSchema"
                 }
               }
             }
@@ -5558,6 +5804,19 @@
             ],
             "title": "Limit Buffer Ticks"
           },
+          "limit_buffer_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 5.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Buffer Pct"
+          },
           "slice_if_frozen": {
             "type": "boolean",
             "title": "Slice If Frozen",
@@ -5582,6 +5841,11 @@
             "type": "array",
             "maxItems": 20,
             "title": "Account Ids"
+          },
+          "all_or_nothing": {
+            "type": "boolean",
+            "title": "All Or Nothing",
+            "default": false
           },
           "legs": {
             "items": {
@@ -8257,6 +8521,58 @@
         ],
         "title": "InstrumentSpecSchema"
       },
+      "IntradayButtonsSchema": {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/IntradayPlan"
+            },
+            "type": "array",
+            "maxItems": 40,
+            "title": "Plans"
+          },
+          "boost": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 2.0,
+            "title": "Boost",
+            "default": 2
+          },
+          "product_type": {
+            "type": "string",
+            "enum": [
+              "MARGIN",
+              "INTRADAY"
+            ],
+            "title": "Product Type",
+            "default": "MARGIN"
+          },
+          "one_tap": {
+            "type": "boolean",
+            "title": "One Tap",
+            "default": false
+          },
+          "undo": {
+            "type": "boolean",
+            "title": "Undo",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "IntradayButtonsSchema",
+        "description": "What UP, DOWN and SIDEWAYS do."
+      },
       "IntradayCloseRequest": {
         "properties": {
           "lots": {
@@ -8286,6 +8602,35 @@
         },
         "type": "object",
         "title": "IntradayCloseRequest"
+      },
+      "IntradayExitRequest": {
+        "properties": {
+          "trading_mode": {
+            "type": "string",
+            "enum": [
+              "PAPER_LIVE",
+              "DHAN_LIVE"
+            ],
+            "title": "Trading Mode"
+          },
+          "set_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trading_mode"
+        ],
+        "title": "IntradayExitRequest"
       },
       "IntradayMtmPoint": {
         "properties": {
@@ -8380,67 +8725,349 @@
         ],
         "title": "IntradayMtmResponse"
       },
-      "IntradaySettingsSchema": {
+      "IntradayOrdersSchema": {
         "properties": {
-          "exit_time": {
-            "type": "string",
-            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
-            "title": "Exit Time",
-            "default": "15:25"
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/IntradayTradeSchema"
+            },
+            "type": "array",
+            "title": "Trades"
           },
-          "expiry_exit_time": {
-            "type": "string",
-            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
-            "title": "Expiry Exit Time",
-            "default": "14:25"
-          },
-          "stop_pct": {
+          "problem": {
             "anyOf": [
               {
-                "type": "number",
-                "exclusiveMaximum": 100.0,
-                "exclusiveMinimum": 0.0
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Stop Pct"
-          },
-          "target_pct": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 1000.0,
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Pct"
-          },
-          "max_loss_inr": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Loss Inr"
+            "title": "Problem"
           }
         },
         "type": "object",
-        "title": "IntradaySettingsSchema",
-        "description": "When a trade with a timed exit closes, in Indian time."
+        "required": [
+          "trades"
+        ],
+        "title": "IntradayOrdersSchema",
+        "description": "What a button did."
+      },
+      "IntradayPlan": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/IntradayPlanLeg"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Legs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "legs"
+        ],
+        "title": "IntradayPlan"
+      },
+      "IntradayPlanLeg": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CE",
+              "PE"
+            ],
+            "title": "Kind"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": -60.0,
+            "title": "Offset",
+            "default": 0
+          },
+          "lots": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Lots",
+            "default": 1
+          },
+          "premium": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Premium"
+          },
+          "up": {
+            "type": "boolean",
+            "title": "Up",
+            "default": false
+          },
+          "down": {
+            "type": "boolean",
+            "title": "Down",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "side",
+          "kind"
+        ],
+        "title": "IntradayPlanLeg",
+        "description": "One option of a button's setup, told by its distance, so that it fits every day and every index."
+      },
+      "IntradayRule": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CLOSE_AT",
+              "SET_LOSS",
+              "SET_PROFIT",
+              "DAY_LOSS",
+              "DAY_PROFIT",
+              "LAST_ENTRY",
+              "MAX_TRADES"
+            ],
+            "title": "Kind"
+          },
+          "on": {
+            "type": "boolean",
+            "title": "On",
+            "default": true
+          },
+          "time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time"
+          },
+          "days": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "NORMAL",
+              "EXPIRY",
+              "MON",
+              "TUE",
+              "WED",
+              "THU",
+              "FRI"
+            ],
+            "title": "Days",
+            "default": "ALL"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "INR",
+              "PCT"
+            ],
+            "title": "Unit",
+            "default": "INR"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "IntradayRule",
+        "description": "One rule from the Rules tab. A set is what one press of UP, DOWN or SIDEWAYS opened."
+      },
+      "IntradayRulesSchema": {
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/IntradayRule"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Rules"
+          },
+          "real": {
+            "type": "boolean",
+            "title": "Real",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "IntradayRulesSchema"
+      },
+      "IntradaySetCreate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "enum": [
+              "UP",
+              "DOWN",
+              "SIDEWAYS"
+            ],
+            "title": "Name"
+          },
+          "trading_mode": {
+            "type": "string",
+            "enum": [
+              "PAPER_LIVE",
+              "DHAN_LIVE"
+            ],
+            "title": "Trading Mode"
+          },
+          "product_type": {
+            "type": "string",
+            "enum": [
+              "MARGIN",
+              "INTRADAY"
+            ],
+            "title": "Product Type",
+            "default": "MARGIN"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/IntradaySetLeg"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Legs"
+          },
+          "account_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Account Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "trading_mode",
+          "legs"
+        ],
+        "title": "IntradaySetCreate"
+      },
+      "IntradaySetLeg": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "contract_id": {
+            "type": "string",
+            "title": "Contract Id"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side"
+          },
+          "lots": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Lots"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "contract_id",
+          "side",
+          "lots"
+        ],
+        "title": "IntradaySetLeg"
       },
       "IntradayStateSchema": {
         "properties": {
-          "settings": {
-            "$ref": "#/components/schemas/IntradaySettingsSchema"
+          "rules": {
+            "$ref": "#/components/schemas/IntradayRulesSchema"
+          },
+          "buttons": {
+            "$ref": "#/components/schemas/IntradayButtonsSchema"
+          },
+          "stocks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stocks"
           },
           "trades": {
             "items": {
@@ -8452,10 +9079,26 @@
         },
         "type": "object",
         "required": [
-          "settings",
+          "rules",
+          "buttons",
+          "stocks",
           "trades"
         ],
         "title": "IntradayStateSchema"
+      },
+      "IntradayStocksSchema": {
+        "properties": {
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 60,
+            "title": "Symbols"
+          }
+        },
+        "type": "object",
+        "title": "IntradayStocksSchema"
       },
       "IntradayTradeCreate": {
         "properties": {
@@ -8579,6 +9222,45 @@
             "type": "string",
             "format": "uuid",
             "title": "Id"
+          },
+          "set_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Id"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name"
+          },
+          "leg_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leg Id"
+          },
+          "follows_rules": {
+            "type": "boolean",
+            "title": "Follows Rules",
+            "default": false
           },
           "contract_id": {
             "type": "string",
@@ -8851,6 +9533,17 @@
               }
             ],
             "title": "Trail By"
+          },
+          "follows_rules": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follows Rules"
           }
         },
         "type": "object",
@@ -11721,6 +12414,423 @@
           "enough"
         ],
         "title": "RuleReplaySchema"
+      },
+      "SavedScreener": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "indices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Indices"
+          },
+          "sectors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 60,
+            "title": "Sectors"
+          },
+          "build_ups": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "LONG_BUILDUP",
+                "SHORT_BUILDUP",
+                "SHORT_COVERING",
+                "LONG_UNWINDING"
+              ]
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Build Ups"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenerCondition"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Conditions"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "price",
+              "change",
+              "change_pct",
+              "volume",
+              "market_cap",
+              "pe",
+              "from_high_pct",
+              "from_low_pct",
+              "iv",
+              "iv_rank",
+              "oi_change_pct",
+              "option_lots"
+            ],
+            "title": "Sort",
+            "default": "market_cap"
+          },
+          "descending": {
+            "type": "boolean",
+            "title": "Descending",
+            "default": true
+          },
+          "top": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 300.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SavedScreener"
+      },
+      "SavedScreenersSchema": {
+        "properties": {
+          "screeners": {
+            "items": {
+              "$ref": "#/components/schemas/SavedScreener"
+            },
+            "type": "array",
+            "maxItems": 40,
+            "title": "Screeners"
+          }
+        },
+        "type": "object",
+        "title": "SavedScreenersSchema"
+      },
+      "ScreenerCondition": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "price",
+              "change",
+              "change_pct",
+              "volume",
+              "market_cap",
+              "pe",
+              "from_high_pct",
+              "from_low_pct",
+              "iv",
+              "iv_rank",
+              "oi_change_pct",
+              "option_lots"
+            ],
+            "title": "Field"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field"
+        ],
+        "title": "ScreenerCondition"
+      },
+      "ScreenerResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenerRowSchema"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "priced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priced At"
+          },
+          "traded_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traded On"
+          },
+          "facts_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Facts Date"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows",
+          "priced_at",
+          "traded_on",
+          "facts_date"
+        ],
+        "title": "ScreenerResponse"
+      },
+      "ScreenerRowSchema": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "sector": {
+            "type": "string",
+            "title": "Sector"
+          },
+          "indices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Indices"
+          },
+          "lot_size": {
+            "type": "integer",
+            "title": "Lot Size"
+          },
+          "banned": {
+            "type": "boolean",
+            "title": "Banned"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          },
+          "market_cap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Cap"
+          },
+          "pe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe"
+          },
+          "from_high_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From High Pct"
+          },
+          "from_low_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Low Pct"
+          },
+          "iv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iv"
+          },
+          "iv_rank": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iv Rank"
+          },
+          "build_up": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "LONG_BUILDUP",
+                  "SHORT_BUILDUP",
+                  "SHORT_COVERING",
+                  "LONG_UNWINDING"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Up"
+          },
+          "oi_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oi Change Pct"
+          },
+          "option_lots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Option Lots"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "sector",
+          "indices",
+          "lot_size",
+          "banned",
+          "price",
+          "change",
+          "change_pct",
+          "volume",
+          "market_cap",
+          "pe",
+          "from_high_pct",
+          "from_low_pct",
+          "iv",
+          "iv_rank",
+          "build_up",
+          "oi_change_pct",
+          "option_lots"
+        ],
+        "title": "ScreenerRowSchema",
+        "description": "One share with options. None means that the figure is not known."
       },
       "SellCheckSchema": {
         "properties": {
