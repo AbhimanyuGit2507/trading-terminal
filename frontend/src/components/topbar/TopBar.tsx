@@ -9,6 +9,7 @@ import {
   ChevronDown,
   History,
   LockOpen,
+  Menu,
   OctagonAlert,
   Radio,
   Sliders,
@@ -27,7 +28,7 @@ import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useStrategyStore } from "@/stores/strategyStore";
 import { type ChartsSubTab, type NavMode, useUiStore } from "@/stores/uiStore";
 
-const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
+const NAV_ITEMS: Array<{ key: NavMode; label: string }> = [
   { key: "home", label: "Home" },
   { key: "intraday", label: "Intraday" },
   { key: "builder", label: "Builder" },
@@ -45,22 +46,37 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string; badge?: string }> = [
 /** Pages that choose their own index or stock, or need none. */
 const OWN_INDEX: NavMode[] = ["home", "intraday", "stocks", "backtest", "automation", "journal", "accounts"];
 
+const TOOLS = [
+  { drawer: "strategies", label: "Saved", hint: "Saved strategies", Icon: BookMarked, tone: "text-blue-400" },
+  { drawer: "orders", label: "Orders", hint: "Orders", Icon: History, tone: "text-slate-400" },
+  { drawer: "alerts", label: "Alerts", hint: "Alerts", Icon: Bell, tone: "text-amber-300" },
+  { drawer: "admin", label: "Admin", hint: "Admin: Market Hours, Holidays & Daily Auto-Download", Icon: Sliders, tone: "text-teal-400" },
+] as const;
+
 export function TopBar() {
   const [chartsDropdownOpen, setChartsDropdownOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false); // all pages and tools, on small screens
 
   useEffect(() => {
-    if (!chartsDropdownOpen) return;
-    const onDismiss = () => setChartsDropdownOpen(false);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setChartsDropdownOpen(false);
+    if (!chartsDropdownOpen && !menuOpen) return;
+    const onDismiss = () => {
+      setChartsDropdownOpen(false);
+      setMenuOpen(false);
     };
-    window.addEventListener("click", onDismiss);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onDismiss();
+    };
+    // The click that opens a menu arrives here too, right after it opened.
+    const onClick = (e: MouseEvent) => {
+      if (!(e.target instanceof Element && e.target.closest("[data-opens-menu]"))) onDismiss();
+    };
+    window.addEventListener("click", onClick);
     window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("click", onDismiss);
+      window.removeEventListener("click", onClick);
       window.removeEventListener("keydown", onKey);
     };
-  }, [chartsDropdownOpen]);
+  }, [chartsDropdownOpen, menuOpen]);
 
   const symbol = useMarketStore((s) => s.symbol);
   const wsStatus = useMarketStore((s) => s.wsStatus);
@@ -155,6 +171,7 @@ export function TopBar() {
     }
   };
 
+  const pageLabel = NAV_ITEMS.find((item) => item.key === navMode)?.label ?? "Pages";
   const pill = formatDhanPill(feedStatus, dhanStatus, simMode === "simulator" ? "connected" : wsStatus); // a replay needs no stream
   const pillToneClass =
     pill.tone === "emerald"
@@ -167,25 +184,67 @@ export function TopBar() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0d131f]/95 backdrop-blur">
-      <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-2.5 py-2 pl-4 pr-[84px]">
-        {/* Brand + 5 StockMock Primary Modes + Index Switcher */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 border-r border-slate-800 pr-2">
+      <div className="mx-auto max-w-[1720px] px-3 pb-1.5 pt-0.5 sm:px-4">
+        {/* Row 1: brand and pages. The right end stays free for the clock. */}
+        <div className="relative flex h-9 items-center gap-2 pr-[72px]">
+          <div className="flex shrink-0 items-center gap-2">
             <div className="flex h-7 w-7 items-center justify-center rounded-md border border-teal-500/40 bg-teal-500/15 text-teal-400">
               <Activity className="h-4 w-4" />
             </div>
-            <div>
-              <span className="text-sm font-bold tracking-tight text-white">TradeFastly</span>
-              <span className="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-teal-300">
-                PRO F&amp;O
-              </span>
-            </div>
+            <span className="text-sm font-bold tracking-tight text-white lg:hidden xl:inline">TradeFastly</span>
           </div>
+
+          {/* Small screens: one button for everything */}
+          <button
+            type="button"
+            data-opens-menu
+            aria-haspopup="true"
+            aria-expanded={menuOpen}
+            aria-label={`Menu, now on ${pageLabel}`}
+            onClick={() => setMenuOpen((o) => !o)}
+            className="inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 lg:hidden"
+          >
+            <Menu className="h-4 w-4 shrink-0 text-teal-400" />
+            <span className="truncate">{pageLabel}</span>
+            <ChevronDown className="h-3 w-3 shrink-0 opacity-80" />
+          </button>
+          {menuOpen && (
+            <div className="pop-enter absolute inset-x-0 top-full z-40 rounded-lg border border-slate-700 bg-[#111827] p-1.5 shadow-2xl lg:hidden">
+              <nav aria-label="All pages" className="grid grid-cols-3 gap-1">
+                {NAV_ITEMS.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-current={navMode === item.key ? "page" : undefined}
+                    onClick={() => void goTo(item.key)}
+                    className={`rounded-md px-2 py-2.5 text-left text-xs font-semibold ${
+                      navMode === item.key ? "bg-teal-600 text-white" : "text-slate-200 hover:bg-slate-800"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </nav>
+              <div className="mt-1.5 grid grid-cols-4 gap-1 border-t border-slate-700 pt-1.5">
+                {TOOLS.map(({ drawer, label, Icon, tone }) => (
+                  <button
+                    key={drawer}
+                    type="button"
+                    onClick={() => setActiveDrawer(drawer)}
+                    className="flex flex-col items-center gap-1 rounded-md py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                  >
+                    <Icon className={`h-4 w-4 ${tone}`} />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Primary Platform Modes */}
           <nav
             aria-label="Primary Platform Modes"
-            className="relative flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-0.5"
+            className="hidden items-center rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 lg:flex xl:gap-1"
           >
             {NAV_ITEMS.map((item) => {
               const active = navMode === item.key;
@@ -194,8 +253,11 @@ export function TopBar() {
                   <div key={item.key} className="relative">
                     <button
                       type="button"
+                      data-opens-menu
+                      aria-haspopup="true"
+                      aria-expanded={chartsDropdownOpen}
                       onClick={() => void handleNavClick("charts")}
-                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-semibold transition-colors xl:px-2.5 ${
                         active
                           ? "bg-teal-600 text-white shadow-sm"
                           : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"
@@ -237,7 +299,7 @@ export function TopBar() {
                   key={item.key}
                   type="button"
                   onClick={() => void handleNavClick(item.key)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  className={`whitespace-nowrap rounded-md px-2 py-1 text-xs font-semibold transition-colors xl:px-2.5 ${
                     active
                       ? "bg-teal-600 text-white shadow-sm"
                       : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"
@@ -248,7 +310,10 @@ export function TopBar() {
               );
             })}
           </nav>
+        </div>
 
+        {/* Row 2: what is traded and how on the left, tools and connection on the right */}
+        <div className="mt-1 flex flex-wrap items-center gap-2">
           {/* Index or stock, only on pages that follow it */}
           {!OWN_INDEX.includes(navMode) && (
             <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-0.5">
@@ -272,10 +337,7 @@ export function TopBar() {
               <StockPicker symbol={symbol} onPick={(next) => void switchIndex(next)} />
             </div>
           )}
-        </div>
 
-        {/* Right: Execution Environment + Kill Switch + Saved + Orders + Dhan Token */}
-        <div className="flex flex-wrap items-center gap-2">
           {navMode !== "simulator" && (navMode === "home" || navMode === "intraday" || !OWN_INDEX.includes(navMode)) && (
             <div
               className="flex items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5"
@@ -339,42 +401,20 @@ export function TopBar() {
               </button>
             ))}
 
-          <button
-            type="button"
-            onClick={() => setActiveDrawer("strategies")}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
-          >
-            <BookMarked className="h-3.5 w-3.5 text-blue-400" />
-            <span>Saved</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveDrawer("orders")}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
-          >
-            <History className="h-3.5 w-3.5 text-slate-400" />
-            <span>Orders</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveDrawer("alerts")}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
-          >
-            <Bell className="h-3.5 w-3.5 text-amber-300" />
-            <span>Alerts</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveDrawer("admin")}
-            title="Admin: Market Hours, Holidays & Daily Auto-Download"
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
-          >
-            <Sliders className="h-3.5 w-3.5 text-teal-400" />
-            <span>Admin</span>
-          </button>
+          <div className="ml-auto flex items-center gap-1.5">
+          {TOOLS.map(({ drawer, label, hint, Icon, tone }) => (
+            <button
+              key={drawer}
+              type="button"
+              aria-label={label}
+              title={hint}
+              onClick={() => setActiveDrawer(drawer)}
+              className="hidden items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs font-medium leading-none text-slate-200 hover:bg-slate-800 lg:inline-flex"
+            >
+              <Icon className={`h-3.5 w-3.5 ${tone}`} />
+              <span className="hidden min-[1340px]:inline">{label}</span>
+            </button>
+          ))}
 
           {marketSchedule && marketSchedule.freeze_off_market_hours && !marketSchedule.is_market_open_now && marketSchedule.market_status_reason !== "WEEKEND" && (
             <span
@@ -392,8 +432,9 @@ export function TopBar() {
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${pillToneClass}`}
           >
             <Radio className="h-3 w-3 shrink-0" />
-            <span>{pill.label}</span>
+            <span className="whitespace-nowrap">{pill.label}</span>
           </button>
+          </div>
         </div>
       </div>
 

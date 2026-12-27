@@ -90,7 +90,7 @@ export function Clock() {
       aria-label="Time in India"
       aria-live="off"
       suppressHydrationWarning
-      className="pointer-events-none fixed inset-auto right-2 top-1 z-[60] m-0 block select-none rounded-md border border-slate-700 bg-[#0d131f] px-1.5 py-0.5 font-mono text-xs font-bold tabular-nums text-teal-300"
+      className="pointer-events-none fixed inset-auto right-3 top-[9px] z-[60] m-0 block select-none rounded-md border border-slate-700 bg-[#0d131f] px-1.5 py-0.5 font-mono text-xs font-bold tabular-nums text-teal-300"
     >
       --:--:--
     </time>
