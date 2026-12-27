@@ -1,5 +1,7 @@
 import type { MarketScheduleResponse } from "@/lib/api/types";
+import { isWaiting } from "@/lib/intradayLevels";
 import { useBackendStore } from "@/stores/backendStore";
+import { useIntradayStore } from "@/stores/intradayStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useStrategyStore } from "@/stores/strategyStore";
@@ -24,7 +26,7 @@ export interface PageState {
   idleMs: number;
   hidden: boolean;
   marketOpen: boolean;
-  /** Orders of the Builder that are open or not final. Their stops are watched by this page. */
+  /** Open orders of the Builder, whose stops this page watches, or levels whose alarm it has to sound. */
   holding: boolean;
   playing: boolean;
 }
@@ -49,6 +51,7 @@ export function isSessionTime(now: Date, schedule: Pick<MarketScheduleResponse, 
 }
 
 function holdsOrders(): boolean {
+  if (useIntradayStore.getState().data?.levels.some(isWaiting)) return true;
   const s = useStrategyStore.getState();
   const legs = s.workspaceMode === "builder" ? s.legs : s.workspacesByMode.builder.legs;
   return legs.some((l) => Boolean(l.pending_action) || (Boolean(l.placed_mode) && l.status === "OPEN"));

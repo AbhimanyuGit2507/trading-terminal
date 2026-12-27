@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isSessionTime, mayRest, noteUse, REST_AFTER_MS, restWhenUnused, type PageState } from "@/lib/rest";
 import { useBackendStore } from "@/stores/backendStore";
+import type { IntradayState } from "@/lib/api/types";
+import { useIntradayStore } from "@/stores/intradayStore";
 import { useMarketStore } from "@/stores/marketStore";
 
 const unused: PageState = { idleMs: REST_AFTER_MS, hidden: false, marketOpen: false, holding: false, playing: false };
@@ -82,6 +84,18 @@ describe("resting and carrying on", () => {
       noteUse();
     }
     expect(phase()).toBe("ready");
+  });
+
+  it("in the background it stays awake while a level is waiting, to sound the alarm", async () => {
+    open = true;
+    vi.stubGlobal("document", { hidden: true, addEventListener: () => undefined, removeEventListener: () => undefined });
+    useIntradayStore.setState({ data: { levels: [{ status: "WAITING" }] } as IntradayState });
+    await wait(2 * REST_AFTER_MS);
+    expect(phase()).toBe("ready");
+    useIntradayStore.setState({ data: { levels: [{ status: "DONE" }] } as IntradayState });
+    await wait(60_000);
+    expect(phase()).toBe("resting");
+    useIntradayStore.setState({ data: null });
   });
 
   it("carries on by itself when the market opens", async () => {

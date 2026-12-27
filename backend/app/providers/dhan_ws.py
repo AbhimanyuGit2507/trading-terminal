@@ -600,6 +600,10 @@ class DhanLiveMarketProvider:
             self._pinned = pinned
             self._stream(self._desired_contracts | pinned)
 
+    def is_streamed(self, contract_ids: list[str]) -> bool:
+        """Whether Dhan's feed has sent a price for each of these since they were asked for."""
+        return self._connected_ws and all(self._live_price(c) > 0 for c in contract_ids)
+
     def _stream(self, desired: set[str]) -> None:
         changed = desired != self._desired_contracts
         self._desired_contracts = desired

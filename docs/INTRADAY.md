@@ -11,6 +11,18 @@ Made for quick trades with one press. Nothing here estimates a price: without li
 - Real money needs a second tap, unless **Real orders with one tap** is on.
 - The same option can't be opened twice while it is open.
 
+## Levels
+Each button has levels, set with **Set** beside its name on the Trade tab. Every level is either **Alert only** or acts at once.
+- **UP, DOWN, SIDEWAYS: Enter** at a price of the index or stock. It opens what the button would open at that moment (strategy, strikes, lots), with the expiry and the two ticks from when it was saved. Rules, margin check and kill switch hold as for a press.
+- **UP, DOWN: Target and Stop loss. SIDEWAYS: Exit above and below.** They close only what that button opened, and may be set before the trade.
+- **EXIT ALL:** two levels that close every trade in that index or stock, and an **overall target** and **overall stop loss** in rupees over all open trades of the mode, before charges. Legs already closed count while others of their basket are open.
+- **Trail by X.** Stop loss and entry: for every X points the price moves away from the level, the level follows by X, never back. The overall stop follows the profit the same way. Target: at the target the trade stays open, and closes once X is given back from the best.
+- An entry works once, on one trading day (after the close: the next one). It needs the price to cross while the app watches. If the market opens beyond it, or prices were missing, nothing is traded and the user is told.
+- **Real money:** a level opens a real trade only if the user chose "Trade at once" and confirmed it for that level, and only while the app is on Live. After a server restart the app is on Paper; then the level fails with a message. Closing works in any case.
+- EXIT ALL, a reached overall limit and the kill switch call waiting entries off. A used exit level goes off when its trade is closed.
+- A reached level shows a message with a sound on every page until it is confirmed. The server looks about once a second and sends ordinary limit orders: in a jump the fill can be well past the level.
+- Code: `backend/app/services/intraday_levels.py`.
+
 ## Configure
 - A strategy is ready-made or saved in the Builder. Strikes are kept as steps from the money, so an old one fits today, any index and any stock. Futures are left out; all legs use the expiry chosen on the page.
 - **Boost power** multiplies the lots (2 to 10). **Match premium** takes the strike that costs nearest to the leg's premium instead of its distance from the money.

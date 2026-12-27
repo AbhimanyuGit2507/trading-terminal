@@ -47,6 +47,9 @@ class MarketDataProvider(Protocol):
     def keep_streaming(self, contract_ids: set[str]) -> None:
         """Contracts whose price is watched on the server, also when no screen is open."""
 
+    def is_streamed(self, contract_ids: list[str]) -> bool:
+        """Whether the feed has sent a current price for each of these."""
+
     async def build_tick_frame(
         self,
         symbol: Symbol,

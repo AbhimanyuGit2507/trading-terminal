@@ -46,10 +46,15 @@ logger = logging.getLogger(__name__)
 
 _OPEN = time(9, 15)
 _SEEN_WITHIN = timedelta(seconds=60)  # an entry counts only if the other side was seen this recently
+_ANSWER_WITHIN_S = 4.0  # a slow price must not hold up the stops of other trades
 _LOST_AFTER = timedelta(minutes=2)
 _BLIND_AFTER = timedelta(minutes=1)
 _FAR_OFF = 0.5  # an option this far from the wanted price is not what was meant
 _MOST = 60
+_NEAR_PCT = 1.0  # this close to an entry, its options are streamed already
+_PREPARE_EVERY = timedelta(seconds=20)
+_CHAIN_KEPT = timedelta(seconds=60)
+_TICK_WITHIN_S = 2.5  # how long an order waits for the first streamed price of its options
 _AT_WORK = ("BUSY", "CLOSING")
 CLOSED_ALL = "Everything was closed, so this no longer opens by itself."
 
@@ -121,6 +126,10 @@ class LevelWatch:
         self._near: dict[UUID, datetime] = {}  # when an entry's price was last seen short of its level
         self._sending: dict[UUID, asyncio.Task[None]] = {}
         self._blind: dict[UUID, datetime] = {}
+        self._likely: dict[UUID, list[str]] = {}  # the options that an entry would trade
+        self._prepared: dict[UUID, datetime] = {}
+        self._preparing: dict[UUID, asyncio.Task[None]] = {}
+        self._chains: dict[tuple[str, str], tuple[datetime, MockChainData]] = {}
         self._changing = asyncio.Lock()
         self.watching = False  # a price has to be looked at every second
         self.streams: set[str] = set()
@@ -361,6 +370,11 @@ class LevelWatch:
         is_open = self._is_open(now)
         self.watching = is_open and bool(today)
         self.streams = {c for r in today for c in self._prices_of(r)} if is_open else set()
+        here = {r.id for r in rows}
+        for memory in (self._near, self._blind, self._likely, self._prepared):
+            for gone in [k for k in memory if k not in here]:
+                del memory[gone]  # type: ignore[attr-defined]
+        self.streams |= {c for ids in self._likely.values() for c in ids} if is_open else set()
         self.covers = set()
         for row in rows:
             if row.status == "BUSY":
@@ -371,7 +385,7 @@ class LevelWatch:
             return
         waiting = [r for r in today if r.status != "BUSY"]
         symbols = sorted({r.symbol for r in waiting if r.symbol})
-        found = await asyncio.gather(*(self._desk.live_spot(s) for s in symbols), return_exceptions=True)
+        found = await asyncio.gather(*(asyncio.wait_for(self._desk.live_spot(s), _ANSWER_WITHIN_S) for s in symbols), return_exceptions=True)
         prices = {s: p for s, p in zip(symbols, found, strict=True) if isinstance(p, float) and p > 0}
         stopped = self._desk.stopped_at
         for row in waiting:
@@ -406,6 +420,7 @@ class LevelWatch:
             return
         if not _beyond(row.above, row.level, price):
             self._near[row.id] = now
+            self._prepare(row, price, now)
             level, mark = moved(row.above, row.level, row.trail, row.mark, price)
             if (level, mark) != (row.level, row.mark):
                 await self._set(row, level=level, mark=mark)
@@ -427,6 +442,47 @@ class LevelWatch:
             return
         if await self._set(row, status="BUSY", acted_at=now.astimezone(UTC)):
             self._sending[row.id] = asyncio.create_task(self._enter(row, at))
+
+    def _prepare(self, row: IntradayLevelModel, price: float, now: datetime) -> None:
+        """Near its level: find out what would be traded there, so that these prices are streamed by then."""
+        close = abs(row.level - price) <= price * _NEAR_PCT / 100
+        due = now - self._prepared.get(row.id, now - _PREPARE_EVERY) >= _PREPARE_EVERY
+        if not row.trades or not close or not due or row.id in self._preparing:
+            return
+        self._prepared[row.id] = now
+
+        async def find() -> None:
+            try:
+                chain = await self.chain(row, new=True)
+                self._likely[row.id] = [leg.contract_id for leg in await self._desk.legs_at(row, chain, row.level)]
+            except Exception as exc:  # noqa: BLE001 - only a head start; the real choice is made at the level
+                logger.info("Could not prepare a level: %s", reason_of(exc))
+            finally:
+                self._preparing.pop(row.id, None)
+
+        self._preparing[row.id] = asyncio.create_task(find())
+
+    async def chain(self, row: IntradayLevelModel, new: bool) -> MockChainData:
+        """The option chain for an entry. A minute old is good enough for its strikes, not for its prices."""
+        assert row.symbol is not None
+        key, now = (row.symbol, row.setup["expiry"]), self._desk.now()
+        kept = self._chains.get(key)
+        if not new and kept is not None and now - kept[0] <= _CHAIN_KEPT:
+            return kept[1]
+        chain = await self._desk.live_chain(row.symbol, date.fromisoformat(row.setup["expiry"]))
+        if chain is None:
+            raise IntradayError("The live option prices are missing.")
+        self._chains = {k: v for k, v in self._chains.items() if now - v[0] <= _CHAIN_KEPT} | {key: (now, chain)}
+        return chain
+
+    async def stream(self, row: IntradayLevelModel, contract_ids: list[str]) -> None:
+        """Wait a moment for the streamed price of these: a limit from an older one may not fill."""
+        self._likely[row.id] = contract_ids
+        self.streams |= set(contract_ids)
+        self._desk.look_soon()
+        end = asyncio.get_running_loop().time() + _TICK_WITHIN_S
+        while not self._desk.is_streamed(contract_ids) and asyncio.get_running_loop().time() < end:
+            await asyncio.sleep(0.1)
 
     async def _enter(self, row: IntradayLevelModel, at: str) -> None:
         try:

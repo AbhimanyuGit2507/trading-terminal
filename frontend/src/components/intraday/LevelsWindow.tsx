@@ -15,7 +15,8 @@ function trailNote(s: LevelSlot, trail: number | null, symbol: string): string {
   const x = trail ? (s.rupees ? `₹${trail}` : `${trail} points`) : s.rupees ? "this many rupees" : "this many points";
   if (s.kind === "ENTRY") return `Each time ${symbol} moves ${x} away from the level, the level follows by as much.`;
   if (s.kind === "TARGET") return `At the target the trade stays open, and closes once ${x} are given back from the best.`;
-  return `Each time ${s.rupees ? "the profit grows by" : `${symbol} moves away from the level by`} ${x}, the level follows by as much.`;
+  if (s.rupees) return `Each time the profit grows by ${x}, the stop loss moves up by as much.`;
+  return `Each time ${symbol} ${s.above ? "falls" : "rises"} ${x}, the level ${s.above ? "falls" : "rises"} by as much. It never goes back.`;
 }
 
 /** The levels of one button: where to enter, take the profit and get out. */

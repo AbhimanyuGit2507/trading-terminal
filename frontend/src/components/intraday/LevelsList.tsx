@@ -8,6 +8,8 @@ import type { IntradayLevel } from "@/lib/api/types";
 import { LEVEL_BUTTONS, type LevelButton, buttonName, doesText, entryText, isWaiting, levelIn, levelNumber, levelText, levelValue, slotLabel, slotsOf, trailText } from "@/lib/intradayLevels";
 import { useIntradayStore } from "@/stores/intradayStore";
 
+const roughly = (points: number) => (points >= 10 ? Math.round(points) : Math.round(points * 10) / 10);
+
 /** The levels of all buttons, and what became of them today. */
 export function LevelsList({ levels, symbol, spot, mode, boost, onSet }: {
   levels: IntradayLevel[];
@@ -56,7 +58,7 @@ export function LevelsList({ levels, symbol, spot, mode, boost, onSet }: {
                 {set.map((l) => {
                   const Icon = l.trades ? Crosshair : Bell;
                   const more = [
-                    l.symbol && l.status === "WAITING" && spot > 0 && !l.passed ? `${levelNumber(Math.abs(l.level - spot))} away` : null,
+                    l.symbol && l.status === "WAITING" && spot > 0 && !l.passed ? `${levelNumber(roughly(Math.abs(l.level - spot)))} away` : null,
                     trailText(l),
                     l.kind === "ENTRY" && l.trades ? entryText(l, boost) : null,
                   ].filter(Boolean);
@@ -72,7 +74,7 @@ export function LevelsList({ levels, symbol, spot, mode, boost, onSet }: {
                   ) : (
                     <div key={l.id} className="flex items-start gap-1.5">
                       <p className={`min-w-0 flex-1 py-0.5 ${l.status === "FAILED" ? "text-rose-300" : "text-slate-400"}`}>
-                        {slotLabel(l)} {levelValue(l)} {l.status === "OFF" ? "is off. " : ": "}
+                        {slotLabel(l)}{l.status === "OFF" ? ` ${levelValue(l)} is off. ` : ": "}
                         {l.message}
                       </p>
                       {cross(l)}

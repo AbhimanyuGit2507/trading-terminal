@@ -24,7 +24,7 @@ from app.schemas.domain import (
 )
 from app.services.intraday import IntradayError
 from app.services.intraday_levels import choose_legs, moved
-from tests.test_accounts import family  # noqa: F401
+from tests.test_accounts import MUM, family  # noqa: F401
 from tests.test_intraday import Room, room  # noqa: F401
 from tests.test_intraday_sets import LIVE, PAPER, leave, refuse, sent, set_rules
 from tests.test_live_order_safety import CE, EXPIRY, LOT, PE
@@ -127,6 +127,25 @@ async def test_opens_the_trade_when_the_level_is_crossed_and_only_once(levels: L
     assert any("UP was traded" in message for _, message in levels.room.told)
 
 
+async def test_near_a_level_its_options_are_streamed_and_the_order_waits_for_them(levels: Levels) -> None:
+    market = levels.room.home.broker._market
+    asked: list[set[str]] = []
+    market.keep_streaming = asked.append  # type: ignore[method-assign]
+    market.is_streamed = lambda ids: set(ids) <= asked[-1]  # type: ignore[method-assign]
+    await levels.put("UP", "ENTRY", STRIKE * 1.02)
+    await levels.go(STRIKE)
+    await asyncio.gather(*levels.room.desk.levels._preparing.values())
+    await levels.look()
+    assert CE not in asked[-1]  # too far away
+    await levels.put("UP", "ENTRY", STRIKE + 20)
+    await levels.go(STRIKE)
+    await asyncio.gather(*levels.room.desk.levels._preparing.values())
+    await levels.look()
+    assert CE in asked[-1] and levels.dad.posted == []
+    await levels.go(STRIKE + 20)
+    assert sent(levels.dad) == [("BUY", "CE")]
+
+
 async def test_a_level_below_the_price_is_reached_from_above(levels: Levels) -> None:
     await levels.put("DOWN", "ENTRY", STRIKE - 20)
     await levels.go(STRIKE + 100, STRIKE - 19)
@@ -155,6 +174,18 @@ async def test_a_paper_level_opens_paper_only(levels: Levels) -> None:
     trade = (await levels.room.state()).trades[0]
     assert (trade.trading_mode, trade.status, trade.lots) == (PAPER, "OPEN", 3)
     assert levels.dad.posted == []
+
+
+async def test_the_other_accounts_get_it_too(levels: Levels) -> None:
+    mum = await levels.room.add("Mum", MUM)
+    await levels.put("UP", "ENTRY", STRIKE + 20, account_ids=[str(mum.id)])
+    await levels.put("UP", "STOP", STRIKE - 20)
+    await levels.go(STRIKE, STRIKE + 20)
+    book = levels.room.home.mum
+    assert (levels.dad.net(CE), book.net(CE)) == (LOT, LOT)
+    await levels.go(STRIKE - 20)
+    await levels.settle()
+    assert (levels.dad.net(CE), book.net(CE)) == (0, 0)
 
 
 async def test_a_real_level_does_nothing_real_while_the_app_is_on_paper(levels: Levels) -> None:

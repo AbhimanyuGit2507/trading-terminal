@@ -55,6 +55,7 @@ from app.providers.dhan_broker import (
     DhanBrokerError,
     DhanExecutionProvider,
 )
+from app.quant.mock_chain import MockChainData
 from app.schemas.domain import (
     AccountCopySchema,
     BatchOrderRequest,
@@ -66,6 +67,7 @@ from app.schemas.domain import (
     IntradayRule,
     IntradayRulesSchema,
     IntradaySetCreate,
+    IntradaySetLeg,
     IntradayStateSchema,
     IntradayStocksSchema,
     IntradayTradeCreate,
@@ -535,22 +537,35 @@ class IntradayDesk:
         if expiry < day:
             raise IntradayError(f"This expiry is over by {day:%d %b}. Choose a later one.")
 
+    async def live_chain(self, symbol: str, expiry: date) -> MockChainData | None:
+        return await self._market.live_option_chain(symbol, expiry)
+
+    def is_streamed(self, contract_ids: list[str]) -> bool:
+        return self._market.is_streamed(contract_ids)
+
+    async def legs_at(self, level: IntradayLevelModel, chain: MockChainData, spot: float) -> list[IntradaySetLeg]:
+        """What the button would trade with the index or share at this price."""
+        async with self._sessions() as session:
+            buttons, legs = await self._legs_of(session, level.button)
+        return choose_legs(
+            legs,
+            replace(chain, spot=spot),
+            boost=buttons.boost if level.setup["boost"] else 1,
+            match_premium=level.setup["match_premium"],
+            basis=level.setup["atm_basis"],
+        )
+
     async def open_by_level(self, level: IntradayLevelModel) -> str:
         """What a press of the button would open right now. Returns what to tell."""
         assert level.symbol is not None
+        chain = await self.levels.chain(level, new=level.setup["match_premium"])
+        spot = await self.live_spot(level.symbol)
+        if spot is None:
+            raise IntradayError("The live price is missing.")
+        chosen = await self.legs_at(level, chain, spot)
+        await self.levels.stream(level, [leg.contract_id for leg in chosen])
         async with self._sessions() as session:
-            buttons, legs = await self._legs_of(session, level.button)
-            chain = await self._market.live_option_chain(level.symbol, date.fromisoformat(level.setup["expiry"]))
-            spot = await self.live_spot(level.symbol)
-            if chain is None or spot is None:
-                raise IntradayError("The live option prices are missing.")
-            chosen = choose_legs(
-                legs,
-                replace(chain, spot=spot),
-                boost=buttons.boost if level.setup["boost"] else 1,
-                match_premium=level.setup["match_premium"],
-                basis=level.setup["atm_basis"],
-            )
+            buttons = await self.buttons(session)
             req = IntradaySetCreate(
                 id=set_id_of(level.id),
                 name=level.button,  # type: ignore[arg-type]
