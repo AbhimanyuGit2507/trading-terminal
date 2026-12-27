@@ -8,6 +8,8 @@ import logging
 import math
 import struct
 import time
+from bisect import bisect_left
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -35,9 +37,11 @@ from app.core.config import get_settings
 from app.core.contracts import (
     build_option_contract_id,
     build_spot_contract_id,
+    is_index,
     parse_contract_id,
 )
 from app.core.network import create_dhan_httpx_client, get_egress_proxy_url
+from app.core.stocks import find_stock
 from app.quant.black76 import (
     SIGMA_FLOOR,
     greeks_black76_scalar,
@@ -48,15 +52,16 @@ from app.quant.mock_chain import MockChainData, MockOptionRow
 from app.quant.option_rows import Side, SideQuote, chain_quotes, forward_from_prices, option_row
 from app.schemas.domain import (
     FeedStatus,
-    IndexSymbol,
     LegQuoteSchema,
     MinuteCandleSchema,
     OptionChainRowSchema,
+    Symbol,
     WsTickFrameSchema,
 )
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_errors import DATA_PLAN_MESSAGE, parse_dhan_error
 from app.services.dhan_scrip_master import BINARY_SEG_CODE_TO_NAME, DhanScripMaster
+from app.services.stock_days import ClosingChain
 
 if TYPE_CHECKING:
     from app.providers.mock_static import MockStaticProvider
@@ -75,6 +80,15 @@ _UNDERLYING_SCRIP_ID: dict[str, int] = {
     "FINNIFTY": 27,
     "SENSEX": 51,
 }
+# Where Dhan files the option chain of a stock. It documents the first; the second is what some
+# working programs use. Whichever answers is remembered.
+_STOCK_CHAIN_SEGMENTS = ("NSE_EQ", "NSE_FNO")
+
+
+def underlying_scrip_id(symbol: str) -> int | None:
+    """Dhan's number for the index or the share."""
+    stock = find_stock(symbol)
+    return int(stock.security_id) if stock is not None else _UNDERLYING_SCRIP_ID.get(symbol)
 
 # Dhan binary packet formats (little-endian)
 _HEADER_FMT = "<BHBI"
@@ -207,7 +221,11 @@ def decode_dhan_binary_packet(packet: bytes) -> DecodedDhanPacket | None:
     return None
 
 
-def _strikes_around(spot: float, spec: InstrumentSpec) -> list[float]:
+def _strikes_around(spot: float, spec: InstrumentSpec, listed: list[float]) -> list[float]:
+    """The strikes near the price. Those of a stock are uneven, so only its listed ones count."""
+    if not is_index(spec.symbol):
+        at = bisect_left(listed, spot)
+        return listed[max(0, at - 20) : at + 21]
     atm = float(round(spot / spec.strike_step) * spec.strike_step)
     return [atm + i * spec.strike_step for i in range(-20, 21)]
 
@@ -260,7 +278,10 @@ class DhanLiveMarketProvider:
         mock_fallback: MockStaticProvider | None = None,
         parquet_provider: ParquetHistoricalProvider | None = None,
         http_client: httpx.AsyncClient | None = None,
+        closing_chain: Callable[[str, date], ClosingChain | None] | None = None,
     ) -> None:
+        self._closing_chain = closing_chain  # NSE's prices of the last day, for stocks
+        self._stock_segment: str | None = None
         self.token_manager = token_manager
         self.scrip_master = scrip_master
         self.mock_fallback = mock_fallback
@@ -561,13 +582,13 @@ class DhanLiveMarketProvider:
             asyncio.create_task(self._send_subscription_diff(self._ws, desired))
 
     async def _fetch_day_open_rest(self, symbol: str, today: date) -> float:
-        """Today's opening level of the index, or 0 while it is not known."""
+        """Today's opening price of the index or share, or 0 while it is not known."""
         cached = self._day_open_cache.get((symbol, today))
         now_mono = time.monotonic()
         if cached and now_mono - cached[0] < 60.0:
             return cached[1]
         headers = self._dhan_headers()
-        scrip_id = _UNDERLYING_SCRIP_ID.get(symbol)
+        scrip_id = underlying_scrip_id(symbol)
         if not headers or not scrip_id:
             return 0.0
         try:
@@ -576,8 +597,8 @@ class DhanLiveMarketProvider:
                 headers,
                 {
                     "securityId": str(scrip_id),
-                    "exchangeSegment": "IDX_I",
-                    "instrument": "INDEX",
+                    "exchangeSegment": "IDX_I" if is_index(symbol) else "NSE_EQ",
+                    "instrument": "INDEX" if is_index(symbol) else "EQUITY",
                     "interval": "1",
                     "oi": False,
                     "fromDate": f"{today.isoformat()} 09:15:00",
@@ -593,6 +614,30 @@ class DhanLiveMarketProvider:
         except (httpx.HTTPError, ValueError):
             pass
         return 0.0
+
+    async def _ask_for_chain(
+        self, sym: str, scrip_id: int, expiry: date, headers: dict[str, str]
+    ) -> httpx.Response:
+        async def ask(segment: str) -> httpx.Response:
+            body = {"UnderlyingScrip": scrip_id, "UnderlyingSeg": segment, "Expiry": expiry.isoformat()}
+            return await self._post_dhan(DHAN_OPTION_CHAIN_URL, headers, body)
+
+        if is_index(sym):
+            return await ask("IDX_I")
+        if self._stock_segment is not None:
+            return await ask(self._stock_segment)
+        first: httpx.Response | None = None
+        for segment in _STOCK_CHAIN_SEGMENTS:
+            resp = await ask(segment)
+            with suppress(ValueError, AttributeError):
+                if resp.status_code < 400 and (resp.json().get("data") or {}).get("oc"):
+                    self._stock_segment = segment
+                    return resp
+            first = first or resp
+            if resp.status_code in (401, 403, 429) or resp.status_code >= 500:
+                break  # not about the segment
+        assert first is not None
+        return first
 
     async def _fetch_rest_option_chain(
         self, sym: str, chosen_expiry: date, now_ist: datetime
@@ -613,7 +658,7 @@ class DhanLiveMarketProvider:
                 return cached[1] if cached else None
 
             headers = self._dhan_headers()
-            scrip_id = _UNDERLYING_SCRIP_ID.get(sym)
+            scrip_id = underlying_scrip_id(sym)
             if not headers or not scrip_id:
                 return None
 
@@ -621,15 +666,7 @@ class DhanLiveMarketProvider:
             await asyncio.sleep(max(0.0, self._rest_chain_asked.get(cache_key, 0.0) + _CHAIN_GAP_S - now_mono))
             now_mono = self._rest_chain_asked[cache_key] = time.monotonic()
             try:
-                resp = await self._post_dhan(
-                    DHAN_OPTION_CHAIN_URL,
-                    headers,
-                    {
-                        "UnderlyingScrip": scrip_id,
-                        "UnderlyingSeg": "IDX_I",
-                        "Expiry": chosen_expiry.isoformat(),
-                    },
-                )
+                resp = await self._ask_for_chain(sym, scrip_id, chosen_expiry, headers)
             except httpx.HTTPError as exc:
                 self._note_no_chain(cache_key, exc.__class__.__name__)
                 return cached[1] if cached else None
@@ -653,7 +690,7 @@ class DhanLiveMarketProvider:
             oc_map = data.get("oc") or {}
             if not isinstance(oc_map, dict) or not oc_map or spot_val <= 0:
                 count = len(oc_map) if isinstance(oc_map, dict) else 0
-                self._note_no_chain(cache_key, f"{count} strikes, index at {spot_val:g}")
+                self._note_no_chain(cache_key, f"{count} strikes, price {spot_val:g}")
                 return None
 
             # Sort numeric strikes from Dhan /v2/optionchain and keep ATM ± 30 window
@@ -707,8 +744,10 @@ class DhanLiveMarketProvider:
 
     async def _fetch_expiry_dates(self, sym: str) -> list[date]:
         """Every expiry Dhan lists for the index, or nothing when Dhan can't be asked."""
+        if not is_index(sym):
+            return []  # the instrument list has them: no need to ask for each of 200 stocks
         headers = self._dhan_headers()
-        scrip_id = _UNDERLYING_SCRIP_ID.get(sym)
+        scrip_id = underlying_scrip_id(sym)
         if not headers or not scrip_id:
             return []
         now_mono = time.monotonic()
@@ -742,7 +781,7 @@ class DhanLiveMarketProvider:
     ) -> list[ExpiryInfo]:
         sym = symbol.upper()
         now_ist = to_ist(as_of) if as_of is not None else datetime.now(IST)
-        listed = [d for d in await self._fetch_expiry_dates(sym) if not has_expired(d, now_ist)]
+        listed = [d for d in await self._fetch_expiry_dates(sym) if not has_expired(d, now_ist, sym)]
         if listed:
             cal = {e.expiry_date: e for e in calendar_get_expiries(sym, now_ist, count=16)}
             spec = get_instrument_spec(sym, now_ist)
@@ -765,7 +804,7 @@ class DhanLiveMarketProvider:
         if self.parquet_provider is None:
             return None
         day = await asyncio.to_thread(self.parquet_provider.latest_date, symbol)
-        return last_bar(day, expiry).replace(second=59, microsecond=999999, tzinfo=IST) if day else None
+        return last_bar(day, expiry, symbol).replace(second=59, microsecond=999999, tzinfo=IST) if day else None
 
     def _looks_back(self, as_of: datetime | None) -> bool:
         """A moment that is over, as in the Simulator. Live prices must never answer for it."""
@@ -791,7 +830,7 @@ class DhanLiveMarketProvider:
                 {
                     "securityId": mapped[1],
                     "exchangeSegment": mapped[0],
-                    "instrument": "FUTIDX",
+                    "instrument": "FUTIDX" if is_index(parse_contract_id(contract_id).symbol) else "FUTSTK",
                     "interval": "1",
                     "oi": False,
                     "fromDate": f"{key[1].isoformat()} 09:15:00",
@@ -809,12 +848,22 @@ class DhanLiveMarketProvider:
         from app.services.market_schedule import resolve_effective_as_of
 
         chain, expiries = await self._read_option_chain(symbol, expiry, as_of)
-        if as_of is None and chain.rows and resolve_effective_as_of(None)[1]:
+        if as_of is None and chain.rows and not chain.futures_price and resolve_effective_as_of(None)[1]:
             # No future ticks while the market is closed, and stored days hold options only.
             price = await self._last_future_price(chain.futures_contract_id, chain.as_of)
             if price > 0:
                 chain = replace(chain, futures_price=price)
         return chain, expiries
+
+    def _last_close(self, sym: str, expiry: date) -> MockChainData | None:
+        """A stock's prices at the end of the last day, from the exchange's daily file."""
+        closing = self._closing_chain(sym, expiry) if self._closing_chain is not None else None
+        if closing is None:
+            return None
+        chain = self._chain_from_quotes(
+            sym, expiry, closing.as_of, closing.spot, dict(closing.calls), dict(closing.puts), 0.0
+        )
+        return replace(chain, futures_price=closing.future)
 
     async def _read_option_chain(
         self, symbol: str, expiry: date | None, as_of: datetime | None
@@ -852,6 +901,8 @@ class DhanLiveMarketProvider:
                     return chain, expiries
                 except (FileNotFoundError, ValueError):
                     pass
+            if (closed := await asyncio.to_thread(self._last_close, sym, chosen_expiry)) is not None:
+                return closed, expiries
             if self.mock_fallback is not None:
                 chain, _ = await self.mock_fallback.get_option_chain(sym, expiry=chosen_expiry, as_of=as_of)
                 return chain, expiries
@@ -874,6 +925,8 @@ class DhanLiveMarketProvider:
                             sym, expiry=chosen_expiry, as_of=latest_dt
                         )
                         return stored, expiries
+                if (closed := await asyncio.to_thread(self._last_close, sym, chosen_expiry)) is not None:
+                    return closed, expiries
             if self.mock_fallback is not None:
                 chain, _ = await self.mock_fallback.get_option_chain(sym, expiry=chosen_expiry, as_of=now_ist)
                 return chain, expiries
@@ -881,8 +934,8 @@ class DhanLiveMarketProvider:
 
         # Live ticks lead; Dhan's option chain covers the strikes that have not ticked yet.
         spot_val = spot_tick.ltp
-        strikes = _strikes_around(spot_val, spec)
         rest_by_k = {r.strike: r for r in rest_chain.rows} if rest_chain else {}
+        strikes = _strikes_around(spot_val, spec, self.scrip_master.strikes(sym, chosen_expiry) or sorted(rest_by_k))
         calls = {k: self._best_known(spec, sym, chosen_expiry, k, "CE", rest_by_k.get(k)) for k in strikes}
         puts = {k: self._best_known(spec, sym, chosen_expiry, k, "PE", rest_by_k.get(k)) for k in strikes}
         day_open = await self._fetch_day_open_rest(sym, now_ist.date())
@@ -974,6 +1027,18 @@ class DhanLiveMarketProvider:
     def live_vix(self) -> float | None:
         return self._live_price(_VIX_CID) or None
 
+    def _closing_quotes(self, contract_ids: list[str]) -> dict[str, LegQuoteSchema]:
+        by_chain: dict[tuple[str, date], list[str]] = {}
+        for cid in contract_ids:
+            parsed = parse_contract_id(cid)
+            if parsed.expiry is not None:
+                by_chain.setdefault((parsed.symbol, parsed.expiry), []).append(cid)
+        quotes: dict[str, LegQuoteSchema] = {}
+        for (sym, expiry), cids in by_chain.items():
+            if (chain := self._last_close(sym, expiry)) is not None:
+                quotes |= chain_quotes(chain, cids, chain.as_of)
+        return quotes
+
     async def get_contract_quotes(
         self, contract_ids: list[str], as_of: datetime | None = None
     ) -> dict[str, LegQuoteSchema]:
@@ -1000,6 +1065,8 @@ class DhanLiveMarketProvider:
                         pass
                 if self.mock_fallback is not None:
                     stored |= await self.mock_fallback.get_contract_quotes(cids, as_of=as_of)
+                else:
+                    stored |= await asyncio.to_thread(self._closing_quotes, cids)
             return stored
 
         now_real = datetime.now(IST)
@@ -1080,7 +1147,7 @@ class DhanLiveMarketProvider:
 
     async def build_tick_frame(
         self,
-        symbol: IndexSymbol,
+        symbol: Symbol,
         chain_expiry: date | None,
         active_contracts: list[str],
         as_of: datetime | None = None,
@@ -1092,7 +1159,11 @@ class DhanLiveMarketProvider:
         if self.token_manager.market_data_ready() and chain.rows:
             # The one place that decides what to stream. Doing it for every chain that is read would
             # drop the open legs' own prices each time, and get them back only a moment later.
-            near = _strikes_around(chain.spot, get_instrument_spec(symbol, chain.expiry))
+            near = _strikes_around(
+                chain.spot,
+                get_instrument_spec(symbol, chain.expiry),
+                self.scrip_master.strikes(symbol, chain.expiry),
+            )
             self._update_desired_subscriptions(
                 symbol, chain.expiry, sorted({*near, *(r.strike for r in chain.rows)}), active_contracts
             )

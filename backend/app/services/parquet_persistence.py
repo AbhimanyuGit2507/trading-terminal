@@ -15,7 +15,7 @@ from app.services.historical_ingestor import drop_estimated_bars
 
 logger = logging.getLogger(__name__)
 
-_PARTITION_RE = re.compile(r"symbol=([A-Z0-9_]+)/year=(\d{4})/month=(\d{2})/data\.parquet$")
+_PARTITION_RE = re.compile(r"symbol=([A-Z0-9_&-]+)/year=(\d{4})/month=(\d{2})/data\.parquet$")
 # What each file looked like when it was last saved or restored, so unchanged months are not sent again.
 _saved_files: dict[Path, tuple[int, int]] = {}
 DEFAULT_MAX_DB_BYTES = 650 * 1024 * 1024  # 650 MB safety cap for 1 GB free Postgres

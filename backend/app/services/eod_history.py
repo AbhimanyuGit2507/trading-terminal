@@ -221,10 +221,10 @@ def load_eod_days(parquet_dir: str | Path, start: date, end: date) -> list[EodDa
 async def fetch_eod_day(client: httpx.AsyncClient, day: date) -> EodDay | None:
     """One day from NSE, or None when the market was closed or the file is not out yet."""
     index_url, fo_url = _urls(day)
-    index = await _get(client, index_url)
+    index = await fetch_nse_file(client, index_url)
     if index is None:
         return None
-    archive = await _get(client, fo_url)
+    archive = await fetch_nse_file(client, fo_url)
     if archive is None:
         return None
     spot, vix = parse_index_file(index.decode("utf-8", errors="replace"))
@@ -237,7 +237,8 @@ async def fetch_eod_day(client: httpx.AsyncClient, day: date) -> EodDay | None:
     return EodDay(day, spot, vix, options) if options else None
 
 
-async def _get(client: httpx.AsyncClient, url: str) -> bytes | None:
+async def fetch_nse_file(client: httpx.AsyncClient, url: str) -> bytes | None:
+    """A file from NSE's archive, or None when it does not exist (yet)."""
     for attempt in range(4):
         try:
             response = await client.get(url)

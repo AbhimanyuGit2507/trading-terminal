@@ -34,6 +34,7 @@ from app.core.calendar import (
     shift_to_previous_trading_day,
     time_to_expiry_years,
 )
+from app.core.contracts import is_index
 from app.quant.black76 import greeks_black76_scalar
 from app.quant.charges import estimate_leg_charges
 from app.quant.margin import estimate_portfolio_margin
@@ -161,6 +162,7 @@ class StoredDay:
     index: dict[datetime, tuple[float, float]] = field(default_factory=dict)
     _bars: dict[tuple[date, float, str], dict[datetime, Bar]] = field(default_factory=dict)
     _chains: dict[tuple[datetime, date], list[tuple[float, str, float, float]]] = field(default_factory=dict)
+    _strikes: dict[date, list[float]] = field(default_factory=dict)
 
     def open_price(self) -> float | None:
         first = min(self.index)
@@ -177,6 +179,13 @@ class StoredDay:
 
     def has_prices(self, expiry: date, ts: datetime) -> bool:
         return bool(self.chain_at(ts, expiry))
+
+    def strikes(self, expiry: date) -> list[float]:
+        """Every strike of the expiry that traded that day."""
+        if expiry not in self._strikes:
+            rows = self.con.execute("SELECT DISTINCT strike FROM day WHERE expiry = ? ORDER BY 1", [expiry])
+            self._strikes[expiry] = [r[0] for r in rows.fetchall()]
+        return self._strikes[expiry]
 
     def contract(self, expiry: date, strike: float, opt: str) -> dict[datetime, Bar]:
         key = (expiry, strike, opt)
@@ -204,28 +213,48 @@ def _minutes(ts: datetime) -> int:
     return ts.hour * 60 + ts.minute
 
 
+@dataclass(frozen=True, slots=True)
+class Grid:
+    """Where the strikes of an underlying lie: evenly for an index, as listed for a stock."""
+
+    step: float
+    listed: list[float] | None = None
+
+    def near(self, price: float, away: int = 0) -> float | None:
+        if self.listed is None:
+            return float(round(price / self.step) * self.step + away * self.step)
+        if not self.listed:
+            return None
+        at = min(range(len(self.listed)), key=lambda i: abs(self.listed[i] - price)) + away  # type: ignore[index]
+        return self.listed[at] if 0 <= at < len(self.listed) else None
+
+
+def _grid(symbol: str, day: StoredDay, expiry: date) -> Grid:
+    return Grid(get_instrument_spec(symbol, expiry).strike_step, None if is_index(symbol) else day.strikes(expiry))
+
+
 def _select_strike(
     rule: BacktestLegRule,
     chain: list[tuple[float, str, float, float]],
     spot: float,
     futures_px: float,
     t_years: float,
-    step: int,
+    grid: Grid,
 ) -> tuple[float, float, float] | None:
     """(strike, price, iv) for the rule, or None if that strike was not recorded."""
     candidates = [r for r in chain if r[1] == rule.option_type and r[2] > 0]
     if not candidates:
         return None
     if rule.strike_selection == "ATM_OFFSET":
-        target = float(round(spot / step) * step + rule.strike_offset * step)
+        target = grid.near(spot, rule.strike_offset)
         row = next((r for r in candidates if r[0] == target), None)
     elif rule.strike_selection == "STRADDLE_WIDTH":
-        atm = float(round(spot / step) * step)
+        atm = grid.near(spot)
         straddle = [r[2] for r in chain if r[0] == atm and r[2] > 0]
-        if len(straddle) != 2:
+        if atm is None or len(straddle) != 2:
             return None
         away = rule.target_value * sum(straddle) * (1 if rule.option_type == "CE" else -1)
-        target = float(round((atm + away) / step) * step)
+        target = grid.near(atm + away)
         row = next((r for r in candidates if r[0] == target), None)
     elif rule.strike_selection == "PREMIUM":
         row = min(candidates, key=lambda r: abs(r[2] - rule.target_value))
@@ -488,7 +517,7 @@ class StrategyEngine:
         for rule in req.legs:
             if side is not None and rule.when not in ("BOTH", side):
                 continue
-            picked = _select_strike(rule, chain, spot, fut, t_years, spec.strike_step)
+            picked = _select_strike(rule, chain, spot, fut, t_years, _grid(req.symbol, day, expiry))
             if picked is None:
                 raise DaySkipped("A leg's strike was not recorded")
             strike, price, iv = picked
@@ -569,8 +598,8 @@ class StrategyEngine:
             pos.trigger_above = old.cost > (old.exit_price or 0.0)
         else:
             t_years = max(time_to_expiry_years(ts.replace(tzinfo=IST), trade.expiry), 1e-5)
-            step = get_instrument_spec(self.req.symbol, trade.expiry).strike_step
-            picked = _select_strike(rule, day.chain_at(ts, trade.expiry), spot, fut, t_years, step)
+            grid = _grid(self.req.symbol, day, trade.expiry)
+            picked = _select_strike(rule, day.chain_at(ts, trade.expiry), spot, fut, t_years, grid)
             if picked is None:
                 return  # no recorded price to enter at
             pos = self._new_leg(rule, *picked, old.lot_size, left)

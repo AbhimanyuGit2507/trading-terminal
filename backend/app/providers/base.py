@@ -15,8 +15,8 @@ from app.quant.payoff import PayoffLeg
 from app.schemas.domain import (
     BatchOrderRequest,
     ExecutionResultSchema,
-    IndexSymbol,
     LegQuoteSchema,
+    Symbol,
     WsTickFrameSchema,
 )
 
@@ -43,7 +43,7 @@ class MarketDataProvider(Protocol):
 
     async def build_tick_frame(
         self,
-        symbol: IndexSymbol,
+        symbol: Symbol,
         chain_expiry: date | None,
         active_contracts: list[str],
         as_of: datetime | None = None,

@@ -26,7 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.calendar import IST, InstrumentSpec, get_instrument_spec, round_to_tick
+from app.core.calendar import IST, InstrumentSpec, get_instrument_spec, round_to_tick, tick_of
 from app.core.config import get_settings
 from app.core.contracts import contract_name, parse_contract_id
 from app.core.network import create_dhan_httpx_client
@@ -533,6 +533,7 @@ class DhanExecutionProvider:
                 "An order can only be made smaller here. To trade more, place a new order, so your "
                 "limits and rules are checked."
             )
+        contract = self.contract_of(str(current.get("exchangeSegment") or ""), str(current.get("securityId") or ""))
         await self._pace()
         resp = await self._request(
             "PUT",
@@ -543,7 +544,7 @@ class DhanExecutionProvider:
                 "orderType": "LIMIT",
                 "legName": "",
                 "quantity": quantity or now_quantity,
-                "price": round_to_tick(float(price), 0.05),
+                "price": round_to_tick(float(price), tick_of(contract) if contract else 0.05),
                 "disclosedQuantity": 0,
                 "triggerPrice": 0.0,
                 "validity": "DAY",
@@ -665,7 +666,7 @@ class DhanExecutionProvider:
         }
         endpoint = "orders"
         if plan.is_super:
-            tick = plan.spec.tick_size
+            tick = tick_of(plan.instr.contract_id)
             endpoint = "super/orders"
             payload["price"] = float(plan.price)
             payload["targetPrice"] = round_to_tick(float(plan.instr.target_price or 0), tick)
@@ -760,7 +761,7 @@ class DhanExecutionProvider:
                     f"{contract_name(instr.contract_id)} is not in Dhan's instrument list for today."
                 )
             order_type = instr.order_type or req.order_type or "LIMIT"
-            price, order_type = self._price_leg(req, instr, spec, env, quotes, order_type, is_exit)
+            price, order_type = self._price_leg(req, instr, env, quotes, order_type, is_exit)
             is_super = is_super_instruction(instr) and not is_exit
             if is_super:
                 self._check_super(instr, env, price)
@@ -789,13 +790,12 @@ class DhanExecutionProvider:
     def _price_leg(
         req: BatchOrderRequest,
         instr: OrderLegInstruction,
-        spec: InstrumentSpec,
         env: DhanEnv,
         quotes: dict[str, LegQuoteSchema],
         order_type: str,
         is_exit: bool,
     ) -> tuple[Decimal, str]:
-        tick = spec.tick_size
+        tick = tick_of(instr.contract_id)
 
         def snap(px: float) -> Decimal:
             return Decimal(f"{round_to_tick(max(tick, px), tick):.2f}")

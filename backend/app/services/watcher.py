@@ -18,7 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.calendar import IST, is_trading_day, options_close
-from app.core.contracts import contract_name, parse_contract_id
+from app.core.contracts import build_spot_contract_id, contract_name, parse_contract_id
 from app.core.security import redact_secrets
 from app.db.models import BrokerTradeModel, PriceAlertModel
 from app.providers.dhan_broker import DhanBrokerError
@@ -218,7 +218,7 @@ class Watcher:
         return prices
 
     async def _live_spot(self, symbol: str, now: datetime) -> float | None:
-        tick = self.provider.ticks.get(f"IDX_I:{symbol}:SPOT")
+        tick = self.provider.ticks.get(build_spot_contract_id(symbol))
         fresh = tick is not None and tick.updated_at and now - tick.updated_at < timedelta(minutes=1)
         if tick is not None and fresh and tick.ltp > 0:
             return tick.ltp

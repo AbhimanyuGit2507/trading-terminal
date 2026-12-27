@@ -21,7 +21,15 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.calendar import IST
-from app.core.contracts import build_future_contract_id, build_option_contract_id
+from app.core.contracts import (
+    INDICES,
+    build_future_contract_id,
+    build_option_contract_id,
+    is_index,
+    parse_contract_id,
+    symbol_in_words,
+)
+from app.core.stocks import find_stock
 from app.db.models import BrokerTradeModel, VirtualOrderModel
 from app.providers.dhan_broker import (
     WORKING_STATUSES,
@@ -32,6 +40,7 @@ from app.providers.dhan_broker import (
 from app.services.app_settings import read_setting, write_setting
 from app.services.discipline import Waiting
 from app.services.eod_history import load_index_closes
+from app.services.stock_days import load_share_closes
 from app.services.trades import Fill, Trade, build_trades
 
 logger = logging.getLogger(__name__)
@@ -39,7 +48,7 @@ logger = logging.getLogger(__name__)
 Book = Literal["LIVE", "PAPER"]
 
 _SETTING = "broker_trades"
-_INDICES = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
+_INDICES = INDICES
 _OURS = re.compile(r"(NIFTY|BANKNIFTY|FINNIFTY|SENSEX(?!50))(?![A-Z])")
 _WINDOW_DAYS = 30  # Dhan is asked for a month at a time
 _MAX_PAGES = 200
@@ -100,12 +109,12 @@ def _moment(item: dict[str, Any]) -> datetime | None:
 
 
 def _contract(item: dict[str, Any], resolve: Resolve | None = None) -> str | None:
-    """Our name for an index contract; None for shares, stock options and other indices."""
+    """Our name for a contract; None for shares, other indices and stock options on BSE."""
     segment = item.get("exchangeSegment")
     if segment not in ("NSE_FNO", "BSE_FNO"):
         return None
-    words = str(item.get("customSymbol") or item.get("tradingSymbol") or "").upper()
-    if words.strip() and not _OURS.match(words):
+    words = str(item.get("customSymbol") or item.get("tradingSymbol") or "").upper().strip()
+    if words and not _OURS.match(words) and (segment != "NSE_FNO" or _stock_in(words) is None):
         return None
     named = _from_fields(item, segment, words)
     if named is None and resolve is not None:
@@ -115,10 +124,16 @@ def _contract(item: dict[str, Any], resolve: Resolve | None = None) -> str | Non
     return named
 
 
+def _stock_in(words: str) -> str | None:
+    stock = find_stock(symbol_in_words(words) or "")
+    return stock.symbol if stock is not None else None
+
+
 def _from_fields(item: dict[str, Any], segment: str, words: str) -> str | None:
-    symbol = words.replace("-", " ").split(" ", 1)[0]
+    stock = _stock_in(words) if segment == "NSE_FNO" else None
+    symbol = stock or words.replace("-", " ").split(" ", 1)[0]
     expiry = _day(item.get("drvExpiryDate"))
-    if symbol not in _INDICES or expiry is None:
+    if (stock is None and symbol not in _INDICES) or expiry is None:
         return None
     kind = {"CALL": "CE", "PUT": "PE", "CE": "CE", "PE": "PE"}.get(
         str(item.get("drvOptionType") or "").upper()
@@ -317,8 +332,10 @@ class TradeBook:
         """Every trade in a book, oldest first."""
         fills = await (self._live_fills(session) if book == "LIVE" else self._paper_fills(session))
         closes = await asyncio.to_thread(load_index_closes, self.parquet_dir)
+        shares = {s for f in fills if not is_index(s := parse_contract_id(f.contract_id).symbol)}
+        known = await asyncio.to_thread(load_share_closes, self.parquet_dir, shares)
         return build_trades(
-            fills, {("NIFTY", day): spot for day, spot, _ in closes}, datetime.now(IST)
+            fills, known | {("NIFTY", day): spot for day, spot, _ in closes}, datetime.now(IST)
         )
 
     @staticmethod

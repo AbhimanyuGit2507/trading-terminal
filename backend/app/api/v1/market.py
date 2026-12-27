@@ -12,12 +12,12 @@ from app.providers.base import MarketDataProvider
 from app.quant.mock_chain import compute_chain_analytics
 from app.schemas.domain import (
     ExpiryInfoSchema,
-    IndexSymbol,
     InstrumentSpecSchema,
     OptionChainRowSchema,
     OptionChainSnapshotSchema,
     QuoteBatchRequest,
     QuoteBatchResponse,
+    Symbol,
 )
 
 router = APIRouter(prefix="/market", tags=["market"])
@@ -28,7 +28,7 @@ async def list_instruments(
     as_of: date | None = None,
     provider: MarketDataProvider = Depends(get_market_provider),
 ) -> list[InstrumentSpecSchema]:
-    symbols: tuple[IndexSymbol, ...] = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
+    symbols: tuple[Symbol, ...] = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
     specs = [await provider.get_instrument_spec(sym, as_of) for sym in symbols]
     return [
         InstrumentSpecSchema(
@@ -48,7 +48,7 @@ async def list_instruments(
 
 @router.get("/expiries", response_model=list[ExpiryInfoSchema])
 async def list_expiries(
-    symbol: IndexSymbol = "NIFTY",
+    symbol: Symbol = "NIFTY",
     as_of: datetime | None = None,
     count: int = 8,
     provider: MarketDataProvider = Depends(get_market_provider),
@@ -69,7 +69,7 @@ async def list_expiries(
 
 @router.get("/chain", response_model=OptionChainSnapshotSchema)
 async def get_option_chain(
-    symbol: IndexSymbol = "NIFTY",
+    symbol: Symbol = "NIFTY",
     expiry: date | None = None,
     as_of: datetime | None = None,
     provider: MarketDataProvider = Depends(get_market_provider),

@@ -20,6 +20,7 @@ SEBI_TURNOVER_FEE = 0.000001  # ₹10 per crore
 STAMP_DUTY_OPT_BUY = 0.00003  # 0.003% on buy side
 STAMP_DUTY_FUT_BUY = 0.00002
 GST_RATE = 0.18
+STT_DELIVERY = 0.001  # shares bought or sold for delivery
 
 
 def _stt_rates(on_date: date | None) -> tuple[float, float, float]:
@@ -50,21 +51,25 @@ def estimate_leg_charges(
     orders_count: int = 1,
     on_date: date | None = None,
     settled: bool = False,
+    delivered_at: float = 0.0,
 ) -> ChargesBreakdown:
     """Estimate charges for one side of an F&O leg on a given date.
 
     `settled` means the option was held to expiry: no order is placed, but a holder of an
-    in-the-money option pays STT on its intrinsic value.
+    in-the-money option pays STT on its intrinsic value. A stock contract then turns into shares:
+    `delivered_at` is their price each, on which both sides pay STT as on any delivery.
     """
+    delivery = round(delivered_at * abs(quantity) * STT_DELIVERY, 2) if settled else 0.0
     stt_option, stt_future, stt_exercise = _stt_rates(on_date)
     if settled and option_type != "FUT":
         stt = max(price, 0.0) * abs(quantity) * stt_exercise if side == "SELL" else 0.0
+        stt += delivery
         return ChargesBreakdown(0.0, round(stt, 2), 0.0, 0.0, 0.0, 0.0, round(stt, 2))
     turnover = max(price, 0.0) * abs(quantity)
     brokerage = BROKERAGE_PER_ORDER * orders_count
 
     if option_type == "FUT":
-        stt = turnover * stt_future if side == "SELL" else 0.0
+        stt = (turnover * stt_future if side == "SELL" else 0.0) + delivery
         exch = turnover * EXCHANGE_TXN_FUT
         stamp = turnover * STAMP_DUTY_FUT_BUY if side == "BUY" else 0.0
     else:

@@ -18,11 +18,12 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.calendar import IST, expiry_settlement_datetime, get_instrument_spec, to_ist
+from app.core.calendar import IST, get_instrument_spec, to_ist, trading_ends
 from app.core.config import get_settings
-from app.core.contracts import contract_name, parse_contract_id
+from app.core.contracts import contract_name, is_index, parse_contract_id, symbol_in_words
 from app.core.network import create_dhan_httpx_client
 from app.core.security import redact_secrets
+from app.core.stocks import find_stock
 from app.db.models import LiveOrderModel, RiskConfigModel
 from app.providers.base import MarginProvider, MarketDataProvider
 from app.providers.dhan_broker import (
@@ -45,6 +46,7 @@ from app.schemas.domain import (
     RiskStateResponse,
 )
 from app.services.dhan_auth import DhanTokenManager
+from app.services.stock_rules import why_refused
 
 logger = logging.getLogger(__name__)
 
@@ -84,12 +86,27 @@ def _net_qty(pos: dict[str, Any]) -> int:
 
 def _symbol_guess(trading_symbol: str) -> str | None:
     up = trading_symbol.upper()
+    stock = find_stock(symbol_in_words(up) or "")
+    if stock is not None:
+        return stock.symbol
     return next((s for s in ("BANKNIFTY", "FINNIFTY", "NIFTY", "SENSEX") if up.startswith(s)), None)
 
 
-def _freeze_qty_guess(trading_symbol: str) -> int:
-    symbol = _symbol_guess(trading_symbol)
-    return get_instrument_spec(symbol).freeze_qty if symbol else 600
+def _expiry_of(pos: dict[str, Any]) -> date | None:
+    try:
+        expiry = date.fromisoformat(str(pos.get("drvExpiryDate") or "")[:10])
+    except ValueError:
+        return None
+    return expiry if expiry.year >= 2000 else None
+
+
+def _largest_order(pos: dict[str, Any]) -> int:
+    """The most of this contract that the exchange takes at once, in whole lots."""
+    symbol = _symbol_guess(str(pos.get("tradingSymbol") or ""))
+    if symbol is None:
+        return 600
+    spec = get_instrument_spec(symbol, _expiry_of(pos))
+    return max(1, spec.freeze_qty // spec.lot_size) * spec.lot_size
 
 
 NOT_LOADED = "the saved settings could not be read yet. It is tried again every few seconds."
@@ -108,11 +125,9 @@ async def _safe_rollback(session: AsyncSession) -> None:
 
 def _still_trades(pos: dict[str, Any]) -> bool:
     """False for a contract that has expired. Dhan may list it until the evening, but nobody can close it."""
-    try:
-        expiry = date.fromisoformat(str(pos.get("drvExpiryDate") or "")[:10])
-    except ValueError:
-        return True
-    return expiry.year < 2000 or expiry_settlement_datetime(expiry) > datetime.now(IST)
+    expiry = _expiry_of(pos)
+    symbol = _symbol_guess(str(pos.get("tradingSymbol") or "")) or "NIFTY"
+    return expiry is None or trading_ends(symbol, expiry) > datetime.now(IST)
 
 
 _MODE_NAMES: dict[str, str] = {
@@ -364,6 +379,7 @@ class RiskGuardService:
                 "New trades are stopped by the kill switch. Unlock it to trade again."
             )
         eval_dt = to_ist(req.as_of) if req.as_of is not None else datetime.now(IST)
+        self._check_stock_rules(req, eval_dt)
         for leg in req.legs:
             parsed = parse_contract_id(leg.contract_id)
             spec = get_instrument_spec(parsed.symbol, parsed.expiry or eval_dt.date())
@@ -375,6 +391,12 @@ class RiskGuardService:
                 raise RiskLimitError(
                     f"{contract_name(leg.contract_id)}: {leg.lots} lots is more than your limit of {self.max_lots_per_order} lots per order."
                 )
+
+    @staticmethod
+    def _check_stock_rules(req: BatchOrderRequest, now: datetime) -> None:
+        refusal = why_refused(((leg.contract_id, leg.product_type or req.product_type) for leg in req.legs), now)
+        if refusal is not None:
+            raise RiskLimitError(refusal)
 
     def arm(self, env: Literal["SANDBOX", "LIVE"]) -> None:
         if env == "LIVE":
@@ -411,6 +433,7 @@ class RiskGuardService:
         self.check_entries_allowed(env)
 
         eval_dt = datetime.now(IST)
+        self._check_stock_rules(req, eval_dt)
         total_order_lots = 0
         for leg in req.legs:
             pcid = parse_contract_id(leg.contract_id)
@@ -462,7 +485,7 @@ class RiskGuardService:
                     "checked. Enter a limit price yourself, or wait until prices are back."
                 )
             ltp = float(leg.limit_price) if leg.limit_price is not None else q.ltp
-            iv = (q.iv / 100.0) if (q and q.iv > 0) else 0.14
+            iv = (q.iv / 100.0) if (q and q.iv > 0) else (0.14 if is_index(pcid.symbol) else 0.30)
             exch = pcid.exchange if pcid.exchange in ("NSE_FNO", "BSE_FNO") else spec.exchange
             payoff_legs.append(
                 PayoffLeg(
@@ -476,7 +499,7 @@ class RiskGuardService:
                     lot_size=spec.lot_size,
                     entry_price=ltp,
                     entry_iv=iv,
-                    forward_at_base=chain.forward_price or ref_spot or pcid.strike or ltp,
+                    forward_at_base=chain.forward_price or chain.spot or pcid.strike or ltp,
                     exchange=exch,  # type: ignore[arg-type]
                 )
             )
@@ -862,7 +885,7 @@ class RiskGuardService:
                 and normalize_status(o.get("orderStatus")) in WORKING_STATUSES
             )
             left = abs(net) - covered
-            max_slice = _freeze_qty_guess(str(pos.get("tradingSymbol") or ""))
+            max_slice = _largest_order(pos)
             while left > 0:
                 qty = min(left, max_slice)
                 left -= qty

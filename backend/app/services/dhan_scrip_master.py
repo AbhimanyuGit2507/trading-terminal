@@ -6,10 +6,16 @@ import asyncio
 import csv
 import io
 import logging
+import re
 import time
+from array import array
+from bisect import bisect_left
+from collections import Counter
 from collections.abc import Iterable, Iterator
+from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import date, datetime
-from itertools import islice
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -20,8 +26,10 @@ from app.core.contracts import (
     build_future_contract_id,
     build_option_contract_id,
     build_spot_contract_id,
+    parse_contract_id,
 )
 from app.core.network import create_dhan_httpx_client
+from app.core.stocks import Stock, find_stock, register_listed_stocks
 
 DHAN_SCRIP_MASTER_URL = "https://images.dhan.co/api-data/api-scrip-master.csv"
 
@@ -102,11 +110,122 @@ def _parse_exact_index(trading_sym: str, custom_sym: str) -> str | None:
     return None
 
 
-def _index_lines(lines: Iterable[str]) -> Iterator[str]:
-    """The header and every line that can name one of our indices: about one in twenty."""
+_TERM = re.compile(r"-[A-Z][a-z]{2}\d{4}(?:-|$)")  # RELIANCE-Dec2026-1200-CE
+_FEWEST_STOCKS = 100  # NSE lists over 200; fewer means that the list was cut short
+
+
+@dataclass(slots=True)
+class StockContracts:
+    """One stock's options of one expiry. Tens of thousands exist, so they are kept as plain numbers."""
+
+    strikes: array[float] = field(default_factory=lambda: array("d"))
+    calls: array[int] = field(default_factory=lambda: array("Q"))  # Dhan's id of each strike, 0 if none
+    puts: array[int] = field(default_factory=lambda: array("Q"))
+    future: int = 0
+
+    def id_of(self, strike: float, kind: str) -> int:
+        at = bisect_left(self.strikes, strike)
+        if at == len(self.strikes) or self.strikes[at] != strike:
+            return 0
+        return (self.calls if kind == "CE" else self.puts)[at]
+
+
+class StockListing:
+    """Reads the stock lines of Dhan's list while the index lines are read by someone else."""
+
+    def __init__(self) -> None:
+        self.stocks: dict[str, Stock] = {}
+        self.contracts: dict[str, dict[date, StockContracts]] = {}
+        self._shares: dict[str, tuple[str, str]] = {}  # symbol -> (Dhan's id, company name)
+        self._found: dict[tuple[str, str], dict[float, list[int]]] = {}
+        self._futures: dict[tuple[str, str], tuple[int, float]] = {}
+        self._terms: dict[tuple[str, str], tuple[int, float]] = {}  # (lot, tick)
+        self._at: dict[str, int] = {}
+
+    def header(self, line: str) -> None:
+        self._at = {name: i for i, name in enumerate(line.strip().split(","))}
+
+    def offer(self, line: str) -> None:
+        """Take in a line if it is about a share on NSE or its contracts."""
+        if not line.startswith("NSE,") or self._at.get("SEM_EXM_EXCH_ID") != 0:
+            return
+        cells = next(csv.reader([line])) if '"' in line else line.rstrip("\r\n").split(",")
+        if len(cells) < len(self._at):
+            return
+
+        def cell(name: str) -> str:
+            at = self._at.get(name)
+            return cells[at].strip() if at is not None else ""
+
+        kind, symbol, number = cell("SEM_INSTRUMENT_NAME"), cell("SEM_TRADING_SYMBOL"), cell("SEM_SMST_SECURITY_ID")
+        if not number.isdigit():
+            return
+        if kind == "EQUITY":
+            if cell("SEM_SERIES") == "EQ":
+                self._shares[symbol] = (number, cell("SEM_CUSTOM_SYMBOL") or symbol)
+            return
+        named = _TERM.search(symbol)
+        if kind not in ("OPTSTK", "FUTSTK") or named is None:
+            return
+        key = (symbol[: named.start()], cell("SEM_EXPIRY_DATE")[:10])
+        try:
+            tick = float(cell("SEM_TICK_SIZE") or 5) / 100
+            if kind == "FUTSTK":
+                self._futures[key] = (int(number), tick)
+                return
+            strike, lot = float(cell("SEM_STRIKE_PRICE")), int(float(cell("SEM_LOT_UNITS")))
+        except ValueError:
+            return
+        side = {"CE": 0, "PE": 1}.get(cell("SEM_OPTION_TYPE"))
+        if side is None or lot <= 0 or strike <= 0:
+            return
+        self._terms[key] = (lot, tick)
+        self._found.setdefault(key, {}).setdefault(strike, [0, 0])[side] = int(number)
+
+    def finish(self) -> None:
+        """Turn what was found into the compact form. The working copy is dropped as it is used up."""
+        while self._found:
+            key, by_strike = self._found.popitem()
+            symbol, day = key
+            share = self._shares.get(symbol)
+            try:
+                expiry = date.fromisoformat(day)
+            except ValueError:
+                continue
+            if share is None:
+                continue
+            (lot, tick), (future, future_tick) = self._terms[key], self._futures.get(key, (0, 0.05))
+            strikes = sorted(by_strike)
+            self.contracts.setdefault(symbol, {})[expiry] = StockContracts(
+                strikes=array("d", strikes),
+                calls=array("Q", (by_strike[k][0] for k in strikes)),
+                puts=array("Q", (by_strike[k][1] for k in strikes)),
+                future=future,
+            )
+            stock = self.stocks.setdefault(
+                symbol, Stock(symbol, share[1], "", share[0], tick, future_tick, freeze_qty=0)
+            )
+            stock.lots[expiry] = lot
+        for symbol, stock in self.stocks.items():
+            nearest = self.contracts[symbol][min(self.contracts[symbol])].strikes
+            gaps = Counter(round(b - a, 2) for a, b in pairwise(nearest))
+            stock.strike_step = min(gaps, key=lambda g: (-gaps[g], g)) if gaps else 0.0
+
+
+def _wanted_lines(lines: Iterable[str], stocks: StockListing) -> Iterator[str]:
+    """The header and every line that can name one of our indices: about one in twenty.
+
+    The stock lines go to `stocks` on the way, so that the long file is read only once.
+    """
     rows = iter(lines)
-    yield from islice(rows, 1)
+    for head in rows:
+        stocks.header(head)
+        yield head
+        break
     for line in rows:
+        if "STK," in line or ",EQUITY," in line:
+            stocks.offer(line)
+            continue
         upper = line.upper()
         if "NIFTY" in upper or "SENSEX" in upper or "VIX" in upper:
             yield line
@@ -114,6 +233,8 @@ def _index_lines(lines: Iterable[str]) -> Iterator[str]:
 
 class DhanScripMaster:
     """Bidirectional O(1) lookup between canonical ContractId and Dhan (ExchangeSegment, SecurityId)."""
+
+    fewest_stocks = _FEWEST_STOCKS
 
     def __init__(self, cache_path: str | Path) -> None:
         self.cache_path = Path(cache_path)
@@ -123,6 +244,8 @@ class DhanScripMaster:
         }
         self.loaded_at: datetime | None = None
         self.listed_lots: dict[str, dict[date, int]] = {}
+        self._future_ticks: dict[str, float] = {}
+        self._stocks: dict[str, dict[date, StockContracts]] = {}
         self._load_lock = asyncio.Lock()
         self._try_again_at = 0.0
 
@@ -147,6 +270,7 @@ class DhanScripMaster:
         }
 
         lots: dict[str, dict[date, int]] = {}
+        future_ticks: dict[str, float] = {}
         reader = csv.DictReader(lines)
         count = 0
         for row in reader:
@@ -194,6 +318,9 @@ class DhanScripMaster:
             exch_seg = "NSE_FNO" if norm_seg == "NSE_FNO" else "BSE_FNO"
             if instr == "FUTIDX":
                 cid = build_future_contract_id(exch_seg, underlying, exp_date)  # type: ignore[arg-type]
+                with suppress(ValueError):
+                    if (tick := float(row.get("SEM_TICK_SIZE") or 0) / 100) > 0:
+                        future_ticks[underlying] = tick
             else:
                 if opt_raw not in ("CE", "PE"):
                     continue
@@ -223,6 +350,7 @@ class DhanScripMaster:
         self.contract_to_dhan = c2d
         self.dhan_to_contract = d2c
         self.listed_lots = lots
+        self._future_ticks = future_ticks
         self.loaded_at = datetime.now(IST)
         return count
 
@@ -230,21 +358,30 @@ class DhanScripMaster:
         return self.load_from_csv_iter(io.StringIO(csv_text))
 
     def _load_from_file_sync(self) -> int:
+        stocks = StockListing()
         with self.cache_path.open("r", encoding="utf-8", errors="ignore") as fh:
-            count = self.load_from_csv_iter(_index_lines(fh))
+            count = self.load_from_csv_iter(_wanted_lines(fh, stocks))
         self.loaded_at = datetime.fromtimestamp(self.cache_path.stat().st_mtime, tz=IST)
-        file_day = self.loaded_at.date()
-        # Only a full download is authoritative; ignore truncated or partial files.
-        if len(self.listed_lots) == len(_SUPPORTED_UNDERLYINGS):
-            register_listed_contracts(self.listed_lots, file_day)
+        self._publish(stocks, self.loaded_at.date())
         return count
 
+    def _publish(self, stocks: StockListing, day: date) -> None:
+        """Tell the rest of the app. Only a full download is authoritative, never a cut-off file."""
+        stocks.finish()
+        lots = dict(self.listed_lots) if len(self.listed_lots) == len(_SUPPORTED_UNDERLYINGS) else {}
+        if len(stocks.stocks) >= self.fewest_stocks:
+            self._stocks = stocks.contracts
+            register_listed_stocks(stocks.stocks)
+            lots |= {symbol: stock.lots for symbol, stock in stocks.stocks.items()}
+        if lots:
+            register_listed_contracts(lots, day, self._future_ticks)
+
     def _take_download(self, tmp_path: Path) -> int:
+        stocks = StockListing()
         with tmp_path.open("r", encoding="utf-8", errors="ignore") as fh:
-            self.load_from_csv_iter(_index_lines(fh), keep_if_worse=True)
+            self.load_from_csv_iter(_wanted_lines(fh, stocks), keep_if_worse=True)
         tmp_path.replace(self.cache_path)
-        if len(self.listed_lots) == len(_SUPPORTED_UNDERLYINGS):  # only a full list is authoritative
-            register_listed_contracts(self.listed_lots, datetime.now(IST).date())
+        self._publish(stocks, datetime.now(IST).date())
         return len(self.contract_to_dhan)
 
     async def ensure_loaded(
@@ -297,7 +434,29 @@ class DhanScripMaster:
                 return len(self.contract_to_dhan)
 
     def to_dhan(self, contract_id: str) -> tuple[str, str] | None:
-        return self.contract_to_dhan.get(contract_id)
+        known = self.contract_to_dhan.get(contract_id)
+        if known is None and (known := self._stock_to_dhan(contract_id)) is not None:
+            self.learn(contract_id, *known)  # the price feed names contracts by number only
+        return known
+
+    def _stock_to_dhan(self, contract_id: str) -> tuple[str, str] | None:
+        try:
+            contract = parse_contract_id(contract_id)
+        except ValueError:
+            return None
+        if contract.kind == "SPOT":
+            stock = find_stock(contract.symbol)
+            return ("NSE_EQ", stock.security_id) if stock is not None else None
+        listed = self._stocks.get(contract.symbol, {}).get(contract.expiry)  # type: ignore[arg-type]
+        if listed is None or contract.exchange != "NSE_FNO":
+            return None
+        number = listed.future if contract.kind == "FUT" else listed.id_of(contract.strike or 0.0, contract.kind)
+        return ("NSE_FNO", str(number)) if number else None
+
+    def strikes(self, symbol: str, expiry: date) -> list[float]:
+        """Every strike the exchange lists for a stock. Their gaps differ within one expiry."""
+        listed = self._stocks.get(symbol, {}).get(expiry)
+        return list(listed.strikes) if listed is not None else []
 
     def to_contract(self, exchange_segment: str | int, security_id: str | int) -> str | None:
         seg = (
@@ -305,4 +464,21 @@ class DhanScripMaster:
             if isinstance(exchange_segment, int)
             else str(exchange_segment)
         )
-        return self.dhan_to_contract.get((seg, str(security_id)))
+        known = self.dhan_to_contract.get((seg, str(security_id)))
+        if known is None and seg == "NSE_FNO" and (known := self._stock_contract(str(security_id))) is not None:
+            self.learn(known, seg, str(security_id))
+        return known
+
+    def _stock_contract(self, security_id: str) -> str | None:
+        if not security_id.isdigit():
+            return None
+        number = int(security_id)
+        for symbol, expiries in self._stocks.items():
+            for expiry, listed in expiries.items():
+                if number and number == listed.future:
+                    return build_future_contract_id("NSE_FNO", symbol, expiry)
+                for kind, numbers in (("CE", listed.calls), ("PE", listed.puts)):
+                    if number and number in numbers:
+                        strike = listed.strikes[numbers.index(number)]
+                        return build_option_contract_id("NSE_FNO", symbol, expiry, strike, kind)  # type: ignore[arg-type]
+        return None

@@ -29,6 +29,7 @@ from app.core.calendar import (
     to_ist,
 )
 from app.core.config import get_settings
+from app.core.contracts import is_index
 from app.db.session import AsyncSessionLocal, get_db_session
 from app.providers.base import MarketDataProvider
 from app.providers.dhan_ws import DhanLiveMarketProvider
@@ -41,7 +42,6 @@ from app.schemas.domain import (
     ExpiryInfoSchema,
     HistoryIngestRequest,
     HistoryIngestResponse,
-    IndexSymbol,
     IngestJobStatusResponse,
     LegQuoteSchema,
     OptionChainRowSchema,
@@ -54,11 +54,13 @@ from app.schemas.domain import (
     SimulatorStepResponse,
     SimulatorStepSize,
     StrategyLegSchema,
+    Symbol,
 )
 from app.services.dhan_auth import DhanTokenManager
 from app.services.eod_history import load_index_closes
 from app.services.historical_ingestor import DhanRollingOptionIngestor
 from app.services.parquet_persistence import save_parquet_dir_to_db
+from app.services.stock_days import load_share_closes
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/simulator", tags=["simulator"])
@@ -192,16 +194,18 @@ def _replay_fallback(provider: MarketDataProvider) -> MarketDataProvider:
 
 
 def _expiry_close(hist_provider: ParquetHistoricalProvider, symbol: str, day: date) -> float:
-    """The index level an expiry settles at: recorded minutes first, then NSE's daily close."""
+    """The price an expiry settles at: recorded minutes first, then NSE's daily close."""
     close = hist_provider.index_close(symbol, day)
     if close is None and symbol == "NIFTY":
         close = next((spot for d, spot, _ in load_index_closes(hist_provider.parquet_dir) if d == day), None)
+    if close is None and not is_index(symbol):
+        close = load_share_closes(hist_provider.parquet_dir, {symbol}).get((symbol, day))
     return float(close or 0.0)
 
 
 async def _settle_expired_legs(
     session: AsyncSession,
-    symbol: IndexSymbol,
+    symbol: Symbol,
     new_ist: datetime,
     open_legs: list[StrategyLegSchema],
     hist_provider: ParquetHistoricalProvider,
@@ -297,7 +301,7 @@ async def _settle_expired_legs(
 
 
 async def _load_snapshot_and_quotes(
-    symbol: IndexSymbol,
+    symbol: Symbol,
     target_ist: datetime,
     chain_expiry: date | None,
     active_contracts: list[str],
@@ -386,7 +390,7 @@ async def _load_snapshot_and_quotes(
 
 @router.get("/available-dates", response_model=AvailableDatesResponse)
 async def get_available_dates(
-    symbol: IndexSymbol = "NIFTY",
+    symbol: Symbol = "NIFTY",
     hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
 ) -> AvailableDatesResponse:
     dates = await asyncio.to_thread(hist_provider.get_available_dates, symbol)
@@ -618,7 +622,7 @@ async def ingest_dhan_history(
 
 
 async def _snapshot_ingest_status(hist_provider: ParquetHistoricalProvider) -> IngestJobStatusResponse:
-    sym: IndexSymbol = _ingest_job["symbol"]  # type: ignore[assignment]
+    sym: Symbol = _ingest_job["symbol"]  # type: ignore[assignment]
     return IngestJobStatusResponse(
         job_id=_ingest_job["job_id"],  # type: ignore[arg-type]
         status=_ingest_job["status"],  # type: ignore[arg-type]

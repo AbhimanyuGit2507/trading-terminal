@@ -27,6 +27,8 @@ from app.api.deps import (
     get_notifier,
     get_paper_engine,
     get_risk_guard,
+    get_scrip_master,
+    get_stock_data,
     get_strategy_runner,
     get_token_manager,
     get_watcher,
@@ -46,13 +48,14 @@ from app.api.v1 import (
     orders,
     risk,
     simulator,
+    stocks,
     strategies,
     strategy_rules,
     system,
 )
 from app.api.ws import router as ws_router
 from app.core.bad_input import BAD_INPUT, is_bad_input
-from app.core.calendar import shift_to_previous_trading_day
+from app.core.calendar import UnknownSymbolError, shift_to_previous_trading_day
 from app.core.config import get_settings
 from app.core.logging_config import configure_logging
 from app.core.security import (
@@ -271,6 +274,29 @@ async def _nse_daily_prices_loop() -> None:
         await asyncio.sleep(1200.0)
 
 
+async def _stock_data_loop() -> None:
+    """Dhan's list of stock contracts, NSE's ban list and NSE's daily stock figures."""
+    data, scrip = get_stock_data(), get_scrip_master()
+    restored = False
+    while True:
+        for step in (
+            data.restore if not restored else None,
+            scrip.ensure_loaded,
+            lambda: data.refresh_rules(datetime.now(IST)),
+            lambda: data.keep_current(datetime.now(IST)),
+        ):
+            if step is None:
+                continue
+            try:
+                await step()
+                restored = restored or step == data.restore
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - this loop must keep running, and one source is not the other
+                logger.warning("Stock data check failed: %s", redact_secrets(str(exc)) or type(exc).__name__)
+        await asyncio.sleep(1200.0 if restored else 30.0)
+
+
 async def _load_state() -> bool:
     """The Dhan login, the user's limits and the market hours."""
     try:
@@ -339,6 +365,9 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             async with AsyncSessionLocal() as session:
                 await restore_parquet_from_db(session, settings.parquet_data_dir)
 
+        # Only now: what is stored must be back before anything looks for missing days.
+        automation_tasks.append(asyncio.create_task(_stock_data_loop()))
+
         async def _startup_sync_and_catchup() -> None:
             # Readers skip calculated prices anyway, so clearing them must not hold up the first page.
             with contextlib.suppress(OSError, SQLAlchemyError):
@@ -402,6 +431,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     await asyncio.gather(*automation_tasks, return_exceptions=True)
     if automation_tasks:
         await get_eod_history().stop()
+        await get_stock_data().stop()
         await simulator.stop_ingest_job()
     await market_provider.stop()
     if get_db_session not in app_instance.dependency_overrides:
@@ -475,6 +505,8 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
         response: Response = await call_next(request)
     except Exception as exc:
         elapsed_ms = (time.perf_counter() - start) * 1000.0
+        if isinstance(exc, UnknownSymbolError):
+            return JSONResponse(status_code=404, content={"detail": str(exc)}, headers={"X-Request-ID": req_id})
         if is_bad_input(exc):
             access_logger.warning("req=%s %s %s -> 422 (%s)", req_id, request.method, path, exc.__class__.__name__)
             return JSONResponse(status_code=422, content={"detail": BAD_INPUT}, headers={"X-Request-ID": req_id})
@@ -548,6 +580,7 @@ async def health(request: Request) -> dict[str, str | bool]:
 
 
 app.include_router(market.router, prefix=settings.api_v1_prefix)
+app.include_router(stocks.router, prefix=settings.api_v1_prefix)
 app.include_router(alerts.router, prefix=settings.api_v1_prefix)
 app.include_router(journal.router, prefix=settings.api_v1_prefix)
 app.include_router(analytics.router, prefix=settings.api_v1_prefix)

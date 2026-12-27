@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from app.core.contracts import ExchangeSegment, build_future_contract_id
+from app.core.contracts import (
+    ExchangeSegment,
+    build_future_contract_id,
+    is_index,
+    parse_contract_id,
+)
+from app.core.stocks import Stock, find_stock
 
 IST = ZoneInfo("Asia/Kolkata")
 MARKET_OPEN_IST = time(9, 15)
@@ -21,12 +28,16 @@ SECONDS_PER_CALENDAR_YEAR = 365.0 * 86400.0
 IndexSymbol = Literal["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"]
 
 
+class UnknownSymbolError(ValueError):
+    """Neither one of the indices nor a stock with options."""
+
+
 @dataclass(frozen=True, slots=True)
 class InstrumentSpec:
-    symbol: IndexSymbol
+    symbol: str
     exchange: ExchangeSegment
     lot_size: int
-    strike_step: int
+    strike_step: float
     tick_size: float
     freeze_qty: int
     has_weekly: bool
@@ -115,9 +126,16 @@ _LISTED: dict[str, dict[date, int]] = {}
 _LISTED_ON: date | None = None
 
 
-def register_listed_contracts(listed: dict[str, dict[date, int]], loaded_on: date) -> None:
-    """Use the broker's own instrument list for live expiries and lot sizes."""
+# The price step of index futures is coarser than that of index options. Kept current by the scrip master.
+_FUTURE_TICKS: dict[str, float] = {"NIFTY": 0.1, "BANKNIFTY": 0.2, "FINNIFTY": 0.1, "SENSEX": 0.05}
+
+
+def register_listed_contracts(
+    listed: dict[str, dict[date, int]], loaded_on: date, future_ticks: Mapping[str, float] | None = None
+) -> None:
+    """Use the broker's own instrument list for live expiries, lot sizes and the price step of futures."""
     global _LISTED, _LISTED_ON
+    _FUTURE_TICKS.update(future_ticks or {})
     _LISTED = {sym: dict(rows) for sym, rows in listed.items() if rows}
     _LISTED_ON = loaded_on
 
@@ -144,13 +162,16 @@ def shift_to_previous_trading_day(d: date) -> date:
 def get_instrument_spec(symbol: str, as_of: date | datetime | None = None) -> InstrumentSpec:
     """Contract terms for the given expiry date (or for contracts expiring around a trade date)."""
     sym = symbol.upper()
-    if sym not in _SPEC_HISTORY:
-        raise ValueError(f"Unsupported F&O index symbol: {symbol}")
+    stock = None if sym in _SPEC_HISTORY else find_stock(sym)
+    if sym not in _SPEC_HISTORY and stock is None:
+        raise UnknownSymbolError(f"{symbol} is not an index or a stock with options here.")
     on_date = (
         datetime.now(IST).date()
         if as_of is None
         else (to_ist(as_of).date() if isinstance(as_of, datetime) else as_of)
     )
+    if stock is not None:
+        return _stock_spec(stock, on_date)
     history = _SPEC_HISTORY[sym]  # type: ignore[index]
     selected = history[0]
     for entry in history:
@@ -159,6 +180,22 @@ def get_instrument_spec(symbol: str, as_of: date | datetime | None = None) -> In
         selected = entry
     lot = _LISTED.get(sym, {}).get(on_date) or _LOT_EXCEPTIONS.get((sym, on_date))
     return replace(selected, lot_size=lot) if lot and lot != selected.lot_size else selected
+
+
+def _stock_spec(stock: Stock, expiry: date) -> InstrumentSpec:
+    weekday = get_instrument_spec("NIFTY", expiry).monthly_weekday  # stocks expire with NIFTY's monthly
+    return InstrumentSpec(
+        symbol=stock.symbol,
+        exchange="NSE_FNO",
+        lot_size=stock.lot_for(expiry),
+        strike_step=stock.strike_step,
+        tick_size=stock.tick_size,
+        freeze_qty=stock.freeze_for(expiry),
+        has_weekly=False,
+        expiry_weekday=weekday,
+        effective_from=min(stock.lots, default=expiry),
+        monthly_weekday=weekday,
+    )
 
 
 def _monthly_expiry(symbol: str, year: int, month: int) -> date:
@@ -191,10 +228,11 @@ def _calendar_expiries(symbol: str, today: date, count: int) -> dict[date, bool]
     return out
 
 
-def has_expired(expiry: date, at: datetime) -> bool:
+def has_expired(expiry: date, at: datetime, symbol: str = "NIFTY") -> bool:
     """Whether contracts of this expiry have stopped trading at the given moment."""
     now_ist = to_ist(at)
-    return expiry < now_ist.date() or (expiry == now_ist.date() and now_ist.time() > MARKET_CLOSE_IST)
+    close = contract_close(expiry, expiry, symbol)
+    return expiry < now_ist.date() or (expiry == now_ist.date() and now_ist.time() > close)
 
 
 def _listed_expiries(symbol: str, today: date) -> dict[date, bool]:
@@ -219,7 +257,7 @@ def get_expiries(
     today = now_ist.date()
     sym = symbol.upper()
     candidates = _listed_expiries(sym, today) or _calendar_expiries(sym, today, count)
-    live = sorted((d, monthly) for d, monthly in candidates.items() if not has_expired(d, now_ist))
+    live = sorted((d, monthly) for d, monthly in candidates.items() if not has_expired(d, now_ist, sym))
 
     result: list[ExpiryInfo] = []
     for exp_date, is_monthly in live[:count]:
@@ -247,21 +285,30 @@ def options_close(day: date) -> time:
     return next((close for since, close in _LONGER_SESSIONS if day >= since), MARKET_CLOSE_IST)
 
 
-def contract_close(expiry: date, day: date) -> time:
-    """When a contract with this expiry stops trading on this day."""
-    return MARKET_CLOSE_IST if expiry == day else options_close(day)
+def contract_close(expiry: date, day: date, symbol: str = "NIFTY") -> time:
+    """When a contract with this expiry stops trading on this day.
+
+    An index contract ends early on its last day. A stock's trades on like on any other day.
+    """
+    return MARKET_CLOSE_IST if expiry == day and is_index(symbol) else options_close(day)
 
 
-def last_bar(day: date, expiry: date | None = None) -> datetime:
+def trading_ends(symbol: str, expiry: date) -> datetime:
+    """The last moment a contract can be bought or sold."""
+    return datetime.combine(expiry, contract_close(expiry, expiry, symbol), tzinfo=IST)
+
+
+def last_bar(day: date, expiry: date | None = None, symbol: str = "NIFTY") -> datetime:
     """The start of the day's last one-minute bar, as naive IST like the stored prices.
 
     With an expiry: that contract's own last bar.
     """
-    close = options_close(day) if expiry is None else contract_close(expiry, day)
+    close = options_close(day) if expiry is None else contract_close(expiry, day, symbol)
     return datetime.combine(day, close) - timedelta(minutes=1)
 
 
 def expiry_settlement_datetime(expiry_date: date) -> datetime:
+    """When the price that settles an expiry is final. Stocks settle on the same half hour as indices."""
     return datetime.combine(expiry_date, MARKET_CLOSE_IST, tzinfo=IST)
 
 
@@ -275,7 +322,18 @@ def time_to_expiry_years(eval_dt: datetime, expiry_date: date) -> float:
     return delta_sec / SECONDS_PER_CALENDAR_YEAR
 
 
-def round_to_tick(price: float, tick_size: float = 0.05, min_price: float = 0.05) -> float:
+def tick_of(contract_id: str) -> float:
+    """The price step the exchange accepts for this contract."""
+    contract = parse_contract_id(contract_id)
+    stock = find_stock(contract.symbol)
+    if contract.kind == "FUT":
+        return stock.future_tick if stock is not None else _FUTURE_TICKS.get(contract.symbol, 0.05)
+    return stock.tick_size if stock is not None else 0.05
+
+
+def round_to_tick(price: float, tick_size: float = 0.05) -> float:
+    """The nearest price the exchange accepts, never below one tick."""
+    min_price = tick_size
     if price <= min_price:
         return min_price
     ticks = Decimal(str(price)) / Decimal(str(tick_size))

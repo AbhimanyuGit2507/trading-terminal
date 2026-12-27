@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.calendar import IST, get_instrument_spec, round_to_tick, to_ist
+from app.core.calendar import IST, get_instrument_spec, round_to_tick, tick_of, to_ist
 from app.core.config import get_settings
 from app.core.contracts import contract_name, parse_contract_id
 from app.db.models import VirtualOrderModel
@@ -120,7 +120,7 @@ class VirtualSimulatorBroker:
             if req.action == "SETTLED_AT_EXPIRY" and raw_px <= 0.0:
                 snapped_px = Decimal("0.00")
             else:
-                snapped_px = Decimal(f"{round_to_tick(raw_px, spec.tick_size):.2f}")
+                snapped_px = Decimal(f"{round_to_tick(raw_px, tick_of(instr.contract_id)):.2f}")
             total_realized_delta += _compute_realized_delta(
                 req.action, instr.side, total_qty, snapped_px, instr.entry_price
             )

@@ -19,7 +19,7 @@ from app.core.security import (
     verify_terminal_key,
 )
 from app.providers.base import MarketDataProvider
-from app.schemas.domain import IndexSymbol, WsSubscribeMessage, WsTickFrameSchema
+from app.schemas.domain import Symbol, WsSubscribeMessage, WsTickFrameSchema
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["ws"])
@@ -83,7 +83,7 @@ async def websocket_stream(
     sub_wake_event = asyncio.Event()
 
     async def _push_once() -> None:
-        sym: IndexSymbol = state["symbol"]  # type: ignore[assignment]
+        sym: Symbol = state["symbol"]  # type: ignore[assignment]
         exp: date | None = state["chain_expiry"]  # type: ignore[assignment]
         contracts: list[str] = list(state["active_contracts"])  # type: ignore[arg-type]
         frame = await provider.build_tick_frame(

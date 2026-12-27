@@ -8,6 +8,7 @@ from datetime import datetime
 import numpy as np
 
 from app.core.calendar import time_to_expiry_years
+from app.core.contracts import is_index
 from app.quant.black76 import greeks_black76_vectorized
 from app.quant.payoff import PayoffLeg
 
@@ -19,6 +20,12 @@ class MarginBreakdown:
     total_margin: float
     hedge_benefit: float
     margin_source: str = "estimated_stress"
+
+
+def _level(legs: list[PayoffLeg]) -> float:
+    """What the underlying of these legs trades at, as far as they tell."""
+    known = next((leg.forward_at_base for leg in legs if leg.forward_at_base), None)
+    return known or next((leg.strike or leg.entry_price for leg in legs), 0.0)
 
 
 def estimate_portfolio_margin(
@@ -36,7 +43,25 @@ def estimate_portfolio_margin(
     if not active:
         return MarginBreakdown(0.0, 0.0, 0.0, 0.0)
 
-    spot_shocks = np.linspace(spot * 0.85, spot * 1.15, 17, dtype=np.float64)
+    symbols = list(dict.fromkeys(leg.symbol for leg in active))
+    if len(symbols) > 1:
+        # Exchanges give no credit between different stocks or indices.
+        parts = [
+            estimate_portfolio_margin(
+                group, spot if s == symbols[0] else _level(group), as_of, r
+            )
+            for s in symbols
+            if (group := [leg for leg in active if leg.symbol == s])
+        ]
+        return MarginBreakdown(
+            span_proxy=round(sum(p.span_proxy for p in parts), 2),
+            exposure_proxy=round(sum(p.exposure_proxy for p in parts), 2),
+            total_margin=round(sum(p.total_margin for p in parts), 2),
+            hedge_benefit=round(sum(p.hedge_benefit for p in parts), 2),
+        )
+
+    shock, exposure_rate = (0.15, 0.02) if is_index(symbols[0]) else (0.20, 0.035)
+    spot_shocks = np.linspace(spot * (1 - shock), spot * (1 + shock), 17, dtype=np.float64)
     iv_multipliers = (0.85, 1.0, 1.25)
 
     # Compute unhedged standalone short margin to measure hedge_benefit
@@ -86,9 +111,9 @@ def estimate_portfolio_margin(
     )
     span_proxy = max(worst_loss, long_debit)
 
-    # Exposure margin (~2% on unhedged short/futures notional, reduced up to 60% by long option hedges)
+    # Exposure margin (2% for an index, 3.5% for a stock, on unhedged short/futures notional, reduced up to 60% by long option hedges)
     hedge_ratio = min(0.60, (long_hedge_notional / net_short_notional) * 0.60) if net_short_notional > 0 else 0.0
-    exposure_proxy = net_short_notional * 0.02 * (1.0 - hedge_ratio)
+    exposure_proxy = net_short_notional * exposure_rate * (1.0 - hedge_ratio)
 
     total_margin = round(span_proxy + exposure_proxy, 2)
     hedge_benefit = round(max(0.0, standalone_short_margin - total_margin), 2)

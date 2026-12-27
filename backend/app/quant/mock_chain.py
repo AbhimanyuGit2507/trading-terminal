@@ -67,7 +67,7 @@ class MockChainData:
     india_vix: float
     atm_strike: float
     lot_size: int
-    strike_step: int
+    strike_step: float
     futures_contract_id: str
     rows: list[MockOptionRow]
     day_open: float = 0.0

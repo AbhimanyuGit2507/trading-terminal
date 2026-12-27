@@ -10,7 +10,8 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 
-IndexSymbol = Literal["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"]
+# An index, or a stock as NSE writes it (M&M, BAJAJ-AUTO, 360ONE).
+Symbol = Annotated[str, Field(pattern=r"^[A-Z0-9&-]{1,20}$")]
 ExchangeSegment = Literal["NSE_FNO", "BSE_FNO"]
 OptionSide = Literal["BUY", "SELL"]
 LegOptionType = Literal["CE", "PE", "FUT"]
@@ -66,10 +67,10 @@ SimulatorStepSize = Literal[
 
 
 class InstrumentSpecSchema(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     exchange: ExchangeSegment
     lot_size: int
-    strike_step: int
+    strike_step: float
     tick_size: float
     freeze_qty: int
     has_weekly: bool
@@ -145,7 +146,7 @@ class OptionChainRowSchema(BaseModel):
 
 
 class OptionChainSnapshotSchema(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     exchange: ExchangeSegment
     expiry: date
     as_of: datetime
@@ -155,7 +156,7 @@ class OptionChainSnapshotSchema(BaseModel):
     india_vix: float
     atm_strike: float
     lot_size: int
-    strike_step: int
+    strike_step: float
     futures_contract_id: str
     feed_status: FeedStatus = "DISCONNECTED"
     day_open: float = 0.0
@@ -178,7 +179,7 @@ class OptionChainSnapshotSchema(BaseModel):
 class StrategyLegSchema(BaseModel):
     leg_id: str
     contract_id: str
-    symbol: IndexSymbol
+    symbol: Symbol
     exchange: ExchangeSegment = "NSE_FNO"
     expiry: date
     strike: float | None = None
@@ -205,7 +206,7 @@ class StrategyLegSchema(BaseModel):
 class ClosedLegRecordSchema(BaseModel):
     leg_id: str
     contract_id: str
-    symbol: IndexSymbol
+    symbol: Symbol
     expiry: date
     strike: float | None = None
     option_type: LegOptionType
@@ -227,7 +228,7 @@ class WhatIfParamsSchema(BaseModel):
 
 
 class PayoffEvaluateRequest(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     spot: float
     as_of: datetime
     legs: list[StrategyLegSchema]
@@ -382,7 +383,7 @@ class OrderAuditLogSchema(BaseModel):
 
 class StrategyCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    symbol: IndexSymbol
+    symbol: Symbol
     mode: Literal["builder", "simulator", "paper", "live"] = "builder"
     legs: list[StrategyLegSchema] = Field(default_factory=list)
     closed_legs: list[ClosedLegRecordSchema] = Field(default_factory=list)
@@ -393,7 +394,7 @@ class StrategyCreateRequest(BaseModel):
 
 class StrategyUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    symbol: IndexSymbol | None = None
+    symbol: Symbol | None = None
     mode: Literal["builder", "simulator", "paper", "live"] | None = None
     legs: list[StrategyLegSchema] | None = None
     closed_legs: list[ClosedLegRecordSchema] | None = None
@@ -405,7 +406,7 @@ class StrategyUpdateRequest(BaseModel):
 class StrategyResponse(BaseModel):
     id: UUID
     name: str
-    symbol: IndexSymbol
+    symbol: Symbol
     mode: str
     legs: list[StrategyLegSchema]
     closed_legs: list[ClosedLegRecordSchema]
@@ -419,7 +420,7 @@ class StrategyResponse(BaseModel):
 class SettledLegEventSchema(BaseModel):
     leg_id: str
     contract_id: str
-    symbol: IndexSymbol
+    symbol: Symbol
     expiry: date
     strike: float | None = None
     option_type: LegOptionType
@@ -435,7 +436,7 @@ class SettledLegEventSchema(BaseModel):
 
 # "mock_fallback" only appears with the generated test prices of MARKET_DATA_SOURCE=mock.
 class AvailableDatesResponse(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     dates: list[date]
     expiry_dates: list[date]
     min_date: date | None = None
@@ -444,7 +445,7 @@ class AvailableDatesResponse(BaseModel):
 
 
 class SimulatorJumpRequest(BaseModel):
-    symbol: IndexSymbol = "NIFTY"
+    symbol: Symbol = "NIFTY"
     target_dt: datetime
     chain_expiry: date | None = None
     active_contracts: list[str] = Field(default_factory=list)
@@ -452,7 +453,7 @@ class SimulatorJumpRequest(BaseModel):
 
 
 class SimulatorStepRequest(BaseModel):
-    symbol: IndexSymbol = "NIFTY"
+    symbol: Symbol = "NIFTY"
     current_as_of: datetime
     step: SimulatorStepSize
     chain_expiry: date | None = None
@@ -462,7 +463,7 @@ class SimulatorStepRequest(BaseModel):
 
 
 class SimulatorStepResponse(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     previous_as_of: datetime
     new_as_of: datetime
     data_source: Literal["parquet", "mock_fallback", "none"] = "parquet"
@@ -479,7 +480,7 @@ class SimulatorStepResponse(BaseModel):
 
 class WsSubscribeMessage(BaseModel):
     action: Literal["auth", "subscribe", "unsubscribe", "ping"]
-    symbol: IndexSymbol = "NIFTY"
+    symbol: Symbol = "NIFTY"
     chain_expiry: date | None = None
     active_contracts: list[str] = Field(default_factory=list, max_length=250)
     token: str | None = None
@@ -499,7 +500,7 @@ class MinuteCandleSchema(BaseModel):
 class WsTickFrameSchema(BaseModel):
     type: Literal["tick", "pong", "error"]
     feed_status: FeedStatus = "DISCONNECTED"
-    symbol: IndexSymbol | None = None
+    symbol: Symbol | None = None
     chain_expiry: date | None = None
     as_of: datetime | None = None
     spot: float | None = None
@@ -731,14 +732,14 @@ class AuthVerifyResponse(BaseModel):
 
 
 class HistoryIngestRequest(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     from_date: date
     to_date: date
     expiry_flag: Literal["WEEK", "MONTH", "ALL"] = "WEEK"
 
 
 class HistoryIngestResponse(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     bars_written: int
     files_written: int
     iv_backfilled: int
@@ -750,7 +751,7 @@ class HistoryIngestResponse(BaseModel):
 class IngestJobStatusResponse(BaseModel):
     job_id: str | None = None
     status: Literal["idle", "running", "completed", "failed", "cancelled"] = "idle"
-    symbol: IndexSymbol = "NIFTY"
+    symbol: Symbol = "NIFTY"
     expiry_flag: Literal["WEEK", "MONTH", "ALL"] = "WEEK"
     from_date: date | None = None
     to_date: date | None = None
@@ -803,7 +804,7 @@ class BacktestLegRule(BaseModel):
 
 
 class BacktestRunRequest(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     from_date: date
     to_date: date
     entry_time: str = "09:20"
@@ -857,7 +858,7 @@ class BacktestEquityPoint(BaseModel):
 
 
 class BacktestRunResponse(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     from_date: date
     to_date: date
     total_trades: int
@@ -956,7 +957,7 @@ class RollingStraddlePoint(BaseModel):
 
 
 class RollingStraddleResponse(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     trade_date: date
     expiry: date | None = None
     data_source: Literal["parquet", "dhan_intraday", "none"]
@@ -974,7 +975,7 @@ class OiProfilePoint(BaseModel):
 
 
 class OiProfileResponse(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     expiry: date | None = None
     spot: float
     pcr: float
@@ -985,7 +986,7 @@ class OiProfileResponse(BaseModel):
 
 
 class IntradayMtmRequest(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     trade_date: date
     legs: list[StrategyLegSchema] = Field(default_factory=list)
     realized_pnl: float = 0.0
@@ -998,7 +999,7 @@ class IntradayMtmPoint(BaseModel):
 
 
 class IntradayMtmResponse(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     trade_date: date
     data_source: Literal["parquet", "none"]
     points: list[IntradayMtmPoint]
@@ -1388,7 +1389,7 @@ class CrashBucketSchema(BaseModel):
 
 
 class CrashDrillResponse(BaseModel):
-    symbol: IndexSymbol
+    symbol: Symbol
     days: int
     first_day: date
     last_day: date
@@ -1606,3 +1607,70 @@ class IntradayTradeSchema(BaseModel):
 class IntradayStateSchema(BaseModel):
     settings: IntradaySettingsSchema
     trades: list[IntradayTradeSchema]  # everything open, and what was closed today
+
+
+# ---------------------------------------------------------------- Stocks
+
+StockBuildUp = Literal["LONG_BUILDUP", "SHORT_BUILDUP", "SHORT_COVERING", "LONG_UNWINDING"]
+
+
+class StockDaySchema(BaseModel):
+    """NSE's closing figures of one stock on one day. None means that they do not tell."""
+
+    trade_date: date
+    spot: float
+    change_pct: float | None
+    volatility: float | None  # NSE's figure from daily price changes, per cent a year
+    expiry: date | None  # of the option values below
+    atm_strike: float | None
+    atm_iv: float | None
+    straddle: float | None
+    future_price: float | None
+    future_change_pct: float | None
+    future_oi: int  # shares, all expiries together
+    future_oi_change_pct: float | None
+    build_up: StockBuildUp | None
+    pcr: float | None
+    call_oi: int
+    put_oi: int
+    option_lots: int
+    traded_strikes: int
+    position_limit_pct: float | None
+
+
+class StockRowSchema(BaseModel):
+    symbol: str
+    name: str
+    industry: str
+    lot_size: int  # of the nearest expiry
+    banned: bool  # on NSE's list for ban_day
+    iv_rank: float | None  # 0 = lowest stored volatility, 100 = highest
+    iv_percentile: float | None
+    iv_days: int  # stored days that these two are measured against
+    day: StockDaySchema | None
+
+
+class StockSyncSchema(BaseModel):
+    running: bool
+    done_days: int
+    total_days: int
+    message: str
+    problem: str  # why the newest data is missing, if it is
+
+
+class StocksResponse(BaseModel):
+    trade_date: date | None  # of the figures; None while nothing is stored
+    ban_day: date | None
+    stored_days: int
+    sync: StockSyncSchema
+    stocks: list[StockRowSchema]
+
+
+class StockHistoryResponse(BaseModel):
+    symbol: str
+    name: str
+    days: list[StockDaySchema]
+
+
+class StockSyncRequest(BaseModel):
+    days: int = Field(default=365, ge=1, le=900)  # calendar days back from today

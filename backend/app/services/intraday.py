@@ -34,11 +34,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.calendar import (
     IST,
-    MARKET_CLOSE_IST,
     contract_close,
     get_instrument_spec,
     is_trading_day,
     options_close,
+    trading_ends,
 )
 from app.core.contracts import contract_name, parse_contract_id
 from app.core.security import redact_secrets
@@ -143,13 +143,17 @@ def _expiry(contract_id: str) -> date:
     return contract.expiry
 
 
+def _stops_trading(contract_id: str, day: date) -> time:
+    return contract_close(_expiry(contract_id), day, parse_contract_id(contract_id).symbol)
+
+
 def _tradeable(contract_id: str, now: datetime) -> bool:
-    close = contract_close(_expiry(contract_id), now.date())
+    close = _stops_trading(contract_id, now.date())
     return is_trading_day(now.date()) and _OPEN <= now.time() < close
 
 
 def _settled(contract_id: str, now: datetime) -> bool:
-    return datetime.combine(_expiry(contract_id), MARKET_CLOSE_IST, IST) <= now
+    return trading_ends(parse_contract_id(contract_id).symbol, _expiry(contract_id)) <= now
 
 
 def _clock(text: str) -> time:
@@ -347,7 +351,7 @@ class IntradayDesk:
         at = await self._exit_at(session, req, expiry, now)
         stop, target, trail = _price(req.stop_price), _price(req.target_price), _price(req.trail_by)
         if req.trading_mode == "DHAN_LIVE" and (req.auto_exit or stop or target or trail):
-            until = at if req.auto_exit else datetime.combine(now.date(), contract_close(expiry, now.date()), IST)
+            until = at if req.auto_exit else datetime.combine(now.date(), _stops_trading(req.contract_id, now.date()), IST)
             self._check_logins(req.account_ids, until)
         async with self._opening:
             await self._check_free(session, req)
@@ -397,7 +401,7 @@ class IntradayDesk:
         if req.exit_time is not None:
             clock = _clock(req.exit_time)
             if req.auto_exit:
-                _check_exit_time(clock, req.product_type, live, contract_close(expiry, now.date()))
+                _check_exit_time(clock, req.product_type, live, _stops_trading(req.contract_id, now.date()))
         else:
             chosen = await self.settings(session)
             clock = _clock(chosen.expiry_exit_time if expiry == now.date() else chosen.exit_time)
@@ -975,7 +979,7 @@ class IntradayDesk:
             clock = _clock(req.exit_time) if req.exit_time else _aware(trade.exit_at).astimezone(IST).time()
             at = datetime.combine(now.date(), clock, IST)
             if auto and given & {"auto_exit", "exit_time"}:
-                close = contract_close(_expiry(trade.contract_id), now.date())
+                close = _stops_trading(trade.contract_id, now.date())
                 _check_exit_time(clock, trade.product_type, live, close)
                 if at <= now:
                     raise IntradayError(f"{_say(clock)} has passed. Choose a later time, or close the trade now.")

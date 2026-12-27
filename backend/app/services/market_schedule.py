@@ -8,19 +8,21 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.calendar import options_close
+from app.core.contracts import INDICES, is_index
+from app.core.stocks import find_stock
 
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 _SETTINGS_KEY = "market_schedule_v1"
 DEFAULT_CLOSE = "15:45"
 _OLD_DEFAULT_CLOSE = "15:30"  # shipped before the exchanges extended the session
-_AUTO_INGEST_SYMBOLS = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
 
 DEFAULT_HOLIDAYS: tuple[str, ...] = (
     # 2021
@@ -301,11 +303,20 @@ async def run_missed_days_catchup(lookback_trading_days: int = 5) -> None:
 
     for day in days:
         missing = [
-            sym for sym in _AUTO_INGEST_SYMBOLS if not await asyncio.to_thread(hist.has_data_for_date, sym, day)
+            sym for sym in recorded_symbols() if not await asyncio.to_thread(hist.has_data_for_date, sym, day)
         ]
         if missing:
             await until_market_closes()
             await run_daily_auto_ingest(day, symbols=missing)
+
+
+def recorded_symbols() -> list[str]:
+    """The indices, and every stock whose minute prices the user has downloaded once."""
+    from app.core.config import get_settings
+
+    folders = Path(get_settings().parquet_data_dir).glob("symbol=*/year=*/month=*/data.parquet")
+    names = {path.parents[2].name.removeprefix("symbol=") for path in folders}
+    return [*INDICES, *sorted(name for name in names if find_stock(name) is not None)]
 
 
 async def run_daily_auto_ingest(
@@ -314,7 +325,7 @@ async def run_daily_auto_ingest(
     force: bool = False,
     symbols: Sequence[str] | None = None,
 ) -> dict[str, object]:
-    """Download today's (or latest trading day's) 1m bars for all 4 indices and persist to Postgres."""
+    """Download today's (or latest trading day's) 1m bars and persist to Postgres."""
     import httpx
     from sqlalchemy.exc import SQLAlchemyError
 
@@ -344,7 +355,7 @@ async def run_daily_auto_ingest(
     )
     total_bars = 0
     errors: list[str] = []
-    for sym in symbols or _AUTO_INGEST_SYMBOLS:
+    for sym in symbols or recorded_symbols():
         try:
             stats = await ingestor.ingest_symbol(
                 symbol=sym,
@@ -354,7 +365,7 @@ async def run_daily_auto_ingest(
                 expiry_flag="ALL",
             )
             total_bars += stats.bars_written
-            if stats.bars_written == 0:
+            if stats.bars_written == 0 and is_index(sym):  # a quiet stock may not have traded near the money
                 errors.append(f"{sym}: Dhan returned no data")
             if stats.bars_written > 0:
                 async with AsyncSessionLocal() as db:

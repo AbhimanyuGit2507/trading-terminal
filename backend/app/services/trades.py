@@ -11,15 +11,14 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
-from app.core.calendar import IST, get_instrument_spec
-from app.core.contracts import parse_contract_id
+from app.core.calendar import get_instrument_spec, trading_ends
+from app.core.contracts import ParsedContractId, is_index, parse_contract_id
 from app.quant.charges import estimate_leg_charges
 
 OPENED_TOGETHER = timedelta(minutes=2)
-_CLOSE = time(15, 30)
 
 Status = Literal["OPEN", "CLOSED", "UNKNOWN"]
 IndexCloses = Mapping[tuple[str, date], float]
@@ -173,8 +172,16 @@ def _charges(fill: Fill, quantity: int) -> float:
         exchange="BSE_FNO" if contract.exchange == "BSE_FNO" else "NSE_FNO",
         on_date=fill.at.date(),
         settled=fill.settled,
+        delivered_at=_delivered_at(contract, fill) if fill.settled and not is_index(contract.symbol) else 0.0,
     ).total
     return whole * quantity / fill.quantity
+
+
+def _delivered_at(contract: ParsedContractId, fill: Fill) -> float:
+    """What each share changes hands for when a stock contract is held to its end. 0: nothing is delivered."""
+    if contract.strike is None:
+        return fill.price
+    return contract.strike if fill.price > 0 else 0.0
 
 
 def _new_leg(fill: Fill) -> Leg:
@@ -225,7 +232,7 @@ def _legs_of_contract(fills: list[Fill]) -> list[Leg]:
 
 def _settle(leg: Leg, closes: IndexCloses, now: datetime) -> None:
     """Close what was held to expiry, once the index close that decides its value is known."""
-    end = datetime.combine(leg.expiry, _CLOSE, IST)
+    end = trading_ends(leg.symbol, leg.expiry)
     if leg.status != "OPEN" or now <= end:
         return
     index_close = closes.get((leg.symbol, leg.expiry))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Any
 
 from app.core.config import get_settings
 from app.db.session import AsyncSessionLocal
@@ -13,7 +14,9 @@ from app.providers.margin_provider import StressMarginProvider
 from app.providers.mock_static import MockStaticProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
 from app.providers.virtual_broker import VirtualSimulatorBroker
+from app.services import stock_days
 from app.services.accounts import AccountHub
+from app.services.app_settings import read_setting, write_setting
 from app.services.approvals import Approvals
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_login import DhanQrLogins
@@ -26,6 +29,7 @@ from app.services.notifier import Notifier
 from app.services.paper_engine import PaperEngine
 from app.services.parquet_persistence import save_parquet_dir_to_db
 from app.services.risk_guard import RiskGuardService
+from app.services.stock_days import StockData
 from app.services.trade_book import TradeBook
 from app.services.watcher import Watcher
 
@@ -59,7 +63,29 @@ def get_market_provider() -> DhanLiveMarketProvider:
         scrip_master=get_scrip_master(),
         mock_fallback=get_mock_provider() if settings.market_data_source == "mock" else None,
         parquet_provider=get_historical_provider(),
+        closing_chain=get_stock_data().closing_chain,
     )
+
+
+@lru_cache
+def get_stock_data() -> StockData:
+    parquet_dir = get_settings().parquet_data_dir
+
+    async def back_up() -> None:
+        async with AsyncSessionLocal() as session:
+            for name in (stock_days.DAYS, stock_days.CLOSE):
+                await save_parquet_dir_to_db(session, parquet_dir, symbol_filter=name)
+
+    async def load() -> dict[str, Any]:
+        async with AsyncSessionLocal() as session:
+            return await read_setting(session, "stocks")
+
+    async def save(data: dict[str, Any]) -> None:
+        async with AsyncSessionLocal() as session:
+            await write_setting(session, "stocks", data)
+            await session.commit()
+
+    return StockData(parquet_dir, back_up, load, save)
 
 
 @lru_cache

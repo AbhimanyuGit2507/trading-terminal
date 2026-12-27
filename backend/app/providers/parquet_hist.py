@@ -34,7 +34,7 @@ from app.core.contracts import parse_contract_id
 from app.quant.black76 import nearest_strike
 from app.quant.mock_chain import MockChainData
 from app.quant.option_rows import SideQuote, chain_quotes, forward_from_prices, option_row
-from app.schemas.domain import IndexSymbol, LegQuoteSchema, OptionChainRowSchema, WsTickFrameSchema
+from app.schemas.domain import LegQuoteSchema, OptionChainRowSchema, Symbol, WsTickFrameSchema
 from app.services.historical_ingestor import one_version, recorded_bars, recorded_days_sql
 
 
@@ -179,7 +179,7 @@ class ParquetHistoricalProvider:
             return cal_expiries
 
         day_bars = await asyncio.to_thread(self._load_day_cached, symbol.upper(), today)
-        exp_rows = [d for d in day_bars.expiries_present if not has_expired(d, now_ist)]
+        exp_rows = [d for d in day_bars.expiries_present if not has_expired(d, now_ist, symbol)]
         if not exp_rows:
             return cal_expiries
 
@@ -221,7 +221,7 @@ class ParquetHistoricalProvider:
         expiries = await self.get_expiries(sym, as_of=now_ist)
         if not expiries:
             raise ValueError(f"No active expiries found for {sym} on {bar_date.isoformat()}")
-        if expiry is not None and has_expired(expiry, now_ist):
+        if expiry is not None and has_expired(expiry, now_ist, symbol):
             expiry = None  # the clock has moved past it: continue with the nearest live expiry
         # Keep the moment inside the trading session
         session_open = datetime(bar_date.year, bar_date.month, bar_date.day, 9, 15, 0)
@@ -237,7 +237,7 @@ class ParquetHistoricalProvider:
 
         spot_val = day_bars.spot_by_ts[day_bars.timestamps[idx]]
         # An expiry picked by the user stays picked, even if nothing was recorded for it.
-        recorded = [d for d in day_bars.expiries_present if not has_expired(d, now_ist)]
+        recorded = [d for d in day_bars.expiries_present if not has_expired(d, now_ist, symbol)]
         chosen_expiry = expiry or (recorded or [expiries[0].expiry_date])[0]
         exp_ts_map = day_bars.bars_by_exp_ts.get(chosen_expiry, {})
 
@@ -334,7 +334,7 @@ class ParquetHistoricalProvider:
 
     async def build_tick_frame(
         self,
-        symbol: IndexSymbol,
+        symbol: Symbol,
         chain_expiry: date | None,
         active_contracts: list[str],
         as_of: datetime | None = None,

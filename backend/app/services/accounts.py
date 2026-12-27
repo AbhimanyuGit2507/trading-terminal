@@ -32,7 +32,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.calendar import IST, expiry_settlement_datetime, get_instrument_spec
+from app.core.calendar import IST, get_instrument_spec, trading_ends
 from app.core.contracts import contract_name, parse_contract_id
 from app.core.security import redact_secrets
 from app.db.models import (
@@ -190,8 +190,8 @@ def _is_live(req: BatchOrderRequest) -> bool:
 
 
 def _expired(contract_id: str, now: datetime) -> bool:
-    expiry = parse_contract_id(contract_id).expiry
-    return expiry is not None and expiry_settlement_datetime(expiry) <= now
+    contract = parse_contract_id(contract_id)
+    return contract.expiry is not None and trading_ends(contract.symbol, contract.expiry) <= now
 
 
 def _went_through(req: BatchOrderRequest, result: ExecutionResultSchema) -> bool:

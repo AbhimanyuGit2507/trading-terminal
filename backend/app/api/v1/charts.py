@@ -15,12 +15,12 @@ from fastapi import APIRouter, Depends
 from app.api.deps import get_historical_provider, get_market_provider
 from app.core.calendar import IST, get_instrument_spec, to_ist
 from app.core.config import get_settings
-from app.core.contracts import build_option_contract_id
+from app.core.contracts import build_option_contract_id, is_index
 from app.providers.base import MarketDataProvider
 from app.providers.parquet_hist import ParquetHistoricalProvider
+from app.quant.black76 import nearest_strike
 from app.quant.mock_chain import compute_chain_analytics
 from app.schemas.domain import (
-    IndexSymbol,
     IntradayMtmPoint,
     IntradayMtmRequest,
     IntradayMtmResponse,
@@ -28,6 +28,7 @@ from app.schemas.domain import (
     OiProfileResponse,
     RollingStraddlePoint,
     RollingStraddleResponse,
+    Symbol,
 )
 from app.services.historical_ingestor import one_version, recorded_bars
 
@@ -82,7 +83,7 @@ def _bars_by_epoch(payload: dict[str, Any]) -> dict[int, tuple[float, int]]:
 
 
 async def _fetch_today_intraday_straddle(
-    symbol: IndexSymbol,
+    symbol: Symbol,
     target_date: date,
     market_provider: MarketDataProvider,
 ) -> RollingStraddleResponse | None:
@@ -92,11 +93,11 @@ async def _fetch_today_intraday_straddle(
     if token_mgr is None or scrip_master is None or not token_mgr.has_live_credentials():
         return None
     try:
-        from app.providers.dhan_ws import _UNDERLYING_SCRIP_ID, DHAN_INTRADAY_CHART_URL
+        from app.providers.dhan_ws import DHAN_INTRADAY_CHART_URL, underlying_scrip_id
 
         await scrip_master.ensure_loaded()
         chain, _ = await market_provider.get_option_chain(symbol, as_of=None)
-        idx_id = _UNDERLYING_SCRIP_ID.get(symbol.upper())
+        idx_id = underlying_scrip_id(symbol)
         headers = market_provider._dhan_headers()  # type: ignore[attr-defined]
         if not idx_id or not headers:
             return None
@@ -117,12 +118,16 @@ async def _fetch_today_intraday_straddle(
             )
             return _bars_by_epoch(resp.json()) if resp.status_code < 400 else {}
 
-        spot_map = await fetch(str(idx_id), "IDX_I", "INDEX")
+        index = is_index(symbol)
+        spot_map = await fetch(str(idx_id), "IDX_I" if index else "NSE_EQ", "INDEX" if index else "EQUITY")
         if not spot_map:
             return None
         spec = get_instrument_spec(symbol, chain.expiry)
+        listed = [] if index else scrip_master.strikes(symbol, chain.expiry)
+        if not index and not listed:
+            return None
         atm = {
-            ts: float(round(px / spec.strike_step) * spec.strike_step)
+            ts: float(round(px / spec.strike_step) * spec.strike_step) if index else nearest_strike(listed, px)
             for ts, (px, _) in spot_map.items()
         }
         # On a wild day keep the strikes that were at the money for the longest.
@@ -137,7 +142,7 @@ async def _fetch_today_intraday_straddle(
                 continue
             if n:
                 await asyncio.sleep(0.22)
-            legs[(strike, opt)] = await fetch(mapped[1], mapped[0], "OPTIDX")
+            legs[(strike, opt)] = await fetch(mapped[1], mapped[0], "OPTIDX" if index else "OPTSTK")
 
         points: list[RollingStraddlePoint] = []
         running = [0.0, 0.0]
@@ -166,7 +171,7 @@ async def _fetch_today_intraday_straddle(
 
 @router.get("/rolling-straddle", response_model=RollingStraddleResponse)
 async def get_rolling_straddle(
-    symbol: IndexSymbol = "NIFTY",
+    symbol: Symbol = "NIFTY",
     trade_date: date | None = None,
     hist_provider: ParquetHistoricalProvider = Depends(get_historical_provider),
     market_provider: MarketDataProvider = Depends(get_market_provider),
@@ -241,7 +246,7 @@ async def get_rolling_straddle(
 
 @router.get("/oi-profile", response_model=OiProfileResponse)
 async def get_oi_profile(
-    symbol: IndexSymbol = "NIFTY",
+    symbol: Symbol = "NIFTY",
     expiry: date | None = None,
     as_of: datetime | None = None,
     provider: MarketDataProvider = Depends(get_market_provider),

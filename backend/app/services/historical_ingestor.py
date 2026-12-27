@@ -30,7 +30,9 @@ from app.core.calendar import (
     time_to_expiry_years,
     to_ist,
 )
+from app.core.contracts import is_index
 from app.core.network import create_dhan_httpx_client
+from app.core.stocks import find_stock
 from app.quant.black76 import greeks_black76_scalar, implied_volatility_black76
 
 logger = logging.getLogger(__name__)
@@ -416,6 +418,8 @@ def parse_dhan_rolling_payload(
         spot_val = float(rec.get("spot") or 0.0)
         close_px = float(rec.get("close") or 0.0)
         strike_val = float(rec.get("strike") or 0.0)
+        if strike_val <= 0.0 and not is_index(sym):
+            continue  # a stock's strikes are uneven, so the missing one can't be worked out
         if strike_val <= 0.0 and spot_val > 0.0:
             strike_val = float(round(spot_val / spec.strike_step) * spec.strike_step)
 
@@ -551,12 +555,13 @@ class DhanRollingOptionIngestor:
             offsets.append(0)
         last_error: DhanRollingInputError | None = None
         requests = 0
+        stock = find_stock(sym)
         for end_offset in offsets:
             body = {
                 "exchangeSegment": exchange,
                 "interval": "1",
-                "securityId": DHAN_INDEX_SECURITY_IDS[sym],
-                "instrument": "OPTIDX",
+                "securityId": stock.security_id if stock else DHAN_INDEX_SECURITY_IDS[sym],
+                "instrument": "OPTSTK" if stock else "OPTIDX",
                 "expiryFlag": flag,
                 "expiryCode": code,
                 "strike": "ATM" if offset == 0 else f"ATM{offset:+d}",
@@ -597,7 +602,7 @@ class DhanRollingOptionIngestor:
     ) -> IngestionStats:
         """Download 1-minute bars for the near, next and far expiries into Parquet."""
         sym = symbol.upper()
-        if sym not in DHAN_INDEX_SECURITY_IDS:
+        if sym not in DHAN_INDEX_SECURITY_IDS and find_stock(sym) is None:
             raise ValueError(f"Unsupported symbol for Dhan ingestion: {sym}")
         if not self.access_token or not self.client_id:
             raise RuntimeError(
@@ -643,8 +648,8 @@ class DhanRollingOptionIngestor:
             end: date,
         ) -> None:
             nonlocal iv_backfilled, requests_made
-            # Dhan serves ATM+-10 for the nearest index expiry and ATM+-3 for the others.
-            is_nearest = code == 1 and (
+            # Dhan serves ATM+-10 for the nearest index expiry and ATM+-3 for the others and for stocks.
+            is_nearest = is_index(sym) and code == 1 and (
                 flag == "WEEK" or not get_instrument_spec(sym, start).has_weekly
             )
             width = min(strikes_each_side, 10 if is_nearest else 3)
