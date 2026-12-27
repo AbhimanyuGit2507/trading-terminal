@@ -1,35 +1,23 @@
-/**
- * Vercel visits this every morning and evening (see vercel.json) to wake the server, which sleeps
- * when unused. It then stores the day's prices and extends the Dhan login. It needs no secret:
- * all it does is open the server's public health page.
- */
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
-const TRY_FOR_MS = 280_000;
-
-export async function GET(): Promise<Response> {
-  const started = Date.now();
-  const until = started + TRY_FOR_MS;
-  const answers: string[] = [];
-  let awake = false;
-  while (!awake && Date.now() < until) {
-    let answer: string;
+const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+async function loop(ms: number, wait: number, one: number) {
+  const t0 = Date.now(); const out: string[] = []; let ok = false; let n = 0;
+  while (!ok && Date.now() - t0 < ms) {
+    const t = Date.now(); let a: string; n++;
     try {
-      const res = await fetch(`${API_BASE}/health`, {
-        cache: "no-store",
-        signal: AbortSignal.timeout(Math.min(90_000, Math.max(1_000, until - Date.now()))),
-      });
-      awake = res.ok;
-      answer = [res.status, res.headers.get("x-render-routing"), res.headers.get("retry-after")].filter(Boolean).join(" ");
-    } catch (exc) {
-      answer = exc instanceof Error ? exc.name : "failed";
-    }
-    if (answers.at(-1) !== answer) answers.push(answer);
-    if (!awake) await new Promise((r) => setTimeout(r, 5_000));
+      const r = await fetch(`${API}/health`, { cache: "no-store", signal: AbortSignal.timeout(Math.min(one, Math.max(1000, ms - (Date.now() - t0)))) });
+      ok = r.ok; a = [r.status, r.headers.get("x-render-routing"), r.headers.get("retry-after"), r.headers.get("server")].join(".");
+    } catch (e) { a = e instanceof Error ? e.name : "err"; }
+    if (out.length < 12) out.push(`${Math.round((t - t0) / 1000)}s-${Date.now() - t}ms-${a}`);
+    if (!ok) await new Promise((r) => setTimeout(r, wait));
   }
-  const report = { awake, seconds: Math.round((Date.now() - started) / 1000), answers };
-  console.log("wake", JSON.stringify(report));
-  return Response.json(report, { status: awake ? 200 : 504 });
+  return `n${n}_${out.join("_")}`;
+}
+export async function GET(): Promise<Response> {
+  const a = await loop(50_000, 2_000, 50_000);
+  const b = await loop(200_000, 5_000, 90_000);
+  await fetch(`${API}/wake-test/old/${encodeURIComponent(a)}`, { cache: "no-store" });
+  await fetch(`${API}/wake-test/new/${encodeURIComponent(b)}`, { cache: "no-store" });
+  return Response.json({ a, b });
 }
