@@ -7,6 +7,7 @@ ban list and how much of the position limit is used.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator, Mapping
@@ -17,6 +18,8 @@ from typing import Any
 from app.core.stocks import listed_stocks
 from app.services.dhan_scrip_master import DhanScripMaster
 from app.services.stock_days import Contract
+
+logger = logging.getLogger(__name__)
 
 _PER_REQUEST = 1000  # Dhan's limit, and one request per second
 _PAUSE_S = 1.2
@@ -44,16 +47,22 @@ def _number(value: object) -> float:
     return number if math.isfinite(number) else 0.0
 
 
+def _day_of(value: object) -> date | None:
+    text = str(value or "")
+    for layout in ("%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime(text[:19], layout).date()
+        except ValueError:
+            continue
+    return None
+
+
 def read_quote(quote: Mapping[str, Any]) -> _Traded:
     price = _number(quote.get("last_price"))
-    try:
-        day = datetime.strptime(str(quote.get("last_trade_time")), "%d/%m/%Y %H:%M:%S").date()
-    except ValueError:
-        day = None
     return _Traded(
         price=price,
         before=round(price - _number(quote.get("net_change")), 2) if price > 0 else 0.0,
-        day=day,
+        day=_day_of(quote.get("last_trade_time")),
         volume=int(_number(quote.get("volume"))),
         oi=int(_number(quote.get("oi"))),
     )
@@ -64,6 +73,10 @@ async def _ask(quotes: Quotes, segment: str, ids: list[int], pause_s: float) -> 
     found: dict[int, _Traded] = {}
     for at in range(0, len(ids), _PER_REQUEST):
         answer = await quotes({segment: ids[at : at + _PER_REQUEST]})
+        if at == 0:
+            sample = next(iter(answer.get(segment, {}).values()), None)
+            shown = {k: v for k, v in sample.items() if k != "depth"} if isinstance(sample, Mapping) else sample
+            logger.info("Dhan's first %s quote of %d: %s", segment, len(answer.get(segment, {})), shown)
         for number, quote in answer.get(segment, {}).items():
             if str(number).isdigit() and isinstance(quote, Mapping):
                 found[int(number)] = read_quote(quote)
@@ -97,10 +110,15 @@ async def fetch_from_dhan(
     """(every contract, each share's price the day before), or None when Dhan's quotes are of another day."""
     stocks = {int(s.security_id): s for s in listed_stocks() if s.security_id.isdigit()}
     if not stocks:
+        logger.warning("Dhan's list of stocks is not loaded yet")
         return None
     shares = {n: q for n, q in (await _ask(quotes, "NSE_EQ", list(stocks), pause_s)).items() if q.price > 0}
     last_traded = Counter(q.day for q in shares.values()).most_common(1)
     if len(shares) < len(stocks) * _FEWEST_SHARES or last_traded[0][0] != day:
+        logger.warning(
+            "Dhan's quotes can't be used for %s: %d of %d shares, mostly last traded on %s",
+            day, len(shares), len(stocks), last_traded[0][0] if last_traded else None,
+        )
         return None
     by_symbol = {s.symbol: s for s in stocks.values()}
     spot = {stocks[n].symbol: q for n, q in shares.items()}
