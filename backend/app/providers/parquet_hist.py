@@ -6,6 +6,7 @@ It only ever returns prices the exchange recorded. What was not recorded is left
 from __future__ import annotations
 
 import asyncio
+import threading
 from bisect import bisect_right
 from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
@@ -58,6 +59,7 @@ class ParquetHistoricalProvider:
         self.forward_fill_minutes = forward_fill_minutes
         self._day_cache: OrderedDict[tuple[str, date], _CachedDayBars] = OrderedDict()
         self._days_by_file: dict[Path, tuple[int, list[date]]] = {}
+        self._loading = threading.Lock()  # two pages that want the same day wait for one load
 
     def _partition_path(self, symbol: str, d: date) -> Path:
         return (
@@ -69,6 +71,10 @@ class ParquetHistoricalProvider:
         )
 
     def _load_day_cached(self, sym: str, bar_date: date) -> _CachedDayBars:
+        with self._loading:
+            return self._load_day(sym, bar_date)
+
+    def _load_day(self, sym: str, bar_date: date) -> _CachedDayBars:
         part_path = self._partition_path(sym, bar_date)
         if not part_path.exists():
             raise FileNotFoundError(f"No Parquet partition for {sym} on {bar_date.isoformat()}")

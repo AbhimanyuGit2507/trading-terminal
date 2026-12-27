@@ -681,8 +681,14 @@ class DhanLiveMarketProvider:
             return chain_obj
 
     def _note_no_chain(self, key: tuple[str, date], why: str) -> None:
-        """Say once in the log why Dhan gave no option chain, and wait a little before asking again."""
-        self._rest_chain_cooldown_until[key] = time.monotonic() + 5.0
+        """Say once in the log why Dhan gave no option chain, and wait a little before asking again.
+
+        While the market is closed nothing new is missed, so pages don't wait for Dhan every time.
+        """
+        from app.services.market_schedule import get_market_schedule
+
+        trading_soon, _ = get_market_schedule().is_market_open_at(datetime.now(IST) + timedelta(minutes=1))
+        self._rest_chain_cooldown_until[key] = time.monotonic() + (5.0 if trading_soon else 60.0)
         if self._rest_chain_problem.get(key[0]) != why:
             self._rest_chain_problem[key[0]] = why
             logger.warning("Dhan sent no option chain for %s %s (%s)", key[0], key[1], why)

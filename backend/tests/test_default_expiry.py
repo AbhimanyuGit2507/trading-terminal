@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
+import duckdb
 import httpx
 import pytest
 
@@ -167,12 +171,32 @@ async def test_last_session_is_shown_when_dhan_is_on_but_sends_nothing_off_hours
         quote = (await provider.get_contract_quotes([cid]))[cid]
         assert quote.ltp == 120.0 and quote.is_live is False
         assert asked == 1  # Dhan is not asked again and again
+        wait = min(provider._rest_chain_cooldown_until.values()) - time.monotonic()
+        assert wait > 30  # with the market closed nothing is missed, so pages need not wait for Dhan
         assert caplog.text.count("Dhan sent no option chain") == 1
 
         # While the market is open an old price must never stand in for a live one.
         _set_clock(monkeypatch, datetime(2026, 12, 28, 11, 0))
         chain, _unused = await provider.get_option_chain("NIFTY")
         assert chain.rows == [] and await provider.get_contract_quotes([cid]) == {}
+        provider._rest_chain_cooldown_until.clear()
+        await provider.get_option_chain("NIFTY")
+        assert asked == 2 and 0 < min(provider._rest_chain_cooldown_until.values()) - time.monotonic() <= 5
+
+
+def test_two_pages_that_want_the_same_day_load_it_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_parquet_partitions(tmp_path / "p", _bars("NIFTY", DEC_29, 120.0))
+    history, loads, connect = ParquetHistoricalProvider(tmp_path / "p"), [], duckdb.connect
+
+    def slow_connect(*args: Any, **kwargs: Any) -> Any:
+        loads.append(1)
+        time.sleep(0.1)
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(duckdb, "connect", slow_connect)
+    with ThreadPoolExecutor() as pool:
+        days = list(pool.map(lambda _: history._load_day_cached("NIFTY", DEC_24), range(4)))
+    assert len(loads) == 1 and all(day is days[0] for day in days)
 
 
 def test_a_read_keeps_its_version_while_a_download_replaces_the_file(tmp_path: Path) -> None:

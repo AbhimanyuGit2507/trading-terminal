@@ -358,6 +358,13 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             with contextlib.suppress(httpx.HTTPError, SQLAlchemyError, OSError, ValueError, RuntimeError):
                 await run_missed_days_catchup(lookback_trading_days=5)
 
+        async def _load_first_page() -> None:
+            """Reading the last stored day takes seconds on a small server: do it before someone waits for it."""
+            if not get_market_schedule().is_market_open_at(datetime.now(IST))[0]:
+                with contextlib.suppress(Exception):  # the page asks again itself
+                    await market_provider.get_option_chain("NIFTY")
+
+        automation_tasks.append(asyncio.create_task(_load_first_page()))
         asyncio.create_task(_startup_sync_and_catchup())
         masked_proxy = settings.masked_egress_proxy_url()
         _, proxy_err = settings.egress_proxy_status()
