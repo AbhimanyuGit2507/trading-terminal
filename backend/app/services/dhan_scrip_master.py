@@ -453,6 +453,9 @@ class DhanScripMaster:
         number = listed.future if contract.kind == "FUT" else listed.id_of(contract.strike or 0.0, contract.kind)
         return ("NSE_FNO", str(number)) if number else None
 
+    def stock_contracts(self) -> list[tuple[str, dict[date, StockContracts]]]:
+        return list(self._stocks.items())
+
     def strikes(self, symbol: str, expiry: date) -> list[float]:
         """Every strike the exchange lists for a stock. Their gaps differ within one expiry."""
         listed = self._stocks.get(symbol, {}).get(expiry)

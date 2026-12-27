@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from functools import lru_cache
 from typing import Any
 
@@ -21,6 +22,7 @@ from app.services.approvals import Approvals
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_login import DhanQrLogins
 from app.services.dhan_scrip_master import DhanScripMaster
+from app.services.dhan_stock_day import OpenBefore, fetch_from_dhan
 from app.services.discipline_guard import DisciplineGuard
 from app.services.eod_history import EOD_SYMBOL, EodHistoryService
 from app.services.intraday import IntradayDesk
@@ -29,7 +31,7 @@ from app.services.notifier import Notifier
 from app.services.paper_engine import PaperEngine
 from app.services.parquet_persistence import save_parquet_dir_to_db
 from app.services.risk_guard import RiskGuardService
-from app.services.stock_days import StockData
+from app.services.stock_days import Contract, StockData
 from app.services.trade_book import TradeBook
 from app.services.watcher import Watcher
 
@@ -85,7 +87,10 @@ def get_stock_data() -> StockData:
             await write_setting(session, "stocks", data)
             await session.commit()
 
-    return StockData(parquet_dir, back_up, load, save)
+    async def ask_dhan(day: date, open_before: OpenBefore) -> tuple[list[Contract], dict[str, float]] | None:
+        return await fetch_from_dhan(get_market_provider().market_quotes, get_scrip_master(), day, open_before)
+
+    return StockData(parquet_dir, back_up, load, save, ask_dhan=ask_dhan)
 
 
 @lru_cache

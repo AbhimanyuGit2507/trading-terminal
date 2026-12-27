@@ -50,7 +50,8 @@ def _build_up(day: StockDay) -> StockBuildUp | None:
 
 
 def _day(day: StockDay) -> StockDaySchema:
-    oi_before = day.future_oi - day.future_oi_change
+    oi_change = day.future_oi_change
+    oi_before = day.future_oi - (oi_change or 0)
     share_change, future_change = _changes(day)
     return StockDaySchema(
         trade_date=day.trade_date,
@@ -64,7 +65,11 @@ def _day(day: StockDay) -> StockDaySchema:
         future_price=day.future_price,
         future_change_pct=future_change,
         future_oi=day.future_oi,
-        future_oi_change_pct=round(day.future_oi_change / oi_before * 100, 2) if oi_before > 0 and future_change is not None else None,
+        future_oi_change_pct=(
+            round(oi_change / oi_before * 100, 2)
+            if oi_change is not None and oi_before > 0 and future_change is not None
+            else None
+        ),
         build_up=_build_up(day),
         pcr=round(day.put_oi / day.call_oi, 2) if day.call_oi else None,
         call_oi=day.call_oi,
@@ -82,6 +87,7 @@ def _sync(data: StockData) -> StockSyncSchema:
         total_days=data.status.total_days,
         message=data.status.message,
         problem=data.problem,
+        nse_refuses=data.nse_refuses,
     )
 
 

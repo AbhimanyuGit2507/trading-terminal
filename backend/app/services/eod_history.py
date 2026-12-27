@@ -237,6 +237,10 @@ async def fetch_eod_day(client: httpx.AsyncClient, day: date) -> EodDay | None:
     return EodDay(day, spot, vix, options) if options else None
 
 
+class NseRefused(RuntimeError):
+    """NSE turns this server away, as it does with many hosting companies. Asking again does not help."""
+
+
 async def fetch_nse_file(client: httpx.AsyncClient, url: str) -> bytes | None:
     """A file from NSE's archive, or None when it does not exist (yet)."""
     for attempt in range(4):
@@ -246,6 +250,8 @@ async def fetch_nse_file(client: httpx.AsyncClient, url: str) -> bytes | None:
                 return None
             if response.status_code == 200:
                 return response.content
+            if response.status_code in (401, 403):
+                raise NseRefused("NSE does not answer this server.")
             problem = f"HTTP {response.status_code}"
         except httpx.TransportError as exc:
             problem = type(exc).__name__

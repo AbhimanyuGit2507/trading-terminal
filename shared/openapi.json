@@ -12472,6 +12472,11 @@
           "problem": {
             "type": "string",
             "title": "Problem"
+          },
+          "nse_refuses": {
+            "type": "boolean",
+            "title": "Nse Refuses",
+            "default": false
           }
         },
         "type": "object",

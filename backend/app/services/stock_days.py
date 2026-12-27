@@ -21,7 +21,7 @@ import zipfile
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import astuple, dataclass, field, fields
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +47,7 @@ from app.core.stocks import (
 )
 from app.quant.black76 import SIGMA_FLOOR, implied_volatility_black76, nearest_strike
 from app.quant.option_rows import SideQuote, forward_from_prices
-from app.services.eod_history import fetch_nse_file
+from app.services.eod_history import NseRefused, fetch_nse_file
 from app.services.historical_ingestor import one_version
 
 logger = logging.getLogger(__name__)
@@ -81,11 +81,11 @@ class StockDay:
     future_price: float | None = None
     future_change_pct: float | None = None
     future_oi: int = 0  # shares, all expiries together, so that moving to the next month cancels out
-    future_oi_change: int = 0
+    future_oi_change: int | None = None
     call_oi: int = 0
     put_oi: int = 0
-    call_oi_change: int = 0
-    put_oi_change: int = 0
+    call_oi_change: int | None = None
+    put_oi_change: int | None = None
     option_lots: int = 0  # traded that day
     traded_strikes: int = 0  # options that traded at least once
     position_limit_pct: float | None = None  # how much of the market-wide limit is used
@@ -101,7 +101,7 @@ class ClosingChain:
 
 
 @dataclass(slots=True)
-class _Contract:
+class Contract:
     """One line of NSE's file."""
 
     symbol: str
@@ -128,13 +128,13 @@ class StockSyncStatus:
 @dataclass(slots=True)
 class _Day:
     rows: list[StockDay] = field(default_factory=list)
-    contracts: list[_Contract] = field(default_factory=list)
+    contracts: list[Contract] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- reading NSE's files
 
 
-def parse_contracts(lines: Iterable[str]) -> list[_Contract]:
+def parse_contracts(lines: Iterable[str]) -> list[Contract]:
     """Stock futures and options from NSE's daily derivatives file."""
     reader = csv.reader(lines)
     at = {name: i for i, name in enumerate(next(reader, []))}
@@ -146,7 +146,7 @@ def parse_contracts(lines: Iterable[str]) -> list[_Contract]:
         for n in ("ClsPric", "PrvsClsgPric", "UndrlygPric", "OpnIntrst", "ChngInOpnIntrst", "TtlTradgVol", "NewBrdLotQty")
     )
     days: dict[str, date] = {}
-    out: list[_Contract] = []
+    out: list[Contract] = []
     for row in reader:
         if len(row) <= lot or row[kind] not in ("STO", "STF"):
             continue
@@ -156,7 +156,7 @@ def parse_contracts(lines: Iterable[str]) -> list[_Contract]:
         lots_traded = int(float(row[traded] or 0))
         is_option = row[kind] == "STO"
         out.append(
-            _Contract(
+            Contract(
                 symbol=row[symbol],
                 expiry=days[day],
                 strike=float(row[strike]) if is_option else 0.0,
@@ -220,22 +220,29 @@ def parse_freeze_limits(text: str) -> dict[str, int]:
 
 def summarise(
     day: date,
-    contracts: list[_Contract],
-    volatility: Mapping[str, tuple[float, float]],
+    contracts: list[Contract],
+    volatility: Mapping[str, tuple[float | None, float | None]],
     limits: Mapping[str, float],
+    changes_known: bool = True,
 ) -> list[StockDay]:
-    by_symbol: dict[str, list[_Contract]] = {}
+    """`changes_known`: whether the contracts tell how their open interest changed."""
+    by_symbol: dict[str, list[Contract]] = {}
     for c in contracts:
         by_symbol.setdefault(c.symbol, []).append(c)
     return [
-        _one_stock(day, symbol, group, volatility.get(symbol), limits.get(symbol))
+        _one_stock(day, symbol, group, volatility.get(symbol), limits.get(symbol), changes_known)
         for symbol, group in sorted(by_symbol.items())
         if group[0].spot > 0
     ]
 
 
 def _one_stock(
-    day: date, symbol: str, group: list[_Contract], volatility: tuple[float, float] | None, limit: float | None
+    day: date,
+    symbol: str,
+    group: list[Contract],
+    volatility: tuple[float | None, float | None] | None,
+    limit: float | None,
+    changes_known: bool,
 ) -> StockDay:
     spot = group[0].spot
     row = StockDay(day, symbol, spot, position_limit_pct=limit)
@@ -244,7 +251,7 @@ def _one_stock(
     futures = sorted((c for c in group if c.kind == "FUT"), key=lambda c: c.expiry)
     options = [c for c in group if c.kind != "FUT"]
     row.future_oi = sum(c.oi for c in futures)
-    row.future_oi_change = sum(c.oi_change for c in futures)
+    row.future_oi_change = sum(c.oi_change for c in futures) if changes_known else None
     if futures:
         near = futures[0]
         row.future_expiry, row.lot_size = near.expiry, near.lot_size
@@ -254,17 +261,17 @@ def _one_stock(
     for c in options:
         if c.kind == "CE":
             row.call_oi += c.oi
-            row.call_oi_change += c.oi_change
+            row.call_oi_change = (row.call_oi_change or 0) + c.oi_change if changes_known else None
         else:
             row.put_oi += c.oi
-            row.put_oi_change += c.oi_change
+            row.put_oi_change = (row.put_oi_change or 0) + c.oi_change if changes_known else None
         row.option_lots += c.lots_traded
         row.traded_strikes += c.lots_traded > 0
     _add_volatility(row, day, spot, options)
     return row
 
 
-def _add_volatility(row: StockDay, day: date, spot: float, options: list[_Contract]) -> None:
+def _add_volatility(row: StockDay, day: date, spot: float, options: list[Contract]) -> None:
     """At-the-money volatility of the nearest expiry that still has some days to go."""
     expiries = sorted({c.expiry for c in options})
     expiry = next((e for e in expiries if (e - day).days >= _IV_MIN_DAYS), expiries[-1] if expiries else None)
@@ -397,7 +404,7 @@ def save_days(parquet_dir: str | Path, days: Iterable[list[StockDay]]) -> None:
         _write(path, _COLUMNS, map(astuple, rows), "trade_date, symbol", merge=True)
 
 
-def save_close(parquet_dir: str | Path, day: date, contracts: list[_Contract]) -> None:
+def save_close(parquet_dir: str | Path, day: date, contracts: list[Contract]) -> None:
     rows = (
         (day, c.symbol, c.expiry, c.strike, c.kind, c.close, c.oi, c.oi_change, c.spot)
         for c in contracts
@@ -439,6 +446,14 @@ _RANK_MIN_DAYS = 20
 _RANK_WINDOW = timedelta(days=365)
 
 
+# (day, open interest the day before) -> (contracts, each share's price the day before)
+AskDhan = Callable[
+    [date, Mapping[tuple[str, date, float, str], int]], Awaitable[tuple[list[Contract], dict[str, float]] | None]
+]
+_REFUSED_FOR = timedelta(hours=24)
+_SETTLED_AFTER = timedelta(minutes=15)  # after the close, until the last quotes stand still
+
+
 class StockData:
     """Keeps NSE's stock data current and answers from memory."""
 
@@ -449,8 +464,12 @@ class StockData:
         load_settings: Callable[[], Awaitable[dict[str, Any]]],
         save_settings: Callable[[dict[str, Any]], Awaitable[None]],
         client: httpx.AsyncClient | None = None,
+        ask_dhan: AskDhan | None = None,
     ) -> None:
         self.parquet_dir = parquet_dir
+        self.nse_refuses = False
+        self._ask_dhan = ask_dhan
+        self._ask_nse_again: datetime | None = None
         self.status = StockSyncStatus()
         self.problem = ""  # why the newest data could not be fetched
         self._back_up = back_up
@@ -467,6 +486,8 @@ class StockData:
 
     async def refresh_rules(self, now: datetime) -> None:
         """The ban list for the next session and the order size limits. Asked again until they are there."""
+        if self._refused(now):
+            return
         wanted = now.date()
         if now.time() > options_close(wanted) or not is_trading_day(wanted):
             wanted += timedelta(days=1)
@@ -474,7 +495,11 @@ class StockData:
                 wanted += timedelta(days=1)
         async with self._http() as http:
             if ban_list()[0] != wanted:
-                text = await fetch_nse_file(http, f"{_ARCHIVES}/content/fo/fo_secban.csv")
+                try:
+                    text = await fetch_nse_file(http, f"{_ARCHIVES}/content/fo/fo_secban.csv")
+                except NseRefused:
+                    self._mark_refused(now)
+                    return
                 if text is not None:
                     set_ban_list(*parse_ban_list(text.decode("utf-8", errors="replace")))
             if self._freeze_day != now.date():
@@ -513,6 +538,9 @@ class StockData:
 
     async def keep_current(self, now: datetime) -> None:
         """The newest day, and on a new installation the month before it."""
+        if self._refused(now):
+            await self._day_from_dhan(now)
+            return
         newest = self.newest_published(now)
         stored = await asyncio.to_thread(self.stored_days)
         if (not stored or stored[-1] < newest) and self.start(
@@ -520,8 +548,62 @@ class StockData:
         ):
             await self.wait()
 
+    def _refused(self, now: datetime) -> bool:
+        if self._ask_nse_again is not None and now >= self._ask_nse_again:
+            self._ask_nse_again, self.nse_refuses = None, False
+        return self.nse_refuses
+
+    def _mark_refused(self, now: datetime) -> None:
+        self.nse_refuses, self._ask_nse_again = True, now + _REFUSED_FOR
+
+    @staticmethod
+    def last_session(now: datetime) -> date | None:
+        """The day that Dhan's quotes stand for, or None while they still move."""
+        today = now.date()
+        if not is_trading_day(today) or now.time() < time(8, 30):
+            return shift_to_previous_trading_day(today - timedelta(days=1))
+        settled = datetime.combine(today, options_close(today), IST) + _SETTLED_AFTER
+        return today if now >= settled else None
+
+    async def _day_from_dhan(self, now: datetime) -> None:
+        day = self.last_session(now)
+        if self._ask_dhan is None or day is None:
+            return
+        stored = await asyncio.to_thread(self.stored_days)
+        if stored and stored[-1] >= day:
+            return
+        before = shift_to_previous_trading_day(day - timedelta(days=1))
+        open_before = await asyncio.to_thread(self._open_interest_of, before)
+        try:
+            got = await self._ask_dhan(day, open_before)
+        except (httpx.HTTPError, RuntimeError) as exc:
+            self.problem = f"Dhan's closing figures did not come: {exc}"
+            raise
+        if got is None:
+            return
+        contracts, prices_before = got
+
+        def store() -> list[StockDay]:
+            known = {s: (price, None) for s, price in prices_before.items()}
+            rows = summarise(day, contracts, known, {}, changes_known=bool(open_before))
+            save_close(self.parquet_dir, day, contracts)
+            return rows
+
+        await self._store([await asyncio.to_thread(store)])
+        self.problem = ""
+        logger.info("Stock figures of %s taken from Dhan: %d contracts", day, len(contracts))
+
+    def _open_interest_of(self, day: date) -> dict[tuple[str, date, float, str], int]:
+        path = _close_path(self.parquet_dir)
+        if not path.exists():
+            return {}
+        rows = _query([path], "SELECT symbol, expiry, strike, kind, oi FROM {source} WHERE trade_date = ?", day)
+        return {(symbol, expiry, strike, kind): oi for symbol, expiry, strike, kind, oi in rows}
+
     def start(self, first_day: date, last_day: date) -> bool:
         """Fetch missing days in the background. False when that is going on already."""
+        if self.nse_refuses:
+            return False
         if self._task is not None and not self._task.done():
             return False
         self.status = StockSyncStatus(running=True)
@@ -549,6 +631,9 @@ class StockData:
         except asyncio.CancelledError:
             self.status.message = "Stopped"
             raise
+        except NseRefused:
+            self._mark_refused(datetime.now(IST))
+            self.status.message = "NSE does not answer this server"
         except Exception as exc:  # noqa: BLE001 - shown to the user; what was saved is kept
             logger.warning("NSE stock data stopped: %s", exc)
             self.problem = str(exc)
@@ -673,7 +758,7 @@ def _closing_chain(symbol: str, expiry: date, rows: list[tuple[Any, ...]]) -> Cl
     )
 
 
-def _lots_of(contracts: list[_Contract]) -> dict[str, dict[date, int]]:
+def _lots_of(contracts: list[Contract]) -> dict[str, dict[date, int]]:
     lots: dict[str, dict[date, int]] = {}
     for c in contracts:
         if c.lot_size > 0:

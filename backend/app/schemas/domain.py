@@ -1656,6 +1656,7 @@ class StockSyncSchema(BaseModel):
     total_days: int
     message: str
     problem: str  # why the newest data is missing, if it is
+    nse_refuses: bool = False  # NSE turns this server away: Dhan's closing quotes are used
 
 
 class StocksResponse(BaseModel):

@@ -36,6 +36,10 @@ change here.
 | Closing prices, open interest, volatility, position limits | NSE's daily files | every evening |
 | Ban list and largest order size | NSE's daily files | daily |
 
+NSE turns some hosting companies away, Render among them. Then the evening figures come from Dhan's quotes
+after 4 PM (about 80 seconds for all stocks). The ban list, the position limit and past days are missing in
+that case. The page says so and links to NSE's list. The app asks NSE again once a day.
+
 Without NSE's files the chains and orders still work, and the Stocks page says what is missing. Around a
 split or bonus share NSE compares old prices with new ones; such a change is left empty.
 

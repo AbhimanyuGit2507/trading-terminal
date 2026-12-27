@@ -20,8 +20,10 @@ from app.schemas.domain import BacktestLegRule, BacktestRunRequest
 from app.services.backtest_engine import run_parquet_backtest
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
+from app.services.dhan_stock_day import fetch_from_dhan
 from app.services.historical_ingestor import HistoricalOptionBar, write_parquet_partitions
 from app.services.stock_days import (
+    StockData,
     StockDay,
     parse_ban_list,
     parse_contracts,
@@ -279,3 +281,80 @@ def test_the_stocks_page_and_names_that_do_not_exist() -> None:
         for path in ("/stocks/NOSUCH/history", "/market/chain?symbol=NOSUCH"):
             answer = client.get(f"/api/v1{path}")
             assert answer.status_code in (404, 422), path
+
+
+# ---------------------------------------------------------------- Dhan's quotes instead of NSE's files
+
+THU, WED = date(2026, 12, 24), date(2026, 12, 23)
+
+
+def _dhan_quotes(day: date, oi: int, calls: list[int]) -> Any:
+    async def quotes(wanted: dict[str, list[int]]) -> dict[str, dict[str, Any]]:
+        calls.append(sum(len(ids) for ids in wanted.values()))
+        answer: dict[str, dict[str, Any]] = {}
+        for segment, ids in wanted.items():
+            for number in ids:
+                price, volume = (298.0, 9) if segment == "NSE_EQ" else (302.0 if number < 1000 else 6.0, 17250)
+                traded = f"{day:%d/%m/%Y} 15:29:58"
+                if number == 1011:  # did not trade for days, but is open
+                    traded, volume = "01/12/2026 10:00:00", 0
+                answer.setdefault(segment, {})[str(number)] = {
+                    "last_price": price, "last_trade_time": traded, "net_change": 2.0, "volume": volume, "oi": oi,
+                }
+        return answer
+
+    return quotes
+
+
+async def test_a_day_from_dhans_quotes(tmp_path: Path) -> None:
+    master, calls = _loaded(tmp_path), []  # type: ignore[var-annotated]
+    got = await fetch_from_dhan(_dhan_quotes(THU, 5000, calls), master, THU, {("ITC", DEC, 0.0, "FUT"): 4000}, pause_s=0)
+    assert got is not None and calls == [2, 27]
+    contracts, before = got
+    assert before == {"ITC": 296.0, "M&M": 296.0}
+    future = next(c for c in contracts if c.kind == "FUT" and c.expiry == DEC)
+    assert (future.close, future.prev_close, future.oi_change, future.lots_traded, future.spot) == (302, 300, 1000, 10, 298)
+    quiet = next(c for c in contracts if c.strike == 310 and c.kind == "PE" and c.expiry == DEC)
+    assert (quiet.close, quiet.oi) == (0.0, 5000)  # an old price is not that day's price
+    assert await fetch_from_dhan(_dhan_quotes(WED, 1, calls), master, THU, {}, pause_s=0) is None
+
+
+async def test_dhan_steps_in_when_nse_turns_the_server_away(tmp_path: Path) -> None:
+    master, asked, saved = _loaded(tmp_path), [], []  # type: ignore[var-annotated]
+
+    def nse(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(403)
+
+    async def nothing(*_: Any) -> dict[str, Any]:
+        return {}
+
+    async def ask_dhan(day: date, open_before: Any) -> Any:
+        saved.append(day)
+        return await fetch_from_dhan(_dhan_quotes(day, 5000 if day == WED else 6000, []), master, day, open_before, pause_s=0)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(nse)) as client:
+        data = StockData(tmp_path / "pq", nothing, nothing, nothing, client=client, ask_dhan=ask_dhan)  # type: ignore[arg-type]
+        evening = datetime(2026, 12, 23, 16, 20, tzinfo=IST)
+        for now in (evening, evening + timedelta(minutes=20), evening + timedelta(days=1)):
+            await data.refresh_rules(now)
+            await data.keep_current(now)
+        assert data.nse_refuses and data.problem == ""
+        assert len(asked) == 2  # once a day, not again and again
+        assert not data.start(WED, THU)
+    assert saved == [WED, THU] and data.stored_days() == [WED, THU]
+    first, second = data.history("ITC")
+    assert (first.future_oi_change, _day(first).build_up, _day(first).future_oi_change_pct) == (None, None, None)
+    assert (second.future_oi_change, _day(second).build_up, _day(second).future_oi_change_pct) == (2000, "LONG_BUILDUP", 20.0)
+    chain = data.closing_chain("ITC", DEC)
+    assert chain is not None and (chain.spot, chain.future, chain.as_of.date()) == (298.0, 302.0, THU)
+
+
+def test_when_dhans_quotes_stand_still() -> None:
+    def session(*at: int) -> date | None:
+        return StockData.last_session(datetime(2026, 12, *at, tzinfo=IST))
+
+    assert session(27, 12, 0) == THU  # Sunday, and Friday was a holiday
+    assert session(28, 7, 0) == THU
+    assert session(28, 9, 0) is session(28, 15, 50) is None
+    assert session(28, 16, 5) == date(2026, 12, 28)

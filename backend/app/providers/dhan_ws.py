@@ -72,6 +72,7 @@ logger = logging.getLogger(__name__)
 DHAN_FEED_WS_BASE = "wss://api-feed.dhan.co"
 DHAN_OPTION_CHAIN_URL = "https://api.dhan.co/v2/optionchain"
 DHAN_EXPIRY_LIST_URL = "https://api.dhan.co/v2/optionchain/expirylist"
+DHAN_QUOTE_URL = "https://api.dhan.co/v2/marketfeed/quote"
 DHAN_INTRADAY_CHART_URL = "https://api.dhan.co/v2/charts/intraday"
 
 _UNDERLYING_SCRIP_ID: dict[str, int] = {
@@ -338,6 +339,21 @@ class DhanLiveMarketProvider:
             return await self._http_client.post(url, headers=headers, json=body)
         async with create_dhan_httpx_client(timeout=8.0) as client:
             return await client.post(url, headers=headers, json=body)
+
+    async def market_quotes(self, wanted: dict[str, list[int]]) -> dict[str, dict[str, Any]]:
+        """Dhan's quotes of up to 1000 contracts: segment -> id -> quote. At most one request a second."""
+        for wait_s in (3.0, 8.0, 0.0):
+            headers = self._dhan_headers()
+            if headers is None:
+                raise RuntimeError("Dhan is not connected.")
+            resp = await self._post_dhan(DHAN_QUOTE_URL, headers, wanted)
+            if resp.status_code == 200:
+                data = resp.json().get("data")
+                return data if isinstance(data, dict) else {}
+            if resp.status_code != 429 and resp.status_code < 500:
+                break
+            await asyncio.sleep(wait_s)
+        raise RuntimeError(f"Dhan answered HTTP {resp.status_code} to a request for quotes.")
 
     async def hot_reload(
         self,

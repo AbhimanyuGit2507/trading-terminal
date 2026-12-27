@@ -4776,6 +4776,11 @@ export interface components {
             message: string;
             /** Problem */
             problem: string;
+            /**
+             * Nse Refuses
+             * @default false
+             */
+            nse_refuses: boolean;
         };
         /** StocksResponse */
         StocksResponse: {

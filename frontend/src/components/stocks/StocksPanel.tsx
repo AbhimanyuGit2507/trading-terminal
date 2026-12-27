@@ -186,8 +186,8 @@ export function StocksPanel() {
             <p className="mt-0.5 text-xs text-slate-400">
               {data.stocks.length} stocks with options.{" "}
               {data.trade_date
-                ? `NSE's closing figures of ${formatShortExpiry(data.trade_date)}. New ones come every evening.`
-                : "NSE's closing figures are not here yet."}
+                ? `Closing figures of ${formatShortExpiry(data.trade_date)}, from ${sync.nse_refuses ? "Dhan" : "NSE"}. New ones come every evening.`
+                : "The closing figures are not here yet."}
             </p>
           </div>
           <div className="sm:text-right">
@@ -196,7 +196,7 @@ export function StocksPanel() {
                 Fetching past days: {sync.done_days} of {sync.total_days}
               </p>
             ) : (
-              data.stored_days < 200 && (
+              data.stored_days < 200 && !sync.nse_refuses && (
                 <button type="button" className={QUIET_BUTTON} onClick={() => void fetchHistory()}>
                   Get a year of history
                 </button>
@@ -209,7 +209,14 @@ export function StocksPanel() {
         </div>
         <Problem text={problem ?? (sync.problem || null)} />
         {!(data.ban_day && data.ban_day >= getIstDateStr()) && (
-          <p className="mt-2 text-xs text-amber-200">NSE&apos;s ban list for today is not here yet, so banned stocks are not marked.</p>
+          <p className="mt-2 text-xs text-amber-200">
+            {sync.nse_refuses ? "NSE does not answer this server, so " : "NSE's ban list for today is not here yet, so "}
+            banned stocks are not marked. Look at{" "}
+            <a className="underline" href="https://nsearchives.nseindia.com/content/fo/fo_secban.csv" target="_blank" rel="noreferrer">
+              NSE&apos;s list
+            </a>{" "}
+            before you trade a stock.
+          </p>
         )}
         {banned.length > 0 && (
           <p className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-100">
