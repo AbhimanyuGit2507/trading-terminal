@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { Clock } from "@/components/ui/Clock";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body className="min-h-screen bg-[#0b0f17] text-slate-100 antialiased selection:bg-blue-500/30">
         {children}
+        <Clock />
         <script dangerouslySetInnerHTML={{ __html: STUCK }} />
       </body>
     </html>

@@ -216,7 +216,11 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
     if (!container) return;
     const atmRow = container.querySelector<HTMLElement>(`[data-strike="${effectiveAtmStrike}"]`);
     if (atmRow) {
-      atmRow.scrollIntoView({ block: "center", behavior });
+      // Only the table moves. scrollIntoView would move the whole page too, which on a phone hides the menu.
+      const box = container.getBoundingClientRect();
+      const row = atmRow.getBoundingClientRect();
+      const top = container.scrollTop + row.top - box.top - (container.clientHeight - row.height) / 2;
+      container.scrollTo({ top, behavior });
     }
   }, [effectiveAtmStrike]);
 

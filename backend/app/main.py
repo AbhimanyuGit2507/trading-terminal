@@ -39,6 +39,7 @@ from app.api.v1 import (
     backtest,
     broker,
     charts,
+    dhan_login,
     intraday,
     journal,
     market,
@@ -420,6 +421,8 @@ app = FastAPI(
 _PUBLIC_API_PATHS = {
     f"{settings.api_v1_prefix}/system/auth-status",
     f"{settings.api_v1_prefix}/system/auth-verify",
+    # A phone comes here from Dhan's login page. It only works while a login request is open.
+    f"{settings.api_v1_prefix}/dhan-login/return",
 }
 
 
@@ -555,6 +558,7 @@ app.include_router(charts.router, prefix=settings.api_v1_prefix)
 app.include_router(orders.router, prefix=settings.api_v1_prefix)
 app.include_router(intraday.router, prefix=settings.api_v1_prefix)
 app.include_router(accounts.router, prefix=settings.api_v1_prefix)
+app.include_router(dhan_login.router, prefix=settings.api_v1_prefix)
 app.include_router(strategies.router, prefix=settings.api_v1_prefix)
 app.include_router(simulator.router, prefix=settings.api_v1_prefix)
 app.include_router(broker.router, prefix=settings.api_v1_prefix)

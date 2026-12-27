@@ -998,6 +998,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dhan-login/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Come Back From Dhan
+         * @description The only call here without the passcode: the phone that scanned the code doesn't have it.
+         */
+        post: operations["come_back_from_dhan_api_v1_dhan_login_return_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dhan-login/{account}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Login */
+        post: operations["start_login_api_v1_dhan_login__account__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dhan-login/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Login Status */
+        get: operations["login_status_api_v1_dhan_login__account__get"];
+        put?: never;
+        post?: never;
+        /** Forget Key */
+        delete: operations["forget_key_api_v1_dhan_login__account__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/strategies": {
         parameters: {
             query?: never;
@@ -2638,6 +2693,54 @@ export interface components {
             crashes: components["schemas"]["CrashDaySchema"][];
             /** Buckets */
             buckets: components["schemas"]["CrashBucketSchema"][];
+        };
+        /** DhanQrReturnRequest */
+        DhanQrReturnRequest: {
+            /** Account */
+            account: string;
+            /** Token Id */
+            token_id: string;
+        };
+        /** DhanQrReturnResponse */
+        DhanQrReturnResponse: {
+            /** Connected */
+            connected: boolean;
+        };
+        /**
+         * DhanQrStartRequest
+         * @description Empty to use the key saved before.
+         */
+        DhanQrStartRequest: {
+            /** Client Id */
+            client_id?: string | null;
+            /** Api Key */
+            api_key?: string | null;
+            /** Api Secret */
+            api_secret?: string | null;
+        };
+        /** DhanQrStartResponse */
+        DhanQrStartResponse: {
+            /** Login Url */
+            login_url: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /** DhanQrStatusResponse */
+        DhanQrStatusResponse: {
+            /** Key Saved */
+            key_saved: boolean;
+            /** Client Id Masked */
+            client_id_masked?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "NONE" | "WAITING" | "DONE" | "EXPIRED";
+            /** Problem */
+            problem?: string | null;
         };
         /** DhanStatusResponse */
         DhanStatusResponse: {
@@ -6923,6 +7026,134 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BrokerAccountSchema"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    come_back_from_dhan_api_v1_dhan_login_return_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DhanQrReturnRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DhanQrReturnResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_login_api_v1_dhan_login__account__start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DhanQrStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DhanQrStartResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    login_status_api_v1_dhan_login__account__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DhanQrStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_key_api_v1_dhan_login__account__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

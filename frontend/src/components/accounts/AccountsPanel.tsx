@@ -19,6 +19,7 @@ import type { AccountPositions, BrokerAccount } from "@/lib/api/types";
 import { copiesText, hasCopyProblem, loginText, lossLimitText } from "@/lib/accounts";
 import { formatInr, formatIstDateTime } from "@/lib/format";
 import { NO_PRICE } from "@/lib/prices";
+import { DhanQrLogin } from "@/components/accounts/DhanQrLogin";
 import { useAccountsStore } from "@/stores/accountsStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
@@ -67,7 +68,8 @@ function Toggle({
 
 function LoginForm({ account, onDone }: { account: BrokerAccount; onDone: () => void }) {
   const put = useAccountsStore((s) => s.put);
-  const [way, setWay] = useState<"token" | "totp">("token");
+  const load = useAccountsStore((s) => s.load);
+  const [way, setWay] = useState<"qr" | "token" | "totp">("qr");
   const [clientId, setClientId] = useState("");
   const [token, setToken] = useState("");
   const [pin, setPin] = useState("");
@@ -109,14 +111,17 @@ function LoginForm({ account, onDone }: { account: BrokerAccount; onDone: () => 
   );
 
   return (
-    <form
-      onSubmit={(e) => void connect(e)}
+    <section
       className="space-y-2 rounded-lg border border-slate-700 bg-slate-900 p-3"
       aria-label={`Dhan login of ${account.name}`}
     >
       <p className="text-[11px] text-slate-400">
-        {account.name} makes the token in their own Dhan login: web.dhan.co, Access DhanHQ APIs. The free
-        trading API is enough. Prices come from the main account.
+        {way === "qr"
+          ? `${account.name} scans a code and logs in on Dhan's own page. The PIN is never typed here.`
+          : way === "token"
+            ? `${account.name} makes the token in their own Dhan login: web.dhan.co, Access DhanHQ APIs.`
+            : "The Dhan PIN and the 6-digit code from an authenticator app, not from an SMS. Set the app up first: web.dhan.co, Access DhanHQ APIs, Set up TOTP. The PIN is not stored."}{" "}
+        The free trading API is enough. Prices come from the main account.
       </p>
       <div className="flex">
         <Choice
@@ -124,32 +129,39 @@ function LoginForm({ account, onDone }: { account: BrokerAccount; onDone: () => 
           value={way}
           onChange={setWay}
           options={[
+            { value: "qr", label: "QR code" },
             { value: "token", label: "Paste a token" },
             { value: "totp", label: "PIN and code" },
           ]}
         />
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {field("Dhan client ID", clientId, setClientId)}
-        {way === "token" ? (
-          field("Access token", token, setToken, true)
-        ) : (
-          <div className="grid grid-cols-2 gap-2">
-            {field("PIN", pin, setPin, true)}
-            {field("6-digit code", totp, setTotp)}
-          </div>
-        )}
-      </div>
-      <div className="flex gap-2">
-        <button type="submit" disabled={busy} className={`${BUTTON} bg-blue-600 hover:bg-blue-500`}>
-          {busy ? "Checking with Dhan…" : "Connect"}
-        </button>
-        <button type="button" onClick={onDone} className={QUIET_BUTTON}>
-          Cancel
-        </button>
-      </div>
-      <Problem text={problem} />
-    </form>
+      {way === "qr" ? (
+        <DhanQrLogin account={account.id} onDone={() => load().then(onDone)} />
+      ) : (
+        <form onSubmit={(e) => void connect(e)} className="space-y-2">
+        <div className="grid gap-2 sm:grid-cols-2">
+          {field("Dhan client ID", clientId, setClientId)}
+          {way === "token" ? (
+            field("Access token", token, setToken, true)
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              {field("PIN", pin, setPin, true)}
+              {field("6-digit code", totp, setTotp)}
+            </div>
+          )}
+        </div>
+        <div className="flex gap-2">
+          <button type="submit" disabled={busy} className={`${BUTTON} bg-blue-600 hover:bg-blue-500`}>
+            {busy ? "Checking with Dhan…" : "Connect"}
+          </button>
+          <button type="button" onClick={onDone} className={QUIET_BUTTON}>
+            Cancel
+          </button>
+        </div>
+        <Problem text={problem} />
+        </form>
+      )}
+    </section>
   );
 }
 

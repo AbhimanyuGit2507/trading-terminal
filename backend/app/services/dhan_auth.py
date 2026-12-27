@@ -48,12 +48,20 @@ def _as_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(UTC)
 
 
-def _mask_client_id(cid: str | None) -> str | None:
+def mask_client_id(cid: str | None) -> str | None:
     if not cid:
         return None
     if len(cid) <= 4:
         return "*" * len(cid)
     return f"{cid[:2]}{'*' * (len(cid) - 4)}{cid[-2:]}"
+
+
+def dhan_says(data: Any) -> str:
+    """Dhan's own words about a refused login. It words them differently from call to call."""
+    if not isinstance(data, dict):
+        return ""
+    said = next((data[k] for k in ("message", "errorMessage", "remarks", "errorDescription") if data.get(k)), "")
+    return redact_secrets(str(said))[:200]
 
 
 def _parse_dhan_expiry(raw: Any) -> datetime:
@@ -308,7 +316,7 @@ class DhanTokenManager:
             ) from exc
 
         if resp.status_code >= 400:
-            raise DhanAuthError(f"Dhan TOTP token generation failed (HTTP {resp.status_code}).")
+            raise DhanAuthError(f"Dhan did not accept the PIN and code (HTTP {resp.status_code}).")
 
         try:
             data = resp.json()
@@ -316,7 +324,8 @@ class DhanTokenManager:
             raise DhanAuthError("Dhan TOTP endpoint returned invalid JSON.") from exc
         new_token = str(data.get("accessToken") or data.get("token") or "").strip()
         if not new_token:
-            raise DhanAuthError("Dhan TOTP endpoint returned empty access token.")
+            # Dhan answers a wrong PIN or code with "200 OK" and a message.
+            raise DhanAuthError(f"Dhan did not accept the login: {dhan_says(data) or 'it gave no token'}.")
 
         return await self.validate_and_save_token(
             session=session,
@@ -459,7 +468,7 @@ class DhanTokenManager:
         return DhanStatusResponse(
             connected=connected,
             mode=mode,
-            client_id_masked=_mask_client_id(self.client_id),
+            client_id_masked=mask_client_id(self.client_id),
             account_name=self.account_name,
             ucc=self.ucc,
             expires_at=exp_utc,

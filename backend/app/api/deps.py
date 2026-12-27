@@ -16,6 +16,7 @@ from app.providers.virtual_broker import VirtualSimulatorBroker
 from app.services.accounts import AccountHub
 from app.services.approvals import Approvals
 from app.services.dhan_auth import DhanTokenManager
+from app.services.dhan_login import DhanQrLogins
 from app.services.dhan_scrip_master import DhanScripMaster
 from app.services.discipline_guard import DisciplineGuard
 from app.services.eod_history import EOD_SYMBOL, EodHistoryService
@@ -32,6 +33,11 @@ from app.services.watcher import Watcher
 @lru_cache
 def get_token_manager() -> DhanTokenManager:
     return DhanTokenManager()
+
+
+@lru_cache
+def get_qr_logins() -> DhanQrLogins:
+    return DhanQrLogins()
 
 
 @lru_cache

@@ -534,6 +534,35 @@ class DhanTokenSaveRequest(BaseModel):
     access_token: Pasted = Field(min_length=8)
 
 
+class DhanQrStartRequest(BaseModel):
+    """Empty to use the key saved before."""
+
+    client_id: Pasted | None = Field(default=None, min_length=2, max_length=64)
+    api_key: Pasted | None = Field(default=None, min_length=4, max_length=200)
+    api_secret: Pasted | None = Field(default=None, min_length=4, max_length=200)
+
+
+class DhanQrStartResponse(BaseModel):
+    login_url: str
+    expires_at: datetime
+
+
+class DhanQrStatusResponse(BaseModel):
+    key_saved: bool
+    client_id_masked: str | None = None
+    state: Literal["NONE", "WAITING", "DONE", "EXPIRED"]
+    problem: str | None = None  # why the last code was refused
+
+
+class DhanQrReturnRequest(BaseModel):
+    account: str = Field(pattern=r"^[a-z0-9]{1,24}$")
+    token_id: str = Field(pattern=r"^[A-Za-z0-9._~-]{8,400}$")
+
+
+class DhanQrReturnResponse(BaseModel):
+    connected: bool
+
+
 class DhanTotpGenerateRequest(BaseModel):
     client_id: str = Field(min_length=2, max_length=64)
     pin: str = Field(min_length=4, max_length=12)

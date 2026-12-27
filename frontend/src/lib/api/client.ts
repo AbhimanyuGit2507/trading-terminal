@@ -11,6 +11,8 @@ import type {
   BacktestRunResponse,
   BatchOrderRequest,
   BrokerAccount,
+  DhanLoginStart,
+  DhanLoginStatus,
   BrokerAccountUpdate,
   BrokerActionResponse,
   BrokerOrderRecord,
@@ -718,6 +720,26 @@ export function saveAccountToken(id: string, req: DhanTokenSaveRequest): Promise
 
 export function generateAccountTotp(id: string, req: DhanTotpGenerateRequest): Promise<BrokerAccount> {
   return apiFetch(`/api/v1/accounts/${id}/generate-totp`, { method: "POST", body: JSON.stringify(req) });
+}
+
+/** Logging in on Dhan's own page, from a QR code. `account` is "main" or an account's id. */
+export function startDhanLogin(
+  account: string,
+  key: { client_id?: string; api_key?: string; api_secret?: string }
+): Promise<DhanLoginStart> {
+  return apiFetch(`/api/v1/dhan-login/${account}/start`, { method: "POST", body: JSON.stringify(key) });
+}
+
+export function getDhanLogin(account: string): Promise<DhanLoginStatus> {
+  return apiFetch(`/api/v1/dhan-login/${account}`);
+}
+
+export function forgetDhanKey(account: string): Promise<void> {
+  return apiFetch(`/api/v1/dhan-login/${account}`, { method: "DELETE" });
+}
+
+export function finishDhanLogin(account: string, code: string): Promise<{ connected: boolean }> {
+  return apiFetch("/api/v1/dhan-login/return", { method: "POST", body: JSON.stringify({ account, token_id: code }) });
 }
 
 export function renewAllTokens(): Promise<{ accounts: AccountCopy[] }> {

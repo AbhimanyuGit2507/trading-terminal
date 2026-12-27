@@ -60,7 +60,7 @@ async def _sync_recent_nifty(client_id: str, access_token: str) -> None:
             logger.warning("Could not back up recent NIFTY prices: %s", exc.__class__.__name__)
 
 
-def _schedule_recent_nifty_sync(manager: DhanTokenManager) -> None:
+def schedule_recent_nifty_sync(manager: DhanTokenManager) -> None:
     if manager.has_live_credentials():
         asyncio.create_task(
             _sync_recent_nifty(str(manager.client_id or ""), str(manager.access_token or ""))
@@ -81,7 +81,7 @@ async def save_dhan_token(
             client_id=req.client_id,
             access_token=req.access_token,
         )
-        _schedule_recent_nifty_sync(manager)
+        schedule_recent_nifty_sync(manager)
         return status
     except DhanAuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -94,7 +94,7 @@ async def renew_dhan_token(
 ) -> DhanStatusResponse:
     try:
         status = await manager.renew_active_token(session=session)
-        _schedule_recent_nifty_sync(manager)
+        schedule_recent_nifty_sync(manager)
         return status
     except DhanAuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -115,7 +115,7 @@ async def generate_dhan_totp_token(
             pin=req.pin,
             totp=req.totp,
         )
-        _schedule_recent_nifty_sync(manager)
+        schedule_recent_nifty_sync(manager)
         return status
     except DhanAuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

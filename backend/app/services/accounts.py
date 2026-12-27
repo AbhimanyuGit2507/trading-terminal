@@ -41,6 +41,7 @@ from app.db.models import (
     LiveOrderModel,
     PositionCorrectionModel,
     RiskConfigModel,
+    SystemSettingModel,
     VirtualOrderModel,
 )
 from app.providers.base import ExecutionProvider, MarginProvider, MarketDataProvider
@@ -67,6 +68,7 @@ from app.schemas.domain import (
     RiskConfigUpdateRequest,
 )
 from app.services.dhan_auth import DhanAuthError, DhanTokenManager
+from app.services.dhan_login import setting_key
 from app.services.dhan_scrip_master import DhanScripMaster
 from app.services.risk_guard import NOT_LOADED, RiskGuardService, is_market_hours_ist
 
@@ -444,6 +446,7 @@ class AccountHub:
                 )
             for table, key in (
                 (BrokerCredentialModel, BrokerCredentialModel.broker == account.tokens.slot),
+                (SystemSettingModel, SystemSettingModel.key == setting_key(account.tokens.slot)),
                 (RiskConfigModel, RiskConfigModel.id == f"acct:{account.id}"),
                 (BrokerAccountModel, BrokerAccountModel.id == account.id),
             ):

@@ -168,10 +168,10 @@ export function TopBar() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0d131f]/95 backdrop-blur">
-      <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-2.5 px-4 py-2">
+      <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-2.5 py-2 pl-4 pr-[84px]">
         {/* Brand + 5 StockMock Primary Modes + Index Switcher */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 border-r border-slate-800 pr-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 border-r border-slate-800 pr-2">
             <div className="flex h-7 w-7 items-center justify-center rounded-md border border-teal-500/40 bg-teal-500/15 text-teal-400">
               <Activity className="h-4 w-4" />
             </div>

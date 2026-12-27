@@ -77,6 +77,13 @@ Render's free plan gives 750 hours a month and puts the server to sleep after 15
 - **An open page** keeps the server awake while it is used. After 15 minutes without a touch it pauses if the market is closed, or if it is in the background with no open Builder orders. A touch carries on. A page left open carries on by itself when the market opens.
 - If both visits fail, the server sleeps until someone opens the app.
 
+## Logging in to Dhan
+
+- **QR code.** Once per account, its owner makes an API key at web.dhan.co with the Redirect URL the app shows, and enters it here with the client ID. It lasts 12 months and is stored encrypted. After that, "Show QR code" opens Dhan's own login page on the phone, and Dhan sends a code back to `/dhan-login/<account>`. One request is open for 10 minutes, takes only that client's login, and works once. If the site's address changes, the Redirect URL at Dhan has to change too.
+- **Paste a token,** made at web.dhan.co each day.
+- **PIN and code.** The Dhan PIN and a code from an authenticator app set up at Dhan. Neither is stored.
+- Dhan has no way to show its own web login QR in another app. Only tested against a simulated Dhan: the QR login, and whether such a token can be extended the next day like a pasted one.
+
 ## Journal, rules, alerts and crash drill
 
 - **Journal.** Copies the account's trades from Dhan, reading only. Legs opened within 2 minutes count as one trade. It prices seven habits, such as rushing back in after a loss.

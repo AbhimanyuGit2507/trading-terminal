@@ -2723,6 +2723,175 @@
         }
       }
     },
+    "/api/v1/dhan-login/return": {
+      "post": {
+        "tags": [
+          "dhan-login"
+        ],
+        "summary": "Come Back From Dhan",
+        "description": "The only call here without the passcode: the phone that scanned the code doesn't have it.",
+        "operationId": "come_back_from_dhan_api_v1_dhan_login_return_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DhanQrReturnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DhanQrReturnResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dhan-login/{account}/start": {
+      "post": {
+        "tags": [
+          "dhan-login"
+        ],
+        "summary": "Start Login",
+        "operationId": "start_login_api_v1_dhan_login__account__start_post",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DhanQrStartRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DhanQrStartResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dhan-login/{account}": {
+      "get": {
+        "tags": [
+          "dhan-login"
+        ],
+        "summary": "Login Status",
+        "operationId": "login_status_api_v1_dhan_login__account__get",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DhanQrStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "dhan-login"
+        ],
+        "summary": "Forget Key",
+        "operationId": "forget_key_api_v1_dhan_login__account__delete",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Account"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/strategies": {
       "get": {
         "tags": [
@@ -6942,6 +7111,150 @@
           "buckets"
         ],
         "title": "CrashDrillResponse"
+      },
+      "DhanQrReturnRequest": {
+        "properties": {
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z0-9]{1,24}$",
+            "title": "Account"
+          },
+          "token_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._~-]{8,400}$",
+            "title": "Token Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account",
+          "token_id"
+        ],
+        "title": "DhanQrReturnRequest"
+      },
+      "DhanQrReturnResponse": {
+        "properties": {
+          "connected": {
+            "type": "boolean",
+            "title": "Connected"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connected"
+        ],
+        "title": "DhanQrReturnResponse"
+      },
+      "DhanQrStartRequest": {
+        "properties": {
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "api_secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Secret"
+          }
+        },
+        "type": "object",
+        "title": "DhanQrStartRequest",
+        "description": "Empty to use the key saved before."
+      },
+      "DhanQrStartResponse": {
+        "properties": {
+          "login_url": {
+            "type": "string",
+            "title": "Login Url"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "login_url",
+          "expires_at"
+        ],
+        "title": "DhanQrStartResponse"
+      },
+      "DhanQrStatusResponse": {
+        "properties": {
+          "key_saved": {
+            "type": "boolean",
+            "title": "Key Saved"
+          },
+          "client_id_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id Masked"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "WAITING",
+              "DONE",
+              "EXPIRED"
+            ],
+            "title": "State"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key_saved",
+          "state"
+        ],
+        "title": "DhanQrStatusResponse"
       },
       "DhanStatusResponse": {
         "properties": {

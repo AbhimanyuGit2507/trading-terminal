@@ -17,12 +17,13 @@ import {
   renewDhanToken,
   saveDhanToken,
 } from "@/lib/api/client";
+import { DhanQrLogin } from "@/components/accounts/DhanQrLogin";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
 
-type ModalTab = "paste" | "renew";
+type ModalTab = "qr" | "paste" | "renew";
 
 export function DhanConnectModal() {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -350,6 +351,17 @@ export function DhanConnectModal() {
         <div className="flex gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs font-medium dark:border-slate-800 dark:bg-slate-900">
           <button
             type="button"
+            onClick={() => setTab("qr")}
+            className={`flex-1 rounded-md py-1.5 transition-colors ${
+              tab === "qr"
+                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+            }`}
+          >
+            QR Login
+          </button>
+          <button
+            type="button"
             onClick={() => setTab("paste")}
             className={`flex-1 rounded-md py-1.5 transition-colors ${
               tab === "paste"
@@ -368,11 +380,19 @@ export function DhanConnectModal() {
                 : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
             }`}
           >
-            Renew / TOTP Login
+            Renew / PIN and code
           </button>
         </div>
 
-        {tab === "paste" ? (
+        {tab === "qr" ? (
+          <DhanQrLogin
+            account="main"
+            onDone={async () => {
+              setTab("paste");
+              await applyNewStatus(await getDhanStatus(), "Connected to Dhan.");
+            }}
+          />
+        ) : tab === "paste" ? (
           <form onSubmit={(e) => void handleSaveToken(e)} className="space-y-3 text-xs">
             <div className="flex items-center justify-between rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] text-blue-900 dark:border-blue-500/30 dark:bg-blue-950/30 dark:text-blue-200">
               <span>Generate your 24h access token from DhanHQ Web &rarr; Access DhanHQ APIs.</span>
@@ -467,7 +487,7 @@ export function DhanConnectModal() {
 
             <form onSubmit={(e) => void handleGenerateTotp(e)} className="space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800">
               <div className="font-semibold text-slate-800 dark:text-slate-200">
-                Or Generate via PIN + TOTP (PIN is never stored)
+                Or log in with PIN and authenticator code (the PIN is never stored)
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <div>
