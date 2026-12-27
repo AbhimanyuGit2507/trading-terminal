@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CalendarOff, Clock, Download, Plus, Sliders, X } from "lucide-react";
+import { DatePicker } from "@/components/ui/DatePicker";
 import {
   getMarketSchedule,
   triggerAutoIngestNow,
@@ -283,11 +284,11 @@ export function AdminMarketModal() {
               Market Holidays ({holidays.length})
             </span>
             <div className="flex items-center gap-1.5">
-              <input
-                type="date"
+              <DatePicker
+                label="New market holiday"
                 value={newHoliday}
-                onChange={(e) => setNewHoliday(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-white"
+                onChange={setNewHoliday}
+                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white"
               />
               <button
                 type="button"

@@ -36,6 +36,7 @@ These could only be tested against a simulated Dhan, so the first live test is t
 - An order whose answer was lost is looked up, never sent again.
 - Exits go where the leg was opened (Paper, Sandbox or Live), whatever the screen is set to.
 - Every price shown was quoted by Dhan or recorded from the market. Without one, the screen shows `--` and says why, nothing can be traded at it, and loss limits pause.
+- The strike at the money is the listed strike nearest the chosen price: index, future or synthetic future. If that price is missing, the screen says so and uses the index. Presets start from the same strike. While the market is closed, the future shows its last price from Dhan. Past days hold no futures prices.
 - The kill switch only says "closed" once Dhan shows no positions and no order that could still fill. If not, it keeps trying, even after a server restart.
 - The loss limit keeps working if the database is down.
 - The loss limit, the kill switch and the logins are read back after a restart, and tried again while the database is slow. Until then nothing new can be opened; exits always work.
@@ -71,7 +72,7 @@ A token lasts 24 hours. The server extends it by itself every morning and evenin
 Render's free plan gives 750 hours a month and puts the server to sleep after 15 minutes without a visitor.
 
 - **Every day at 8:00 and 18:30** (up to 15 minutes later) Vercel opens `/api/wake`, which wakes the server for about 15 minutes. It extends the Dhan logins and stores the day's prices. The times are in `frontend/vercel.json`.
-- **A second visitor** comes from GitHub at about 8:07 and 18:37 (`.github/workflows/wake.yml`), but neither can be relied on: on 27 December 2026 Render answered both with `502 no-deploy` for minutes while the server slept, and woke at once for other visitors. GitHub stops such schedules after 60 days without activity in the repository; switch it on again under Actions.
+- **A second visitor** comes from GitHub at about 8:07 and 18:37 (`.github/workflows/wake.yml`), but neither can be relied on: on 27 December 2026 Render answered both with `502 no-deploy` for minutes while the server slept. Any visitor can get that answer; asking again gets through in the end. GitHub stops such schedules after 60 days without activity in the repository; switch it on again under Actions.
 - **From the first trading morning to 16:05 on the last day of the week it stays awake,** nights and a single holiday included, while a Dhan login is live. That is about 450 hours a month. On weekends it sleeps, so the login ends then: paste a new token before the week's first market open.
 - **An open page** keeps the server awake while it is used. After 15 minutes without a touch it pauses if the market is closed, or if it is in the background with no open Builder orders. A touch carries on. A page left open carries on by itself when the market opens.
 - If both visits fail, the server sleeps until someone opens the app.
@@ -81,7 +82,7 @@ Render's free plan gives 750 hours a month and puts the server to sleep after 15
 - **Journal.** Copies the account's trades from Dhan, reading only. Legs opened within 2 minutes count as one trade. It prices seven habits, such as rushing back in after a loss.
 - **Rules.** They stop new risk only. Exits and buying cover always go through. A stricter rule starts at once, a looser one the next day. If Dhan's trades can't be read, new live trades are refused. Trades made in Dhan's own app count but can't be stopped. Size is counted per contract, including what is open or waiting to fill, so splitting one contract into small orders changes nothing. Spreading the size over different strikes is not caught.
 - **Second person.** Live orders above a chosen size need a yes on Telegram. It covers exactly that order, once, for 10 minutes, and never sends the order itself.
-- **Alerts.** Fills, losses at 50% and 80% of the limit, token expiry, blocked trades, prices and a day summary. They are sent only while the server is awake.
+- **Alerts.** Fills, losses at 50% and 80% of the limit, token expiry, blocked trades, prices and a day summary. They are sent only while the server is awake. "Pause all" in the Alerts window stops everything to Telegram, loss limit warnings included, except requests to approve an order. What happened during a pause is not sent later.
 - **Crash drill.** What the open position would have made or lost on each day since 2021. On the 20 biggest days it missed a weekly straddle by 8% on average. Condors lost 13% more than shown, and 17,053 instead of 9,928 rupees on 4 June 2024.
 
 Not yet proven: Dhan's real trade history (built from its documentation) and a real Telegram bot. If Dhan leaves out a trade's contract details, the app looks it up by security ID; if that fails too, new live trades are refused rather than guessed.

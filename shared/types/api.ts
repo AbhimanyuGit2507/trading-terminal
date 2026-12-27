@@ -1653,11 +1653,18 @@ export interface components {
             approver: string | null;
             /** Muted */
             muted: ("ORDERS" | "RISK" | "CONNECTION" | "PRICE" | "PAPER" | "DISCIPLINE" | "SUMMARY")[];
+            /**
+             * Paused
+             * @default false
+             */
+            paused: boolean;
         };
         /** AlertSettingsUpdate */
         AlertSettingsUpdate: {
             /** Muted */
             muted?: ("ORDERS" | "RISK" | "CONNECTION" | "PRICE" | "PAPER" | "DISCIPLINE" | "SUMMARY")[] | null;
+            /** Paused */
+            paused?: boolean | null;
             /** Approver */
             approver?: string | null;
         };

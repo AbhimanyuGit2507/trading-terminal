@@ -664,7 +664,7 @@ export function getAlertSettings(): Promise<AlertSettings> {
   return apiFetch("/api/v1/alerts/settings");
 }
 
-export function updateAlertSettings(change: { muted?: AlertSettings["muted"]; approver?: string }): Promise<AlertSettings> {
+export function updateAlertSettings(change: { muted?: AlertSettings["muted"]; approver?: string; paused?: boolean }): Promise<AlertSettings> {
   return apiFetch("/api/v1/alerts/settings", { method: "PUT", body: JSON.stringify(change) });
 }
 

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { AtmBasis } from "@/lib/atm";
 import type { IndexSymbol } from "@/lib/api/types";
 
 export type ThemeMode = "dark";
@@ -7,7 +8,6 @@ export type DisplayQtyMode = "lots" | "qty";
 export type StrikeWindow = 15 | 25 | 999;
 export type ActiveDrawer = null | "strategies" | "orders" | "dhan" | "ingest" | "admin" | "alerts";
 export type NavMode = "home" | "intraday" | "backtest" | "simulator" | "builder" | "portfolio" | "option_chain" | "charts" | "automation" | "journal" | "accounts";
-export type AtmBasis = "spot" | "fut" | "synth";
 export type PayoffRightTab =
   | "graph"
   | "strategy"

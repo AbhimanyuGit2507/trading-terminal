@@ -118,7 +118,7 @@ export function HomePanel() {
       done: alerts ? alerts.people.length > 0 : null,
       failed: failed.includes("alerts"),
       title: "Get messages on your phone",
-      text: alerts?.people.length ? "Telegram is connected." : "Fills, stops, problems and a daily summary, through Telegram.",
+      text: alerts?.paused ? "Telegram alerts are paused." : alerts?.people.length ? "Telegram is connected." : "Fills, stops, problems and a daily summary, through Telegram.",
       action: "Alerts",
       go: () => setActiveDrawer("alerts"),
     },

@@ -46,6 +46,7 @@ class TelegramConfig:
     chats: dict[str, str] = field(default_factory=dict)  # chat id -> person's name
     muted: list[AlertKind] = field(default_factory=list)
     approver: str | None = None  # chat id of the person who approves large orders
+    paused: bool = False  # nothing is sent, whatever the kind; alerts still show in the app
 
     def public(self) -> AlertSettingsSchema:
         return AlertSettingsSchema(
@@ -53,6 +54,7 @@ class TelegramConfig:
             people=list(self.chats.values()),
             approver=self.chats.get(self.approver or ""),
             muted=self.muted,
+            paused=self.paused,
         )
 
 
@@ -72,6 +74,7 @@ async def load_config(session: AsyncSession) -> TelegramConfig:
         chats=dict(data.get("chats") or {}),
         muted=list(data.get("muted") or []),
         approver=data.get("approver"),
+        paused=bool(data.get("paused")),
     )
 
 
@@ -85,6 +88,7 @@ async def save_config(session: AsyncSession, config: TelegramConfig) -> None:
             "chats": config.chats,
             "muted": config.muted,
             "approver": config.approver,
+            "paused": config.paused,
         },
     )
     await session.commit()
@@ -183,6 +187,10 @@ class Notifier:
         self._last_clean: datetime | None = None
         self._config: TelegramConfig | None = None  # last one read, for when the database is down
 
+    def use(self, config: TelegramConfig) -> None:
+        """Settings just changed, also for alerts sent while the database is down."""
+        self._config = config
+
     def notify(self, kind: AlertKind, message: str, key: str | None = None) -> None:
         """Never blocks and never fails. With a key, the same event is told only once."""
         try:
@@ -225,7 +233,7 @@ class Notifier:
 
     async def _send_unsaved(self, event: _Event) -> None:
         """The database is down, which is when a risk alert matters most."""
-        if event.kind == "RISK" and self._config is not None:
+        if event.kind == "RISK" and self._config is not None and not self._config.paused:
             await self._send(self._config, event.message)
 
     async def _send(self, config: TelegramConfig, message: str) -> str:
@@ -262,7 +270,7 @@ class Notifier:
             config = self._config = await load_config(session)
             for alert in waiting:
                 at = alert.at if alert.at.tzinfo else alert.at.replace(tzinfo=UTC)
-                if not config.token or not config.chats or alert.kind in config.muted:
+                if config.paused or not config.token or not config.chats or alert.kind in config.muted:
                     alert.delivery = "OFF"
                 elif now - at > _RETRY_FOR:
                     alert.delivery = "FAILED"

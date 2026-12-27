@@ -254,7 +254,6 @@ async def get_oi_profile(
         futures_price=chain.futures_price,
         forward_price=chain.forward_price,
         atm_strike=chain.atm_strike,
-        strike_step=chain.strike_step,
         day_open=getattr(chain, "day_open", chain.spot),
     )
     return OiProfileResponse(

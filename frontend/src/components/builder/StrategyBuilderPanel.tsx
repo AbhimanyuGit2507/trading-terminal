@@ -41,6 +41,7 @@ import {
 } from "@/lib/presets";
 import { useBackendStore } from "@/stores/backendStore";
 import { useAccountsStore } from "@/stores/accountsStore";
+import { chosenAtmStrike } from "@/stores/atm";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { CommitNumberInput } from "@/components/ui/CommitNumberInput";
@@ -279,7 +280,7 @@ export function StrategyBuilderPanel() {
           );
         }
       }
-      const generated = buildPresetLegs(presetKey, snap, farSnap, 1);
+      const generated = buildPresetLegs(presetKey, { ...snap, atm_strike: chosenAtmStrike() }, farSnap, 1);
       if (generated.length > 0) {
         replaceWithLegs(generated, `${symbol} ${label}`);
       } else {

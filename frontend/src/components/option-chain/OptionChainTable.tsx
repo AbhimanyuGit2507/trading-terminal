@@ -13,12 +13,14 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type { OptionSide } from "@/lib/api/types";
+import { type AtmBasis, basisPrice, nearestStrike } from "@/lib/atm";
 import { formatCompactOi, formatShortExpiry, formatSignedCompactOi } from "@/lib/format";
 import { isPriced, showPrice, showWith, whyNotLive } from "@/lib/prices";
+import { useAtm } from "@/stores/atm";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
-import { type AtmBasis, type StrikeWindow, useUiStore } from "@/stores/uiStore";
+import { type StrikeWindow, useUiStore } from "@/stores/uiStore";
 import { OptionChainRowItem } from "./OptionChainRowItem";
 
 interface ContextMenuState {
@@ -32,14 +34,13 @@ function expiryCodeTag(idx: number, isMonthly: boolean, dte: number): string {
   return `${prefix}: ${dte} DTE`;
 }
 
-export function OptionChainTable() {
+/** `canHide`: beside the charts it can make room for them. On its own page there is nothing to make room for. */
+export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
   const strikes = useMarketStore((s) => s.strikes);
   const rowsByStrike = useMarketStore((s) => s.rowsByStrike);
-  const atmStrike = useMarketStore((s) => s.atmStrike);
-  const atmStrikeFut = useMarketStore((s) => s.atmStrikeFut);
-  const atmStrikeSynth = useMarketStore((s) => s.atmStrikeSynth);
-  const atmIv = useMarketStore((s) => s.atmIv);
-  const straddlePremium = useMarketStore((s) => s.straddlePremium);
+  const { basis: atmBasis, strike: effectiveAtmStrike, atmIv, straddlePremium } = useAtm();
+  const spot = useMarketStore((s) => s.spot);
+  const futuresPrice = useMarketStore((s) => s.futuresPrice);
   const pcr = useMarketStore((s) => s.pcr);
   const totalCallOi = useMarketStore((s) => s.totalCallOi);
   const totalPutOi = useMarketStore((s) => s.totalPutOi);
@@ -70,7 +71,7 @@ export function OptionChainTable() {
   const setStrikeWindow = useUiStore((s) => s.setStrikeWindow);
   const defaultLots = useUiStore((s) => s.defaultLots);
   const setDefaultLots = useUiStore((s) => s.setDefaultLots);
-  const atmBasis = useUiStore((s) => s.atmBasis);
+  const chosenBasis = useUiStore((s) => s.atmBasis);
   const setAtmBasis = useUiStore((s) => s.setAtmBasis);
   const addons = useUiStore((s) => s.addons);
   const toggleAddon = useUiStore((s) => s.toggleAddon);
@@ -124,24 +125,11 @@ export function OptionChainTable() {
     };
   }, [contextMenu]);
 
-  const effectiveAtmStrike = useMemo(() => {
-    if (atmBasis === "fut" && atmStrikeFut > 0) return atmStrikeFut;
-    if (atmBasis === "synth" && atmStrikeSynth > 0) return atmStrikeSynth;
-    return atmStrike;
-  }, [atmBasis, atmStrike, atmStrikeFut, atmStrikeSynth]);
-
   const visibleStrikes = useMemo(() => {
     if (strikes.length === 0) return [];
     if (strikeWindow >= 999) return strikes;
-    let atmIdx = 0;
-    let bestDiff = Infinity;
-    for (let i = 0; i < strikes.length; i++) {
-      const d = Math.abs(strikes[i] - effectiveAtmStrike);
-      if (d < bestDiff) {
-        bestDiff = d;
-        atmIdx = i;
-      }
-    }
+    const found = strikes.indexOf(effectiveAtmStrike);
+    const atmIdx = found >= 0 ? found : Math.floor(strikes.length / 2);
     const start = Math.max(0, atmIdx - strikeWindow);
     const end = Math.min(strikes.length, atmIdx + strikeWindow + 1);
     return strikes.slice(start, end);
@@ -235,13 +223,13 @@ export function OptionChainTable() {
   const lastAutoScrolledKeyRef = useRef("");
   useEffect(() => {
     if (visibleStrikes.length === 0 || effectiveAtmStrike <= 0) return;
-    const key = `${symbol}:${selectedChainExpiry}`;
+    const key = `${symbol}:${selectedChainExpiry}:${atmBasis}`;
     if (lastAutoScrolledKeyRef.current !== key) {
       lastAutoScrolledKeyRef.current = key;
       const timer = window.setTimeout(() => scrollToAtm("auto"), 40);
       return () => window.clearTimeout(timer);
     }
-  }, [symbol, selectedChainExpiry, visibleStrikes.length, effectiveAtmStrike, scrollToAtm]);
+  }, [symbol, selectedChainExpiry, atmBasis, visibleStrikes.length, effectiveAtmStrike, scrollToAtm]);
 
   const totOiSum = Math.max(1, totalCallOi + totalPutOi);
   const callPct = Math.round((totalCallOi / totOiSum) * 100);
@@ -328,7 +316,7 @@ export function OptionChainTable() {
           {isLoadingChain && (
             <span className="animate-pulse text-[11px] text-teal-400">Loading…</span>
           )}
-          <button
+          {canHide && <button
             type="button"
             onClick={() => setOptionChainHidden(true)}
             title="Hide Option Chain to expand charts"
@@ -336,7 +324,7 @@ export function OptionChainTable() {
           >
             <ChevronsLeft className="h-3.5 w-3.5" />
             <span>Hide</span>
-          </button>
+          </button>}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -440,9 +428,23 @@ export function OptionChainTable() {
                 { key: "fut", label: "Fut" },
                 { key: "synth", label: "Synth Fut" },
               ] as Array<{ key: AtmBasis; label: string }>
-            ).map((opt) => (
-              <label key={opt.key} className="inline-flex cursor-pointer items-center gap-1">
+            ).map((opt) => {
+              const price = basisPrice(opt.key, { spot, futuresPrice, forwardPrice });
+              const priced = isPriced(price);
+              return (
+              <label
+                key={opt.key}
+                title={
+                  priced
+                    ? `${opt.label} ${price.toFixed(1)}: ATM is ${nearestStrike(price, strikes)}`
+                    : opt.key === "fut" && simMode === "simulator"
+                      ? "Futures prices are not stored for past days"
+                      : `No ${opt.label} price is available right now`
+                }
+                className={`inline-flex items-center gap-1 ${priced ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}
+              >
                 <input
+                  disabled={!priced}
                   type="radio"
                   name="atm-basis"
                   checked={atmBasis === opt.key}
@@ -453,7 +455,13 @@ export function OptionChainTable() {
                   {opt.label}
                 </span>
               </label>
-            ))}
+              );
+            })}
+            {chosenBasis !== atmBasis && strikes.length > 0 && (
+              <span className="text-[10px] text-amber-300">
+                No {chosenBasis === "fut" ? "Fut" : "Synth Fut"} price, using Spot
+              </span>
+            )}
           </div>
 
           <div className="font-mono text-slate-300">

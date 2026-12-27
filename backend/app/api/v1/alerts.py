@@ -77,6 +77,8 @@ async def update_alert_settings(
     config = await load_config(session)
     if req.muted is not None:
         config.muted = sorted(set(req.muted))
+    if req.paused is not None:
+        config.paused = req.paused
     if req.approver is not None:
         chat_id = next((c for c, name in config.chats.items() if name == req.approver), None)
         if chat_id is None or chat_id.startswith("-"):
@@ -87,6 +89,7 @@ async def update_alert_settings(
             )
         config.approver = chat_id
     await save_config(session, config)
+    notifier.use(config)
     return config.public()
 
 
@@ -111,6 +114,7 @@ async def connect_telegram(
         config.chats if same_bot else {},
         config.muted,
         config.approver if same_bot else None,
+        config.paused,
     )
     try:
         await save_config(session, config)
@@ -167,7 +171,7 @@ async def disconnect_telegram(
 ) -> AlertSettingsSchema:
     config = await load_config(session)
     await _tell_approver(session, notifier, config, _NO_LONGER)
-    config = TelegramConfig(muted=config.muted)
+    config = TelegramConfig(muted=config.muted, paused=config.paused)
     await save_config(session, config)
     return config.public()
 

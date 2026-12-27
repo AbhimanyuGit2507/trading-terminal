@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
+import { atTheMoney, nearestStrike } from "@/lib/atm";
 import { getBatchQuotes, getMarketSchedule, getOptionChain } from "@/lib/api/client";
 import type { WsConnectionStatus } from "@/lib/api/wsClient";
 import type {
@@ -33,8 +34,6 @@ export interface MarketState {
   forwardPrice: number;
   indiaVix: number;
   atmStrike: number;
-  atmStrikeFut: number;
-  atmStrikeSynth: number;
   atmIv: number;
   straddlePremium: number;
   pcr: number;
@@ -144,16 +143,6 @@ function syncQuotes(
   }
 }
 
-/** Average volatility and combined price at the money, from the sides that have a price. */
-function atTheMoney(row: OptionChainRow): { atmIv: number; straddlePremium: number } {
-  const ivs = [row.ce_iv, row.pe_iv].filter(isPriced);
-  const both = isPriced(row.ce_ltp) && isPriced(row.pe_ltp);
-  return {
-    atmIv: ivs.length ? Math.round((ivs.reduce((a, b) => a + b, 0) / ivs.length) * 100) / 100 : 0,
-    straddlePremium: both ? Math.round((row.ce_ltp + row.pe_ltp) * 100) / 100 : 0,
-  };
-}
-
 let activeChainReqId = 0;
 let quoteEpoch = 0;
 
@@ -173,8 +162,6 @@ export const useMarketStore = create<MarketState>()(
     forwardPrice: 0,
     indiaVix: 0,
     atmStrike: 0,
-    atmStrikeFut: 0,
-    atmStrikeSynth: 0,
     atmIv: 0,
     straddlePremium: 0,
     pcr: 0,
@@ -222,6 +209,7 @@ export const useMarketStore = create<MarketState>()(
 
     setSnapshot: (snapshot) => {
       const { strikes, rowsByStrike, maxOi } = buildRowMap(snapshot.rows);
+      const atmStrike = nearestStrike(snapshot.spot, strikes);
       set((prev) => {
         const nextQuotes = { ...prev.activeLegQuotes };
         // Also refresh any matching active contracts present in the viewed snapshot
@@ -246,11 +234,8 @@ export const useMarketStore = create<MarketState>()(
           futuresPrice: snapshot.futures_price,
           forwardPrice: snapshot.forward_price,
           indiaVix: snapshot.india_vix,
-          atmStrike: snapshot.atm_strike,
-          atmStrikeFut: snapshot.atm_strike_fut ?? snapshot.atm_strike,
-          atmStrikeSynth: snapshot.atm_strike_synth ?? snapshot.atm_strike,
-          atmIv: snapshot.atm_iv ?? 0,
-          straddlePremium: snapshot.straddle_premium ?? 0,
+          atmStrike,
+          ...atTheMoney(rowsByStrike[atmStrike]),
           pcr: snapshot.pcr ?? 0,
           totalCallOi: snapshot.total_call_oi ?? 0,
           totalPutOi: snapshot.total_put_oi ?? 0,
@@ -278,7 +263,6 @@ export const useMarketStore = create<MarketState>()(
       const nextSpot = frame.spot ?? cur.spot;
       const nextFut = frame.futures_price ?? cur.futuresPrice;
       const nextFwd = frame.forward_price ?? cur.forwardPrice;
-      const nextAtm = frame.atm_strike ?? cur.atmStrike;
       const spotChange = cur.dayOpen > 0 ? Math.round((nextSpot - cur.dayOpen) * 100) / 100 : cur.spotChange;
       const spotChangePct =
         cur.dayOpen > 0 ? Math.round(((nextSpot - cur.dayOpen) / cur.dayOpen) * 10000) / 100 : cur.spotChangePct;
@@ -291,7 +275,6 @@ export const useMarketStore = create<MarketState>()(
         futuresPrice: nextFut,
         forwardPrice: nextFwd,
         indiaVix: frame.india_vix ?? cur.indiaVix,
-        atmStrike: nextAtm,
         feedStatus: frame.feed_status ?? cur.feedStatus,
         candles: frame.candles ?? {},
       };
@@ -327,9 +310,9 @@ export const useMarketStore = create<MarketState>()(
         updates.totalPutOiChange = totalPutOiChange;
         updates.pcr = totalCallOi > 0 ? Math.round((totalPutOi / totalCallOi) * 100) / 100 : 0;
 
-        const atmRow = rowsByStrike[nextAtm];
-        Object.assign(updates, atmRow ? atTheMoney(atmRow) : { atmIv: 0, straddlePremium: 0 });
       }
+      updates.atmStrike = nearestStrike(nextSpot, updates.strikes ?? cur.strikes);
+      Object.assign(updates, atTheMoney((updates.rowsByStrike ?? cur.rowsByStrike)[updates.atmStrike]));
 
       // The frame prices every leg that has a price. The others keep their last one, but it is old now.
       const legQuotes = frame.leg_quotes ?? {};
@@ -412,8 +395,8 @@ export const useMarketStore = create<MarketState>()(
         forward_price: s.forwardPrice,
         india_vix: s.indiaVix,
         atm_strike: s.atmStrike,
-        atm_strike_fut: s.atmStrikeFut,
-        atm_strike_synth: s.atmStrikeSynth,
+        atm_strike_fut: nearestStrike(s.futuresPrice, s.strikes),
+        atm_strike_synth: nearestStrike(s.forwardPrice, s.strikes),
         atm_iv: s.atmIv,
         straddle_premium: s.straddlePremium,
         pcr: s.pcr,

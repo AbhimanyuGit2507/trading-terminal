@@ -16,7 +16,7 @@ from app.core.calendar import (
     to_ist,
 )
 from app.core.contracts import build_option_contract_id
-from app.quant.black76 import compute_synthetic_forward, greeks_black76_vectorized
+from app.quant.black76 import compute_synthetic_forward, greeks_black76_vectorized, nearest_strike
 
 DEFAULT_SPOTS: dict[str, float] = {
     "NIFTY": 24350.0,
@@ -96,7 +96,6 @@ def compute_chain_analytics(
     futures_price: float,
     forward_price: float,
     atm_strike: float,
-    strike_step: int,
     day_open: float | None = None,
 ) -> ChainAnalyticsSummary:
     """Compute StockMock header metrics (Day Open delta, ATM IV, Straddle Prem, PCR, Max Pain)."""
@@ -104,9 +103,8 @@ def compute_chain_analytics(
     spot_chg = round(spot - open_val, 2) if open_val > 0 else 0.0
     spot_chg_pct = round((spot_chg / open_val) * 100.0, 2) if open_val > 0 else 0.0
 
-    step = max(1, int(strike_step))
-    atm_fut = float(round(futures_price / step) * step) if futures_price > 0 else atm_strike
-    atm_synth = float(round(forward_price / step) * step) if forward_price > 0 else atm_strike
+    strikes = [float(r.strike) for r in rows]  # type: ignore[attr-defined]
+    atm_fut, atm_synth = nearest_strike(strikes, futures_price), nearest_strike(strikes, forward_price)
 
     if not rows:
         return ChainAnalyticsSummary(
@@ -229,7 +227,7 @@ def generate_mock_option_chain(
     ce_ltps = np.array([round_to_tick(float(p), spec.tick_size) for p in ce_greeks["price"]])
     pe_ltps = np.array([round_to_tick(float(p), spec.tick_size) for p in pe_greeks["price"]])
 
-    fwd_price, syn_atm = compute_synthetic_forward(
+    fwd_price, _ = compute_synthetic_forward(
         strikes=strikes,
         call_ltps=ce_ltps,
         put_ltps=pe_ltps,
@@ -289,7 +287,7 @@ def generate_mock_option_chain(
         futures_price=round(futures_price, 2),
         forward_price=round(fwd_price, 2),
         india_vix=round(vix, 2),
-        atm_strike=syn_atm,
+        atm_strike=atm_strike,
         lot_size=spec.lot_size,
         strike_step=spec.strike_step,
         futures_contract_id=future_contract_for(sym, expiry),

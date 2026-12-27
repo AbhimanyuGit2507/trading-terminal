@@ -45,7 +45,14 @@ from app.services.discipline import NewTrade, Waiting, broken_rules
 from app.services.discipline_guard import DisciplineError, DisciplineGuard, load_rules, save_rules
 from app.services.eod_history import EodHistoryService
 from app.services.fill_quality import fill_quality
-from app.services.notifier import Notifier, Telegram, TelegramConfig, load_config, save_config
+from app.services.notifier import (
+    Notifier,
+    Telegram,
+    TelegramConfig,
+    _Event,
+    load_config,
+    save_config,
+)
 from app.services.risk_guard import KillSwitchEngagedError
 from app.services.trade_book import TradeBook, UnreadableTradeError, parse_trade
 from app.services.trades import Fill, build_trades
@@ -335,6 +342,27 @@ async def test_alerts_are_kept_sent_once_and_retried(
     assert (await _alerts(sessions))[-1].delivery == "SENT" and phone.sent[-1]["text"] == "later"
 
 
+async def test_a_pause_stops_every_alert_and_sends_none_of_them_later(
+    sessions: async_sessionmaker[AsyncSession], notifier: Notifier, phone: FakeTelegram
+) -> None:
+    config = TelegramConfig(TOKEN, "dad_bot", {"7": "Asha"}, ["PAPER"], paused=True)
+    async with sessions() as session:
+        await save_config(session, config)
+    notifier.use(config)
+    notifier.notify("RISK", "while paused")
+    await notifier.drain()
+    await notifier._send_unsaved(_Event("RISK", "while the database is down", None, datetime.now(UTC)))
+    async with sessions() as session:
+        assert (await load_config(session)).paused
+        config.paused = False
+        await save_config(session, config)
+    notifier.notify("RISK", "after the pause")
+    await notifier.drain()
+    assert [m["text"] for m in phone.sent] == ["after the pause"]
+    assert [a.delivery for a in await _alerts(sessions)] == ["OFF", "SENT"]  # still listed in the app
+    assert config.muted == ["PAPER"]  # the choices from before the pause are kept
+
+
 class FakeMarket:
     def __init__(self, tokens: Any) -> None:
         self.token_manager = tokens
@@ -482,6 +510,9 @@ def test_alert_endpoints_never_show_the_token(
     assert client.put(f"{url}/settings", json={"approver": "Family"}).status_code == 400
     saved = client.put(f"{url}/settings", json={"approver": "Asha", "muted": ["PAPER"]})
     assert saved.json()["approver"] == "Asha" and TOKEN not in saved.text
+    assert client.put(f"{url}/settings", json={"paused": True}).json()["paused"] is True
+    assert client.get(f"{url}/settings").json() == {**saved.json(), "paused": True}
+    assert client.put(f"{url}/settings", json={"muted": []}).json()["paused"] is True
     assert client.post(f"{url}/telegram/test").status_code == 204
     made = client.post(f"{url}/prices", json={"contract_ids": [CE], "direction": "BELOW", "level": 20})
     assert made.status_code == 201 and len(client.get(f"{url}/prices").json()) == 1

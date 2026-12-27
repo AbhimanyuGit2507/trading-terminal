@@ -117,7 +117,17 @@ describe("Phase 5: Dark-Mode Lock, StockMock 5-Mode Navigation & Clean Offline S
           lot_size: 30,
         },
       ],
-      rows: [],
+      rows: [
+        {
+          strike: 52500,
+          ce_contract_id: "NSE_FNO:BANKNIFTY:2026-11-25:52500:CE",
+          pe_contract_id: "NSE_FNO:BANKNIFTY:2026-11-25:52500:PE",
+          ce_ltp: 100.1, ce_bid: 100, ce_ask: 100.2, ce_iv: 21, ce_oi: 1, ce_oi_change: 0,
+          ce_delta: 0.5, ce_gamma: 0, ce_theta: 0, ce_vega: 0,
+          pe_ltp: 111, pe_bid: 110.9, pe_ask: 111.1, pe_iv: 21.2, pe_oi: 1, pe_oi_change: 0,
+          pe_delta: -0.5, pe_gamma: 0, pe_theta: 0, pe_vega: 0,
+        },
+      ],
     });
 
     cur = useMarketStore.getState();

@@ -4368,6 +4368,11 @@
             },
             "type": "array",
             "title": "Muted"
+          },
+          "paused": {
+            "type": "boolean",
+            "title": "Paused",
+            "default": false
           }
         },
         "type": "object",
@@ -4403,6 +4408,17 @@
               }
             ],
             "title": "Muted"
+          },
+          "paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused"
           },
           "approver": {
             "anyOf": [

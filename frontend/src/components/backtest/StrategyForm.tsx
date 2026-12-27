@@ -2,6 +2,7 @@
 
 import { Play, Plus, Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { BUTTON, CARD, Choice, FIELD, NumberBox, Problem, QUIET_BUTTON, TH } from "@/components/ui/panel";
 import type { BacktestLegRule, BacktestRunRequest, BreakoutRule, IndexSymbol } from "@/lib/api/types";
 import {
@@ -14,6 +15,7 @@ import {
   requestProblem,
   strikeText,
 } from "@/lib/strategies";
+import { getIstDateStr } from "@/lib/format";
 import { useLabStore } from "@/stores/labStore";
 
 const INPUT = `${FIELD} w-full min-w-0`;
@@ -136,10 +138,10 @@ export function StrategyForm({ stored, running, error, onTest }: { stored: strin
           </select>
         </Labelled>
         <Labelled label="From">
-          <input type="date" value={request.from_date} onChange={(e) => setDates(e.target.value, request.to_date, true)} className={INPUT} />
+          <DatePicker label="From" value={request.from_date} max={getIstDateStr()} onChange={(day) => setDates(day, request.to_date, true)} className={INPUT} />
         </Labelled>
         <Labelled label="To">
-          <input type="date" value={request.to_date} onChange={(e) => setDates(request.from_date, e.target.value, true)} className={INPUT} />
+          <DatePicker label="To" value={request.to_date} max={getIstDateStr()} onChange={(day) => setDates(request.from_date, day, true)} className={INPUT} />
         </Labelled>
         <Labelled label="Overall SL ₹">
           <NumberBox min={1} placeholder="Off" value={request.overall_sl_inr} onChange={(v) => patch({ overall_sl_inr: v || null })} className={INPUT} />

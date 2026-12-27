@@ -75,7 +75,6 @@ async def test_dhan_rest_option_chain_and_stockmock_summary(tmp_path: Path) -> N
             futures_price=chain.futures_price,
             forward_price=chain.forward_price,
             atm_strike=24350.0,
-            strike_step=50,
             day_open=chain.day_open,
         )
         assert summary.spot_change == 50.0

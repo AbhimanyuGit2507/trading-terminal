@@ -128,6 +128,31 @@ export function AlertsModal() {
 
       <section className="mt-3 space-y-2 text-xs">
         <h2 className={HEADING}>Telegram</h2>
+        {settings && (
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+              settings.paused ? "border-amber-500/40 bg-amber-950/40" : "border-slate-800 bg-slate-900/60"
+            }`}
+          >
+            <p className="min-w-0 flex-1 text-slate-300">
+              {settings.paused
+                ? "Paused. Nothing is sent to Telegram, not even loss limit warnings. Alerts still show in this list."
+                : settings.people.length
+                  ? "Telegram alerts are on."
+                  : "Telegram is not connected, so nothing is sent there."}
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => setSettings(await updateAlertSettings({ paused: !settings.paused })))
+              }
+              className={QUIET_BUTTON}
+            >
+              {settings.paused ? "Turn alerts back on" : "Pause all"}
+            </button>
+          </div>
+        )}
         {settings?.bot_name ? (
           <>
             <p className="text-slate-300">
@@ -225,7 +250,7 @@ export function AlertsModal() {
           </form>
         )}
         {settings && (
-          <fieldset className="grid gap-1.5 pt-1 sm:grid-cols-2">
+          <fieldset disabled={settings.paused} className="grid gap-1.5 pt-1 disabled:opacity-50 sm:grid-cols-2">
             <legend className="mb-1 text-[11px] text-slate-400">Send these to Telegram</legend>
             {ALERT_KINDS.map(({ kind, label }) => (
               <label key={kind} className="flex items-center gap-2 text-slate-300">

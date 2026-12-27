@@ -1392,6 +1392,7 @@ class AlertSettingsSchema(BaseModel):
     people: list[str]
     approver: str | None
     muted: list[AlertKind]
+    paused: bool = False
 
 
 class TelegramTokenRequest(BaseModel):
@@ -1400,6 +1401,7 @@ class TelegramTokenRequest(BaseModel):
 
 class AlertSettingsUpdate(BaseModel):
     muted: list[AlertKind] | None = None
+    paused: bool | None = None
     approver: str | None = None  # a name from `people`
 
 

@@ -376,16 +376,12 @@ export function TopBar() {
             <span>Admin</span>
           </button>
 
-          {marketSchedule && marketSchedule.freeze_off_market_hours && !marketSchedule.is_market_open_now && (
+          {marketSchedule && marketSchedule.freeze_off_market_hours && !marketSchedule.is_market_open_now && marketSchedule.market_status_reason !== "WEEKEND" && (
             <span
               title={`Feed frozen (${marketSchedule.market_status_reason}) · Open ${marketSchedule.market_open_ist}–${marketSchedule.market_close_ist} IST`}
               className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300"
             >
-              {marketSchedule.market_status_reason === "HOLIDAY"
-                ? "HOLIDAY"
-                : marketSchedule.market_status_reason === "WEEKEND"
-                  ? "WEEKEND"
-                  : "OFF HRS"}
+              {marketSchedule.market_status_reason === "HOLIDAY" ? "HOLIDAY" : "OFF HRS"}
             </span>
           )}
 

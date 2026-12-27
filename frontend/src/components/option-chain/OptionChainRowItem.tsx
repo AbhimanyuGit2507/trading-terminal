@@ -22,6 +22,8 @@ interface OptionChainRowItemProps {
   ) => void;
 }
 
+const CELL = "transition-colors duration-75 group-hover:bg-[#26395c]";
+
 export const OptionChainRowItem = React.memo(function OptionChainRowItem({
   strike,
   isAtm,
@@ -44,6 +46,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
   const ceOiPct = Math.min(100, Math.round((row.ce_oi / Math.max(maxOi, 1)) * 100));
   const peOiPct = Math.min(100, Math.round((row.pe_oi / Math.max(maxOi, 1)) * 100));
 
+  // The cells have their own background, so the hover colour must be on them and not on the row.
   const ceBg = isAtm
     ? "bg-teal-950/60"
     : ceItm
@@ -60,12 +63,12 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
       data-strike={strike}
       onMouseEnter={() => addons.showGreeksTooltip && onHoverStrike?.(strike)}
       onContextMenu={(e) => onRowContextMenu(e, strike)}
-      className={`touch-targets group cursor-context-menu border-b border-slate-800/80 text-[11px] tabular-nums transition-colors hover:bg-slate-800/60 ${
+      className={`touch-targets group cursor-context-menu border-b border-slate-800/80 text-[11px] tabular-nums ${
         isAtm ? "ring-1 ring-inset ring-teal-500/50" : ""
       }`}
     >
       {/* CALL LTP (Δ) + B/S */}
-      <td className={`px-2 py-1.5 ${ceBg}`}>
+      <td className={`${CELL} px-2 py-1.5 ${ceBg}`}>
         <div className="flex items-center justify-between gap-1">
           <div className="flex items-center gap-0.5">
             <button
@@ -109,7 +112,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
       </td>
 
       {/* CALL IV + OI Bar facing Center Strike */}
-      <td className={`relative px-2 py-1.5 text-right ${ceBg}`}>
+      <td className={`${CELL} relative px-2 py-1.5 text-right ${ceBg}`}>
         {addons.showOiBars && (
           <div
             className="pointer-events-none absolute inset-y-1 right-0 rounded-l bg-rose-500/25"
@@ -129,7 +132,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
       {/* CENTER STRIKE */}
       <th
         scope="row"
-        className={`border-x border-slate-800 px-2.5 py-1.5 text-center font-mono text-xs font-bold ${
+        className={`border-x border-slate-800 px-2.5 py-1.5 text-center font-mono text-xs font-bold transition-colors duration-75 group-hover:bg-teal-600 group-hover:text-white ${
           isAtm
             ? "bg-teal-900/70 text-teal-200"
             : "bg-[#0a101b] text-slate-200"
@@ -137,12 +140,12 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
       >
         <div className="flex flex-col items-center leading-tight">
           <span>{strike}</span>
-          {isAtm && <span className="text-[9px] font-semibold text-teal-300">(ATM)</span>}
+          {isAtm && <span className="text-[9px] font-semibold text-teal-300 group-hover:text-white">(ATM)</span>}
         </div>
       </th>
 
       {/* PUT IV + OI Bar facing Center Strike */}
-      <td className={`relative px-2 py-1.5 text-left ${peBg}`}>
+      <td className={`${CELL} relative px-2 py-1.5 text-left ${peBg}`}>
         {addons.showOiBars && (
           <div
             className="pointer-events-none absolute inset-y-1 left-0 rounded-r bg-emerald-500/25"
@@ -160,7 +163,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
       </td>
 
       {/* PUT LTP (Δ) + B/S */}
-      <td className={`px-2 py-1.5 ${peBg}`}>
+      <td className={`${CELL} px-2 py-1.5 ${peBg}`}>
         <div className="flex items-center justify-between gap-1">
           <div className="text-left font-mono">
             <span className="font-semibold text-slate-100">{showPrice(row.pe_ltp, 1)}</span>

@@ -14,6 +14,7 @@ import { getOiProfile } from "@/lib/api/client";
 import type { OiProfileResponse } from "@/lib/api/types";
 import { formatCompactOi } from "@/lib/format";
 import { NO_PRICE, showPrice } from "@/lib/prices";
+import { useAtm } from "@/stores/atm";
 import { useMarketStore } from "@/stores/marketStore";
 import { OptionChainTable } from "./OptionChainTable";
 
@@ -23,7 +24,7 @@ export function OptionChainFullPanel() {
   const asOfIso = useMarketStore((s) => s.asOfIso);
   const pcr = useMarketStore((s) => s.pcr);
   const maxPain = useMarketStore((s) => s.maxPain);
-  const atmIv = useMarketStore((s) => s.atmIv);
+  const { atmIv } = useAtm();
 
   const [profile, setProfile] = useState<OiProfileResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -268,7 +269,7 @@ export function OptionChainFullPanel() {
       className="flex min-h-0 flex-col lg:h-full lg:flex-row lg:overflow-hidden"
     >
       <div className="split-left-pane shrink-0 overflow-hidden border-b border-slate-800 lg:border-b-0">
-        <OptionChainTable />
+        <OptionChainTable canHide={false} />
       </div>
       <div
         role="separator"

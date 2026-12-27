@@ -31,6 +31,7 @@ from app.core.calendar import (
     get_expiries as calendar_get_expiries,
 )
 from app.core.contracts import parse_contract_id
+from app.quant.black76 import nearest_strike
 from app.quant.mock_chain import MockChainData
 from app.quant.option_rows import SideQuote, chain_quotes, forward_from_prices, option_row
 from app.schemas.domain import IndexSymbol, LegQuoteSchema, OptionChainRowSchema, WsTickFrameSchema
@@ -279,7 +280,6 @@ class ParquetHistoricalProvider:
             {k: q.ltp for k, q in calls.items()}, {k: q.ltp for k, q in puts.items()}
         )
         strikes = sorted(calls.keys() | puts.keys())
-        atm_strike = synthetic[1] if synthetic else min(strikes, key=lambda k: abs(k - spot_val), default=0.0)
         forward = synthetic[0] if synthetic else spot_val
 
         return (
@@ -293,7 +293,7 @@ class ParquetHistoricalProvider:
                 futures_price=0.0,
                 forward_price=round(synthetic[0], 2) if synthetic else 0.0,
                 india_vix=0.0,
-                atm_strike=atm_strike,
+                atm_strike=nearest_strike(strikes, spot_val),
                 lot_size=spec.lot_size,
                 strike_step=spec.strike_step,
                 futures_contract_id=future_contract_for(sym, chosen_expiry),

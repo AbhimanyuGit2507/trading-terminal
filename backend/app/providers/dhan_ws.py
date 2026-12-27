@@ -38,7 +38,12 @@ from app.core.contracts import (
     parse_contract_id,
 )
 from app.core.network import create_dhan_httpx_client, get_egress_proxy_url
-from app.quant.black76 import SIGMA_FLOOR, greeks_black76_scalar, implied_volatility_black76
+from app.quant.black76 import (
+    SIGMA_FLOOR,
+    greeks_black76_scalar,
+    implied_volatility_black76,
+    nearest_strike,
+)
 from app.quant.mock_chain import MockChainData, MockOptionRow
 from app.quant.option_rows import Side, SideQuote, chain_quotes, forward_from_prices, option_row
 from app.schemas.domain import (
@@ -281,6 +286,8 @@ class DhanLiveMarketProvider:
         self._rest_chain_asked: dict[tuple[str, date], float] = {}
         self._rest_chain_problem: dict[str, str] = {}
         self._day_open_cache: dict[tuple[str, date], tuple[float, float]] = {}
+        self._future_close: dict[tuple[str, date], float] = {}
+        self._future_asked: dict[tuple[str, date], float] = {}
         self._sub_diff_lock = asyncio.Lock()
 
         self.token_manager.register_reload_listener(self.hot_reload)
@@ -768,8 +775,49 @@ class DhanLiveMarketProvider:
             return False
         return resolve_effective_as_of(None)[0] - resolve_effective_as_of(as_of)[0] > _STILL_NOW
 
+    async def _last_future_price(self, contract_id: str, at: datetime) -> float:
+        """What the future last traded at in the session that is over, or 0 if Dhan can't tell."""
+        key = (contract_id, at.date())
+        if key in self._future_close:
+            return self._future_close[key]
+        headers, mapped = self._dhan_headers(), self.scrip_master.to_dhan(contract_id)
+        if headers is None or mapped is None or time.monotonic() < self._future_asked.get(key, 0.0):
+            return 0.0
+        self._future_asked[key] = time.monotonic() + 300.0  # a failing Dhan must not slow down every page
+        with suppress(httpx.HTTPError, ValueError, TypeError):
+            resp = await self._post_dhan(
+                DHAN_INTRADAY_CHART_URL,
+                headers,
+                {
+                    "securityId": mapped[1],
+                    "exchangeSegment": mapped[0],
+                    "instrument": "FUTIDX",
+                    "interval": "1",
+                    "oi": False,
+                    "fromDate": f"{key[1].isoformat()} 09:15:00",
+                    "toDate": f"{key[1].isoformat()} 15:45:00",
+                },
+            )
+            closes = resp.json().get("close") if resp.status_code < 400 else None
+            if closes and float(closes[-1]) > 0:
+                self._future_close[key] = round(float(closes[-1]), 2)
+        return self._future_close.get(key, 0.0)
+
     async def get_option_chain(
         self, symbol: str, expiry: date | None = None, as_of: datetime | None = None
+    ) -> tuple[MockChainData, list[ExpiryInfo]]:
+        from app.services.market_schedule import resolve_effective_as_of
+
+        chain, expiries = await self._read_option_chain(symbol, expiry, as_of)
+        if as_of is None and chain.rows and resolve_effective_as_of(None)[1]:
+            # No future ticks while the market is closed, and stored days hold options only.
+            price = await self._last_future_price(chain.futures_contract_id, chain.as_of)
+            if price > 0:
+                chain = replace(chain, futures_price=price)
+        return chain, expiries
+
+    async def _read_option_chain(
+        self, symbol: str, expiry: date | None, as_of: datetime | None
     ) -> tuple[MockChainData, list[ExpiryInfo]]:
         from app.services.market_schedule import resolve_effective_as_of
 
@@ -894,7 +942,7 @@ class DhanLiveMarketProvider:
             futures_price=round(self._live_price(future_id), 2),
             forward_price=round(synthetic[0], 2) if synthetic else 0.0,
             india_vix=round(self._live_price(_VIX_CID), 2),
-            atm_strike=synthetic[1] if synthetic else min(priced, key=lambda k: abs(k - spot), default=0.0),
+            atm_strike=nearest_strike(priced, spot),
             lot_size=spec.lot_size,
             strike_step=spec.strike_step,
             futures_contract_id=future_id,

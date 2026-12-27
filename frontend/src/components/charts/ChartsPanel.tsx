@@ -7,10 +7,11 @@ import {
   RefreshCw,
   TrendingUp,
 } from "lucide-react";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAvailableSimulatorDates, getOiProfile, getRollingStraddle } from "@/lib/api/client";
 import type { OiProfileResponse, RollingStraddleResponse } from "@/lib/api/types";
-import { formatCompactOi } from "@/lib/format";
+import { formatCompactOi, getIstDateStr } from "@/lib/format";
 import { showPrice } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { type ChartsSubTab, useUiStore } from "@/stores/uiStore";
@@ -463,14 +464,15 @@ export function ChartsPanel() {
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {chartsSubTab === "rolling_straddle" && (
-            <input
-              type="date"
+            <DatePicker
+              label="Trading day"
               value={tradeDate}
-              onChange={(e) => {
+              max={getIstDateStr()}
+              onChange={(day) => {
                 userPickedDateRef.current = true;
-                setTradeDate(e.target.value);
+                setTradeDate(day);
               }}
-              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100"
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
             />
           )}
 

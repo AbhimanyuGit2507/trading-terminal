@@ -9,6 +9,7 @@ Conventions locked for StockMock parity:
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -183,6 +184,11 @@ def greeks_black76_vectorized(
         "theta": theta,
         "vega": vega,
     }
+
+
+def nearest_strike(strikes: Iterable[float], price: float) -> float:
+    """The at-the-money strike for this price, or 0 while the price is not known."""
+    return min(strikes, key=lambda k: abs(k - price), default=0.0) if price > 0 else 0.0
 
 
 def compute_synthetic_forward(

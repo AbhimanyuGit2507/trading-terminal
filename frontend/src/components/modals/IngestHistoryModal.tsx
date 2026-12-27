@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Download, Square, X } from "lucide-react";
+import { DatePicker } from "@/components/ui/DatePicker";
 import {
   cancelDhanHistoryIngest,
   getDhanIngestStatus,
@@ -38,8 +39,8 @@ export function IngestHistoryModal() {
 
   const isOpen = activeDrawer === "ingest";
   const [symbol, setSymbol] = useState<IndexSymbol>(currentSymbol);
-  const [fromDate, setFromDate] = useState(() => isoMonthsAgo(1));
-  const [toDate, setToDate] = useState(() => todayIso());
+  const [fromDate, setFromDate] = useState(""); // filled in on opening: the page is built on another day
+  const [toDate, setToDate] = useState("");
   const [expiryFlag, setExpiryFlag] = useState<HistoryIngestFlag>("ALL");
   const [job, setJob] = useState<IngestJobStatus | null>(null);
   const [starting, setStarting] = useState(false);
@@ -60,6 +61,8 @@ export function IngestHistoryModal() {
     if (!dialog) return;
     if (isOpen) {
       setNotice(null);
+      setFromDate((day) => day || isoMonthsAgo(1));
+      setToDate((day) => day || todayIso());
       if (!dialog.open) dialog.showModal();
       void getDhanIngestStatus()
         .then((st) => setJob(st))
@@ -265,26 +268,28 @@ export function IngestHistoryModal() {
             <label htmlFor="ingest-from" className="block text-slate-400">
               From Date
             </label>
-            <input
+            <DatePicker
               id="ingest-from"
-              type="date"
+              label="From date"
               disabled={isRunning}
               value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white disabled:opacity-50"
+              max={getIstDateStr()}
+              onChange={setFromDate}
+              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
             />
           </div>
           <div>
             <label htmlFor="ingest-to" className="block text-slate-400">
               To Date
             </label>
-            <input
+            <DatePicker
               id="ingest-to"
-              type="date"
+              label="To date"
               disabled={isRunning}
               value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white disabled:opacity-50"
+              max={getIstDateStr()}
+              onChange={setToDate}
+              className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
             />
           </div>
         </div>
