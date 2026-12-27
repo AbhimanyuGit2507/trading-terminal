@@ -1,0 +1,29 @@
+name: Wake the server
+
+# The free server sleeps when unused. It must be up for a while every morning and evening to store
+# the day's prices and extend the Dhan login. Vercel visits it too (frontend/vercel.json); this
+# second visitor is there because on some days the one from Vercel does not get through.
+on:
+  push:
+    branches: [claude/wake-test]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Open the health page until it answers
+        run: |
+          for i in $(seq 40); do
+            code=$(curl -s -o /dev/null -m 90 -w '%{http_code}' "$HEALTH" || true)
+            echo "$(date -u +%T) $code"
+            [ "$code" = 200 ] && exit 0
+            sleep 5
+          done
+          echo "::error::The server did not wake up"
+          exit 1
+        env:
+          HEALTH: https://tradefastly-api-on0p.onrender.com/health
