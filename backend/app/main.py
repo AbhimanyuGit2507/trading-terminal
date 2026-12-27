@@ -206,6 +206,7 @@ async def _watch_loop() -> None:
 
 def _tell_kill_switch(result: KillSwitchTriggerResponse) -> None:
     get_account_hub().main_stopped(result)
+    get_intraday_desk().trading_stopped()
     if result.flat:
         get_intraday_desk().kill_switch_done()
     ending = "Everything is closed." if result.flat else " ".join(result.errors) or "Check the Dhan app now."

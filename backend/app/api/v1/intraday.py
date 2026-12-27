@@ -20,6 +20,7 @@ from app.schemas.domain import (
     IntradayButtonsSchema,
     IntradayCloseRequest,
     IntradayExitRequest,
+    IntradayLevelCreate,
     IntradayOrdersSchema,
     IntradayRulesSchema,
     IntradaySetCreate,
@@ -94,6 +95,29 @@ async def save_intraday_stocks(
 ) -> IntradayStocksSchema:
     with _explained():
         return await desk.save_stocks(session, req)
+
+
+@router.post("/levels", response_model=IntradayStateSchema)
+async def save_intraday_level(
+    req: IntradayLevelCreate,
+    session: AsyncSession = Depends(get_db_session),
+    desk: IntradayDesk = Depends(get_intraday_desk),
+) -> IntradayStateSchema:
+    """Enter, take the profit or get out at a level. Takes the place of the one set for the same thing."""
+    with _explained():
+        await desk.levels.save(session, req)
+        return await desk.state(session)
+
+
+@router.delete("/levels/{level_id}", response_model=IntradayStateSchema)
+async def remove_intraday_level(
+    level_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    desk: IntradayDesk = Depends(get_intraday_desk),
+) -> IntradayStateSchema:
+    with _explained():
+        await desk.levels.remove(session, level_id)
+        return await desk.state(session)
 
 
 @router.post("/sets", response_model=IntradayOrdersSchema)

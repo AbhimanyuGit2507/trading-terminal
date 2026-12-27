@@ -111,7 +111,7 @@ describe("the list of trades", () => {
   beforeEach(() => useIntradayStore.setState({ data: null, problem: null }));
 
   it("ignores an answer that was asked before the last change", async () => {
-    const old = { rules: RULES, buttons: { active: null, plans: [], boost: 2, product_type: "MARGIN", one_tap: false, undo: false }, stocks: [], trades: [] } as IntradayState;
+    const old = { rules: RULES, buttons: { active: null, plans: [], boost: 2, product_type: "MARGIN", one_tap: false, undo: false }, stocks: [], trades: [], levels: [] } as IntradayState;
     useIntradayStore.setState({ data: old });
     let answer: (v: IntradayState) => void = () => undefined;
     vi.spyOn(api, "getIntraday").mockReturnValue(new Promise((r) => (answer = r)));

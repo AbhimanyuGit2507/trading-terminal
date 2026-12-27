@@ -1644,6 +1644,62 @@ class IntradaySetCreate(BaseModel):
     account_ids: list[str] = Field(default_factory=list, max_length=20)
 
 
+class IntradayLevelCreate(BaseModel):
+    """A level for one of the buttons. ALL is EXIT ALL; without a symbol it counts rupees."""
+
+    id: UUID  # made by the screen, so the same level can never trade twice
+    trading_mode: IntradayMode
+    button: Literal["UP", "DOWN", "SIDEWAYS", "ALL"]
+    kind: Literal["ENTRY", "TARGET", "STOP"]
+    symbol: Symbol | None = None
+    above: bool | None = None  # needed for the exits of SIDEWAYS and ALL, which can be on both sides
+    level: float = Field(gt=0, le=1_000_000_000)  # a loss is entered as a positive number too
+    trail: float | None = Field(default=None, gt=0, le=1_000_000_000)
+    trades: bool  # at once, or only tell
+    # What an entry trades: the button as it is set up then, with this expiry and these ticks.
+    expiry: date | None = None
+    boost: bool = False
+    match_premium: bool = False
+    atm_basis: Literal["spot", "fut", "synth"] = "spot"
+    account_ids: list[str] = Field(default_factory=list, max_length=20)
+    confirmed: bool = False  # the user agreed that a real trade may open by itself
+
+    @model_validator(mode="after")
+    def _makes_sense(self) -> IntradayLevelCreate:
+        if self.kind == "ENTRY" and (self.button == "ALL" or self.symbol is None or self.expiry is None):
+            raise ValueError("A level to enter needs a button, an index or stock, and an expiry.")
+        if self.symbol is None and self.button != "ALL":
+            raise ValueError("A level for a button needs an index or stock.")
+        if self.symbol is not None and self.button in ("SIDEWAYS", "ALL"):
+            if self.kind == "TARGET":
+                raise ValueError("Choose a level above or below the price.")
+            if self.kind == "STOP" and self.above is None:
+                raise ValueError("Say whether the level is above or below the price.")
+        return self
+
+
+class IntradayLevelSchema(BaseModel):
+    id: UUID
+    day: date
+    trading_mode: IntradayMode
+    button: Literal["UP", "DOWN", "SIDEWAYS", "ALL"]
+    kind: Literal["ENTRY", "TARGET", "STOP"]
+    symbol: str | None
+    above: bool
+    first_level: float  # as it was set
+    level: float  # after trailing
+    trail: float | None
+    passed: bool  # a target with a trail that was reached, and now runs
+    trades: bool
+    boost: bool
+    match_premium: bool
+    expiry: date | None
+    # REACHED: told, nothing traded. OFF: no longer needed, or the day is over.
+    status: Literal["WAITING", "BUSY", "CLOSING", "REACHED", "DONE", "FAILED", "OFF"]
+    message: str | None
+    acted_at: datetime | None
+
+
 class IntradayExitRequest(BaseModel):
     trading_mode: IntradayMode
     set_id: UUID | None = None  # empty: everything that is open from this page
@@ -1724,6 +1780,7 @@ class IntradayStateSchema(BaseModel):
     buttons: IntradayButtonsSchema
     stocks: list[str]  # the ones chosen for this page
     trades: list[IntradayTradeSchema]  # everything open, and what was closed today
+    levels: list[IntradayLevelSchema]  # waiting, and what became of the ones of today
 
 
 # ---------------------------------------------------------------- Stocks

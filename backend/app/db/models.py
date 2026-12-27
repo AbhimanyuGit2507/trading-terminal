@@ -13,6 +13,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     LargeBinary,
@@ -261,6 +262,31 @@ class IntradayTradeModel(Base):
         DateTime(timezone=True), nullable=False, default=utc_now
     )
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class IntradayLevelModel(Base):
+    """A level of the index, or of the profit, at which a button of the Intraday page trades or tells."""
+
+    __tablename__ = "intraday_levels"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, nullable=False, index=True)  # the one day it works on
+    trading_mode: Mapped[str] = mapped_column(String(20), nullable=False)
+    button: Mapped[str] = mapped_column(String(16), nullable=False)  # UP, DOWN, SIDEWAYS or ALL
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)  # ENTRY, TARGET or STOP
+    symbol: Mapped[str | None] = mapped_column(String(20), nullable=True)  # empty: rupees, everything together
+    above: Mapped[bool] = mapped_column(Boolean, nullable=False)  # reached from below, or from above
+    first_level: Mapped[float] = mapped_column(Float, nullable=False)  # as the user set it
+    level: Mapped[float] = mapped_column(Float, nullable=False)  # where it has moved to
+    trail: Mapped[float | None] = mapped_column(Float, nullable=True)
+    mark: Mapped[float | None] = mapped_column(Float, nullable=True)  # the price it last moved at, or the best one
+    trades: Mapped[bool] = mapped_column(Boolean, nullable=False)  # or only tells
+    setup: Mapped[dict[str, Any]] = mapped_column(JSON_VARIANT, nullable=False)  # how an entry chooses its options
+    used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # an exit that has seen its trade
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    acted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class RiskConfigModel(Base):

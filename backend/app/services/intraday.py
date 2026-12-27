@@ -1,7 +1,8 @@
 """Trades from the Intraday page, and their exits: at a set time, a stop loss, a target or a trailing stop.
 
 This is the one place where the clock or a price may close a real position. The rules it keeps:
-- It never opens a trade by itself, and acts only on trades where the user set such an exit.
+- It opens a trade by itself only at a level where the user chose that (see intraday_levels), and closes only
+  trades for which the user set such an exit.
 - A trade is finished only when it is closed in the main account and in every account that copied it.
 - One copy of the server works on a trade at a time, also while a new version is starting.
 - It closes no more than the trade itself opened, checked against what Dhan says is held.
@@ -25,7 +26,7 @@ import logging
 import time as clock_time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -45,9 +46,8 @@ from app.core.calendar import (
 )
 from app.core.contracts import contract_name, parse_contract_id
 from app.core.money import indian
-from app.core.security import redact_secrets
 from app.core.stocks import listed_stocks
-from app.db.models import IntradayTradeModel, VirtualOrderModel
+from app.db.models import IntradayLevelModel, IntradayTradeModel, VirtualOrderModel
 from app.providers.base import ExecutionProvider, MarketDataProvider
 from app.providers.dhan_broker import (
     FINAL_STATUSES,
@@ -62,6 +62,7 @@ from app.schemas.domain import (
     IntradayButtonsSchema,
     IntradayExitRequest,
     IntradayOrdersSchema,
+    IntradayPlanLeg,
     IntradayRule,
     IntradayRulesSchema,
     IntradaySetCreate,
@@ -76,6 +77,10 @@ from app.schemas.domain import (
 from app.services.accounts import AccountHub, TradeOrders
 from app.services.app_settings import read_setting, write_setting
 from app.services.dhan_auth import DhanAuthError, DhanTokenManager
+from app.services.intraday_base import IntradayError
+from app.services.intraday_base import aware as _aware
+from app.services.intraday_base import reason_of as _reason
+from app.services.intraday_levels import CLOSED_ALL, LevelWatch, choose_legs, legs_text, set_id_of
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +97,7 @@ _USUAL_EXIT = time(15, 25)
 # Dhan closes MIS positions itself at 15:25. Two exits at the same moment could both fill.
 LATEST_MIS_EXIT = time(15, 20)
 _DONE = ("CLOSED", "FAILED")
+_SPOT_WITHIN = timedelta(seconds=15)  # a price that a level may act on
 _WARN_BEFORE = timedelta(minutes=10)
 _FILL_WITHIN = timedelta(minutes=1)  # an entry that has not filled by then is cancelled
 _BLIND_AFTER = timedelta(minutes=1)  # without a live price, while a stop or target is set
@@ -102,10 +108,6 @@ _LOOK_EVERY = timedelta(seconds=30)
 _ENTRY_POLL = timedelta(seconds=2)
 
 _TROUBLE = (RuntimeError, ValueError, httpx.HTTPError, SQLAlchemyError, OSError)
-
-
-class IntradayError(ValueError):
-    """The request can't be carried out; the text is for the user."""
 
 
 class _Busy(IntradayError):
@@ -151,10 +153,6 @@ class _Orders:
         return bool(self.working) or self.unsure
 
 
-def _aware(moment: datetime) -> datetime:
-    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
-
-
 def _expiry(contract_id: str) -> date:
     contract = parse_contract_id(contract_id)
     if contract.kind not in ("CE", "PE") or contract.expiry is None:
@@ -181,10 +179,6 @@ def _clock(text: str) -> time:
 
 def _say(moment: time | datetime) -> str:
     return moment.strftime("%I:%M %p").lstrip("0")
-
-
-def _reason(exc: BaseException) -> str:
-    return redact_secrets(str(exc)) or exc.__class__.__name__
 
 
 def _open_quantity(trade: IntradayTradeModel) -> int:
@@ -324,7 +318,10 @@ class IntradayDesk:
         self._failures: dict[UUID, tuple[int, datetime]] = {}  # how often, and when to try again
         self._looked: dict[UUID, datetime] = {}
         self._stopped_at: datetime | None = None  # the kill switch closed things behind our back
+        self.stopped_at: datetime | None = None  # the kill switch was used: levels set before it open nothing
         self.confirm_s = 1.0
+        self.sessions, self.now, self.tell, self.order_out = sessions, clock, tell, self._order_out
+        self.levels = LevelWatch(self)
 
     # ------------------------------------------------------ One at a time
 
@@ -482,6 +479,7 @@ class IntradayDesk:
             end = [datetime.combine(now.date(), _stops_trading(c, now.date()), IST) for c in contracts] if watched else []
             if until := [at for auto, at in times.values() if auto] + end:
                 self._check_logins(req.account_ids, max(until))
+        await self.levels.check_press(session, req, parse_contract_id(contracts[0]).symbol)
         async with self._opening:
             if known := await self._of_set(session, req.id):
                 return IntradayOrdersSchema(trades=await self._show(session, known))
@@ -497,6 +495,86 @@ class IntradayDesk:
             said = await self._place(session, trades)
         problem = await self._half_done(session, trades, said)
         return IntradayOrdersSchema(trades=await self._show(session, trades), problem=problem)
+
+    # ---------------------------------------------------------- For the levels
+
+    def look_soon(self) -> None:
+        self._look_now.set()
+
+    def trading_stopped(self) -> None:
+        self.stopped_at = self._clock()
+        self._look_now.set()
+
+    async def live_spot(self, symbol: str) -> float | None:
+        return await self._market.live_spot(symbol, self._clock(), _SPOT_WITHIN)
+
+    async def last_spot(self, symbol: str, expiry: date) -> float:
+        """The newest known price, also after hours."""
+        chain, _ = await self._market.get_option_chain(symbol, expiry)
+        return chain.spot
+
+    def check_login(self, account_ids: list[str], until: datetime) -> None:
+        self._check_logins(account_ids, until)
+
+    async def open_trades(self, session: AsyncSession) -> list[IntradayTradeModel]:
+        rows = await session.scalars(select(IntradayTradeModel).where(IntradayTradeModel.status.not_in(_DONE)))
+        return list(rows.all())
+
+    async def _legs_of(self, session: AsyncSession, button: str) -> tuple[IntradayButtonsSchema, list[IntradayPlanLeg]]:
+        buttons = await self.buttons(session)
+        plan = next((p for p in buttons.plans if p.id == buttons.active), None)
+        if plan is None:
+            raise IntradayError("Press Configure first and choose the strategy that the buttons should trade.")
+        legs = [leg for leg in plan.legs if button == "SIDEWAYS" or (leg.up if button == "UP" else leg.down)]
+        if not legs:
+            raise IntradayError(f"No legs are linked to {button}. Change that in Configure.")
+        return buttons, legs
+
+    async def can_open(self, session: AsyncSession, button: str, expiry: date, day: date) -> None:
+        await self._legs_of(session, button)
+        if expiry < day:
+            raise IntradayError(f"This expiry is over by {day:%d %b}. Choose a later one.")
+
+    async def open_by_level(self, level: IntradayLevelModel) -> str:
+        """What a press of the button would open right now. Returns what to tell."""
+        assert level.symbol is not None
+        async with self._sessions() as session:
+            buttons, legs = await self._legs_of(session, level.button)
+            chain = await self._market.live_option_chain(level.symbol, date.fromisoformat(level.setup["expiry"]))
+            spot = await self.live_spot(level.symbol)
+            if chain is None or spot is None:
+                raise IntradayError("The live option prices are missing.")
+            chosen = choose_legs(
+                legs,
+                replace(chain, spot=spot),
+                boost=buttons.boost if level.setup["boost"] else 1,
+                match_premium=level.setup["match_premium"],
+                basis=level.setup["atm_basis"],
+            )
+            req = IntradaySetCreate(
+                id=set_id_of(level.id),
+                name=level.button,  # type: ignore[arg-type]
+                trading_mode=level.trading_mode,  # type: ignore[arg-type]
+                product_type=buttons.product_type,
+                legs=chosen,
+                account_ids=level.setup["account_ids"],
+            )
+            done = await self.open_set(session, req)
+        return f"{level.button} was traded: {legs_text(chosen)}." + (f" {done.problem}" if done.problem else "")
+
+    async def was_opened(self, level_id: UUID) -> bool:
+        async with self._sessions() as session:
+            return any(t.status != "FAILED" for t in await self._of_set(session, set_id_of(level_id)))
+
+    async def result_of(self, trades: list[IntradayTradeModel], now: datetime) -> float | None:
+        """Profit or loss of these, with the parts of their baskets that are closed already. None if unknown."""
+        every = {t.id: t for t in trades}
+        async with self._sessions() as session:
+            for set_id in {t.set_id for t in trades if t.set_id}:
+                every |= {t.id: t for t in await self._of_set(session, set_id)}
+        results = await self._results([t for t in every.values() if t.filled_quantity], now)
+        parts = [r for r in results.values() if r is not None]
+        return sum(parts) if parts and len(parts) == len(results) else None
 
     async def _of_set(self, session: AsyncSession, set_id: UUID) -> list[IntradayTradeModel]:
         rows = await session.scalars(select(IntradayTradeModel).where(IntradayTradeModel.set_id == set_id))
@@ -862,6 +940,8 @@ class IntradayDesk:
 
     async def exit_all(self, session: AsyncSession, req: IntradayExitRequest) -> IntradayOrdersSchema:
         """Close everything that is open here, sold options first. What protects one that stays is kept."""
+        if req.set_id is None:
+            await self.levels.call_off(session, req.trading_mode, CLOSED_ALL)
         query = select(IntradayTradeModel).where(
             IntradayTradeModel.trading_mode == req.trading_mode, IntradayTradeModel.status.not_in(_DONE)
         )
@@ -1008,11 +1088,17 @@ class IntradayDesk:
             rows = (
                 await session.scalars(select(IntradayTradeModel).where(IntradayTradeModel.status.not_in(_DONE)))
             ).all()
-        self.watching_prices = any(
+        try:
+            await self.levels.look(list(rows), now)
+        except _TROUBLE as exc:
+            logger.warning("Could not check the levels: %s", _reason(exc))
+        self.watching_prices = self.levels.watching or any(
             (_watches_price(t) or t.follows_rules or t.closing_since is not None) and _tradeable(t.contract_id, now)
             for t in rows
         )
-        self._market.keep_streaming({t.contract_id for t in rows if not _settled(t.contract_id, now)})
+        self._market.keep_streaming(
+            {t.contract_id for t in rows if not _settled(t.contract_id, now)} | self.levels.streams
+        )
         try:
             await self._judge(rows, now)
         except _TROUBLE as exc:
@@ -1146,7 +1232,7 @@ class IntradayDesk:
                 reason = trade.exit_reason or "Closed by the app"
             elif due:
                 reason = f"Timed exit at {_say(at)}"
-            elif _watches_price(trade) or trade.follows_rules:
+            elif _watches_price(trade) or trade.follows_rules or trade.id in self.levels.covers:
                 if trade.status in ("OPENING", "WAITING"):
                     await self._has_it_filled(trade.id, now)
                 if _watches_price(trade):
@@ -1426,6 +1512,7 @@ class IntradayDesk:
             rules=await self.rules(session),
             buttons=await self.buttons(session),
             stocks=(await self.stocks(session)).symbols,
+            levels=await self.levels.show(session, now),
             trades=await self._show(session, rows),
         )
 

@@ -1075,6 +1075,17 @@ class DhanLiveMarketProvider:
             return None
         return chain
 
+    async def live_spot(self, symbol: str, now: datetime, within: timedelta = timedelta(minutes=1)) -> float | None:
+        """The current price of an index or share from Dhan, or None. Never a stored one."""
+        tick = self.ticks.get(build_spot_contract_id(symbol))
+        if tick is not None and tick.updated_at and now - tick.updated_at < within and tick.ltp > 0:
+            return tick.ltp
+        expiries = await self.get_expiries(symbol, count=1)
+        if not expiries:
+            return None
+        chain = await self.live_option_chain(symbol, expiries[0].expiry_date)
+        return chain.spot if chain is not None and chain.spot > 0 else None
+
     def live_vix(self) -> float | None:
         return self._live_price(_VIX_CID) or None
 

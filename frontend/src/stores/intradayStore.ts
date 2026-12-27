@@ -11,6 +11,8 @@ interface IntradayStore {
   put: (...trades: IntradayTrade[]) => void;
   /** Rules, buttons or stocks as the server has just saved them. */
   saved: (part: Partial<Pick<IntradayState, "rules" | "buttons" | "stocks">>) => void;
+  /** The whole state, as the server gave it with its answer to a change. */
+  took: (data: IntradayState) => void;
   choose: (contractIds: string[]) => void;
 }
 
@@ -43,6 +45,10 @@ export const useIntradayStore = create<IntradayStore>((set) => ({
   saved: (part) => {
     asked++;
     set((s) => (s.data ? { data: { ...s.data, ...part } } : s));
+  },
+  took: (data) => {
+    asked++;
+    set({ data, problem: null });
   },
   choose: (contractIds) => set({ chosen: [...new Set(contractIds)].sort().join("|") }),
 }));

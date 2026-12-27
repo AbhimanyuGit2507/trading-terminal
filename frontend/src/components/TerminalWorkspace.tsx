@@ -11,6 +11,7 @@ import { HomePanel } from "@/components/home/HomePanel";
 import { IntradayPanel } from "@/components/intraday/IntradayPanel";
 import { JournalPanel } from "@/components/journal/JournalPanel";
 import { AdminMarketModal } from "@/components/modals/AdminMarketModal";
+import { LevelAlarm } from "@/components/intraday/LevelAlarm";
 import { AlertsModal } from "@/components/modals/AlertsModal";
 import { DhanConnectModal } from "@/components/modals/DhanConnectModal";
 import { IngestHistoryModal } from "@/components/modals/IngestHistoryModal";
@@ -509,6 +510,7 @@ export function TerminalWorkspace() {
       <LiveConfirmModal />
       <SafetyGuardModals />
       <ToastViewport />
+      <LevelAlarm />
       <TerminalAuthGate />
     </div>
   );

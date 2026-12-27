@@ -18,7 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.calendar import IST, is_trading_day, options_close
-from app.core.contracts import build_spot_contract_id, contract_name, parse_contract_id
+from app.core.contracts import contract_name, parse_contract_id
 from app.core.money import indian
 from app.core.security import redact_secrets
 from app.db.models import BrokerTradeModel, PriceAlertModel
@@ -213,21 +213,10 @@ class Watcher:
             if quote.is_live and quote.ltp > 0:
                 prices[cid] = quote.ltp
         for cid in contract_ids - set(options):
-            spot = await self._live_spot(parse_contract_id(cid).symbol, now)
+            spot = await self.provider.live_spot(parse_contract_id(cid).symbol, now)
             if spot is not None:
                 prices[cid] = spot
         return prices
-
-    async def _live_spot(self, symbol: str, now: datetime) -> float | None:
-        tick = self.provider.ticks.get(build_spot_contract_id(symbol))
-        fresh = tick is not None and tick.updated_at and now - tick.updated_at < timedelta(minutes=1)
-        if tick is not None and fresh and tick.ltp > 0:
-            return tick.ltp
-        expiries = await self.provider.get_expiries(symbol, count=1)
-        if not expiries:
-            return None
-        chain = await self.provider.live_option_chain(symbol, expiries[0].expiry_date)
-        return chain.spot if chain is not None and chain.spot > 0 else None
 
     # ----------------------------------------------------------------- summary
 

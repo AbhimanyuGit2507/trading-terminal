@@ -46,6 +46,7 @@ import type {
   IntradayMtmRequest,
   IntradayMtmResponse,
   IntradayButtons,
+  IntradayLevelCreate,
   IntradayOrders,
   IntradayRules,
   IntradaySetCreate,
@@ -790,6 +791,14 @@ export function saveIntradayButtons(req: IntradayButtons): Promise<IntradayButto
 
 export function saveIntradayStocks(symbols: string[]): Promise<{ symbols: string[] }> {
   return apiFetch("/api/v1/intraday/stocks", { method: "PUT", body: JSON.stringify({ symbols }) });
+}
+
+export function saveIntradayLevel(req: IntradayLevelCreate): Promise<IntradayState> {
+  return apiFetch("/api/v1/intraday/levels", { method: "POST", body: JSON.stringify(req) });
+}
+
+export function removeIntradayLevel(id: string): Promise<IntradayState> {
+  return apiFetch(`/api/v1/intraday/levels/${id}`, { method: "DELETE" });
 }
 
 export function openIntradaySet(req: IntradaySetCreate): Promise<IntradayOrders> {

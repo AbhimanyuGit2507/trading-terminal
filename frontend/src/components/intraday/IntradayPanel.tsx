@@ -154,7 +154,7 @@ export function IntradayPanel() {
               </span>
             </div>
             <div className="mt-3">
-              <BigButtons data={data} chain={chain} lotSize={lotSize} expiry={expiry} blocked={blocked} />
+              <BigButtons data={data} chain={chain} symbol={symbol} spot={spot} lotSize={lotSize} expiry={expiry} blocked={blocked} />
             </div>
           </section>
 

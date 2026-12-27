@@ -889,6 +889,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intraday/levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Intraday Level
+         * @description Enter, take the profit or get out at a level. Takes the place of the one set for the same thing.
+         */
+        post: operations["save_intraday_level_api_v1_intraday_levels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/levels/{level_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Intraday Level */
+        delete: operations["remove_intraday_level_api_v1_intraday_levels__level_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/intraday/sets": {
         parameters: {
             query?: never;
@@ -3327,6 +3364,124 @@ export interface components {
             /** Set Id */
             set_id?: string | null;
         };
+        /**
+         * IntradayLevelCreate
+         * @description A level for one of the buttons. ALL is EXIT ALL; without a symbol it counts rupees.
+         */
+        IntradayLevelCreate: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Trading Mode
+             * @enum {string}
+             */
+            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /**
+             * Button
+             * @enum {string}
+             */
+            button: "UP" | "DOWN" | "SIDEWAYS" | "ALL";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ENTRY" | "TARGET" | "STOP";
+            /** Symbol */
+            symbol?: string | null;
+            /** Above */
+            above?: boolean | null;
+            /** Level */
+            level: number;
+            /** Trail */
+            trail?: number | null;
+            /** Trades */
+            trades: boolean;
+            /** Expiry */
+            expiry?: string | null;
+            /**
+             * Boost
+             * @default false
+             */
+            boost: boolean;
+            /**
+             * Match Premium
+             * @default false
+             */
+            match_premium: boolean;
+            /**
+             * Atm Basis
+             * @default spot
+             * @enum {string}
+             */
+            atm_basis: "spot" | "fut" | "synth";
+            /** Account Ids */
+            account_ids?: string[];
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+        };
+        /** IntradayLevelSchema */
+        IntradayLevelSchema: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /**
+             * Trading Mode
+             * @enum {string}
+             */
+            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /**
+             * Button
+             * @enum {string}
+             */
+            button: "UP" | "DOWN" | "SIDEWAYS" | "ALL";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ENTRY" | "TARGET" | "STOP";
+            /** Symbol */
+            symbol: string | null;
+            /** Above */
+            above: boolean;
+            /** First Level */
+            first_level: number;
+            /** Level */
+            level: number;
+            /** Trail */
+            trail: number | null;
+            /** Passed */
+            passed: boolean;
+            /** Trades */
+            trades: boolean;
+            /** Boost */
+            boost: boolean;
+            /** Match Premium */
+            match_premium: boolean;
+            /** Expiry */
+            expiry: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "WAITING" | "BUSY" | "CLOSING" | "REACHED" | "DONE" | "FAILED" | "OFF";
+            /** Message */
+            message: string | null;
+            /** Acted At */
+            acted_at: string | null;
+        };
         /** IntradayMtmPoint */
         IntradayMtmPoint: {
             /**
@@ -3526,6 +3681,8 @@ export interface components {
             stocks: string[];
             /** Trades */
             trades: components["schemas"]["IntradayTradeSchema"][];
+            /** Levels */
+            levels: components["schemas"]["IntradayLevelSchema"][];
         };
         /** IntradayStocksSchema */
         IntradayStocksSchema: {
@@ -7288,6 +7445,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IntradayStocksSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_intraday_level_api_v1_intraday_levels_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayLevelCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStateSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_intraday_level_api_v1_intraday_levels__level_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                level_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStateSchema"];
                 };
             };
             /** @description Validation Error */

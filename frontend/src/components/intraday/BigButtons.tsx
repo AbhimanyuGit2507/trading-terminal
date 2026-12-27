@@ -8,11 +8,15 @@ import { exitAllIntraday, openIntradaySet, wasRefused } from "@/lib/api/client";
 import type { IntradayState } from "@/lib/api/types";
 import { formatInr } from "@/lib/format";
 import { clockText, isOpenTrade, ruleTime } from "@/lib/intraday";
-import { type Chain, type Direction, chooseLegs, legsOf, legsText, netPremium } from "@/lib/intradayPlan";
+import type { LevelButton } from "@/lib/intradayLevels";
+import { type Chain, type ChosenLeg, type Direction, chooseLegs, legsOf, legsText, netPremium } from "@/lib/intradayPlan";
 import { useAccountsStore } from "@/stores/accountsStore";
 import { useIntradayStore } from "@/stores/intradayStore";
 import { useRiskStore } from "@/stores/riskStore";
+import { useUiStore } from "@/stores/uiStore";
 import { ConfigureWindow } from "./ConfigureWindow";
+import { LevelsList } from "./LevelsList";
+import { LevelsWindow } from "./LevelsWindow";
 
 const DIRECTIONS = ["UP", "DOWN", "SIDEWAYS"] as const;
 const LOOK = {
@@ -23,9 +27,13 @@ const LOOK = {
 const BIG =
   "flex min-h-24 flex-col items-center justify-center gap-1 rounded-xl px-2 text-base font-extrabold tracking-wide disabled:opacity-40 sm:text-lg";
 
+const choicesText = (c: { legs: ChosenLeg[]; problem: string | null } | undefined) => (c && !c.problem ? legsText(c.legs) : null);
+
 /** UP, DOWN, SIDEWAYS and EXIT ALL. */
-export function BigButtons({ data, chain, lotSize, expiry, blocked }: {
+export function BigButtons({ data, chain, symbol, spot, lotSize, expiry, blocked }: {
   data: IntradayState;
+  symbol: string;
+  spot: number;
   chain: Chain;
   lotSize: number;
   expiry: string;
@@ -41,6 +49,8 @@ export function BigButtons({ data, chain, lotSize, expiry, blocked }: {
   const [busy, setBusy] = useState<Direction | "EXIT" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [configuring, setConfiguring] = useState(false);
+  const [setting, setSetting] = useState<LevelButton | null>(null);
+  const atmBasis = useUiStore((s) => s.atmBasis);
   // Sent again after a lost answer, the same press must stay the same trade.
   const unanswered = useRef<{ order: string; id: string } | null>(null);
 
@@ -65,6 +75,7 @@ export function BigButtons({ data, chain, lotSize, expiry, blocked }: {
 
   const copyTo = copyingAccounts(accounts, mode);
   const open = data.trades.filter((t) => isOpenTrade(t) && t.trading_mode === mode);
+  const waitingEntry = data.levels.some((l) => l.status === "WAITING" && l.kind === "ENTRY" && l.trades && l.trading_mode === mode);
   const closesAt = real && !rules.real ? null : ruleTime(rules, "CLOSE_AT", expiry);
   const orderOf = (c: (typeof choices)[number]) =>
     JSON.stringify([c.press, mode, buttons.product_type, copyTo.map((a) => a.id), c.legs.map((l) => [l.contractId, l.side, l.lots])]);
@@ -146,7 +157,7 @@ export function BigButtons({ data, chain, lotSize, expiry, blocked }: {
         })}
         <button
           type="button"
-          disabled={busy !== null || open.length === 0}
+          disabled={busy !== null || (open.length === 0 && !waitingEntry)}
           onClick={() => void exitAll()}
           className={`${BIG} bg-slate-100 text-slate-900 hover:bg-white ${armed === "EXIT" ? "ring-2 ring-rose-500" : ""}`}
         >
@@ -158,7 +169,7 @@ export function BigButtons({ data, chain, lotSize, expiry, blocked }: {
       {(asked || armed === "EXIT") && (
         <p role="alert" className="mt-2 rounded-lg border border-rose-500/50 bg-rose-950/40 p-2.5 text-xs text-slate-100">
           <b>Real money.</b>{" "}
-          {asked ? `${legsText(asked.legs)}. Tap ${asked.press} again to send it.` : "Tap EXIT ALL again to close every real trade from this page."}
+          {asked ? `${legsText(asked.legs)}. Tap ${asked.press} again to send it.` : "Tap EXIT ALL again to close every real trade from this page. Nothing will open at a level after that."}
         </p>
       )}
       {problem && (
@@ -215,6 +226,19 @@ export function BigButtons({ data, chain, lotSize, expiry, blocked }: {
         <p className="mt-1 text-xs text-amber-300">
           Real trades do not close by themselves now.{!rules.real && " To change that, open Rules and switch on “Use these rules for real money too”."}
         </p>
+      )}
+      <LevelsList levels={data.levels} symbol={symbol} spot={spot} mode={mode} boost={buttons.boost} onSet={setSetting} />
+      {setting && (mode === "PAPER_LIVE" || mode === "DHAN_LIVE") && (
+        <LevelsWindow
+          button={setting}
+          symbol={symbol}
+          spot={spot}
+          mode={mode}
+          levels={data.levels}
+          about={choicesText(choices.find((c) => c.press === setting))}
+          setup={{ expiry, boost: boosted, match_premium: matchPremium, atm_basis: atmBasis, account_ids: copyTo.map((a) => a.id) }}
+          onClose={() => setSetting(null)}
+        />
       )}
       {configuring && <ConfigureWindow buttons={buttons} chain={chain} onClose={() => setConfiguring(false)} />}
     </div>

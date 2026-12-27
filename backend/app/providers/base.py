@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
@@ -37,6 +37,12 @@ class MarketDataProvider(Protocol):
     async def get_contract_quotes(
         self, contract_ids: list[str], as_of: datetime | None = None
     ) -> dict[str, LegQuoteSchema]: ...
+
+    async def live_spot(self, symbol: str, now: datetime, within: timedelta = ...) -> float | None:
+        """The current price of the index or share, never a stored one."""
+
+    async def live_option_chain(self, symbol: str, expiry: date) -> MockChainData | None:
+        """Current prices of all strikes, never stored ones."""
 
     def keep_streaming(self, contract_ids: set[str]) -> None:
         """Contracts whose price is watched on the server, also when no screen is open."""

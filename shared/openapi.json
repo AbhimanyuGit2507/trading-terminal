@@ -2302,6 +2302,91 @@
         }
       }
     },
+    "/api/v1/intraday/levels": {
+      "post": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Save Intraday Level",
+        "description": "Enter, take the profit or get out at a level. Takes the place of the one set for the same thing.",
+        "operationId": "save_intraday_level_api_v1_intraday_levels_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntradayLevelCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayStateSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intraday/levels/{level_id}": {
+      "delete": {
+        "tags": [
+          "intraday"
+        ],
+        "summary": "Remove Intraday Level",
+        "operationId": "remove_intraday_level_api_v1_intraday_levels__level_id__delete",
+        "parameters": [
+          {
+            "name": "level_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Level Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntradayStateSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/intraday/sets": {
       "post": {
         "tags": [
@@ -8632,6 +8717,305 @@
         ],
         "title": "IntradayExitRequest"
       },
+      "IntradayLevelCreate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "trading_mode": {
+            "type": "string",
+            "enum": [
+              "PAPER_LIVE",
+              "DHAN_LIVE"
+            ],
+            "title": "Trading Mode"
+          },
+          "button": {
+            "type": "string",
+            "enum": [
+              "UP",
+              "DOWN",
+              "SIDEWAYS",
+              "ALL"
+            ],
+            "title": "Button"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ENTRY",
+              "TARGET",
+              "STOP"
+            ],
+            "title": "Kind"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Z0-9&-]{1,20}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "above": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Above"
+          },
+          "level": {
+            "type": "number",
+            "maximum": 1000000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Level"
+          },
+          "trail": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trail"
+          },
+          "trades": {
+            "type": "boolean",
+            "title": "Trades"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "boost": {
+            "type": "boolean",
+            "title": "Boost",
+            "default": false
+          },
+          "match_premium": {
+            "type": "boolean",
+            "title": "Match Premium",
+            "default": false
+          },
+          "atm_basis": {
+            "type": "string",
+            "enum": [
+              "spot",
+              "fut",
+              "synth"
+            ],
+            "title": "Atm Basis",
+            "default": "spot"
+          },
+          "account_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Account Ids"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "trading_mode",
+          "button",
+          "kind",
+          "level",
+          "trades"
+        ],
+        "title": "IntradayLevelCreate",
+        "description": "A level for one of the buttons. ALL is EXIT ALL; without a symbol it counts rupees."
+      },
+      "IntradayLevelSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "trading_mode": {
+            "type": "string",
+            "enum": [
+              "PAPER_LIVE",
+              "DHAN_LIVE"
+            ],
+            "title": "Trading Mode"
+          },
+          "button": {
+            "type": "string",
+            "enum": [
+              "UP",
+              "DOWN",
+              "SIDEWAYS",
+              "ALL"
+            ],
+            "title": "Button"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ENTRY",
+              "TARGET",
+              "STOP"
+            ],
+            "title": "Kind"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "above": {
+            "type": "boolean",
+            "title": "Above"
+          },
+          "first_level": {
+            "type": "number",
+            "title": "First Level"
+          },
+          "level": {
+            "type": "number",
+            "title": "Level"
+          },
+          "trail": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trail"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "trades": {
+            "type": "boolean",
+            "title": "Trades"
+          },
+          "boost": {
+            "type": "boolean",
+            "title": "Boost"
+          },
+          "match_premium": {
+            "type": "boolean",
+            "title": "Match Premium"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "WAITING",
+              "BUSY",
+              "CLOSING",
+              "REACHED",
+              "DONE",
+              "FAILED",
+              "OFF"
+            ],
+            "title": "Status"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "acted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acted At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "day",
+          "trading_mode",
+          "button",
+          "kind",
+          "symbol",
+          "above",
+          "first_level",
+          "level",
+          "trail",
+          "passed",
+          "trades",
+          "boost",
+          "match_premium",
+          "expiry",
+          "status",
+          "message",
+          "acted_at"
+        ],
+        "title": "IntradayLevelSchema"
+      },
       "IntradayMtmPoint": {
         "properties": {
           "timestamp_ist": {
@@ -9075,6 +9459,13 @@
             },
             "type": "array",
             "title": "Trades"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/IntradayLevelSchema"
+            },
+            "type": "array",
+            "title": "Levels"
           }
         },
         "type": "object",
@@ -9082,7 +9473,8 @@
           "rules",
           "buttons",
           "stocks",
-          "trades"
+          "trades",
+          "levels"
         ],
         "title": "IntradayStateSchema"
       },

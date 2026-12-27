@@ -160,6 +160,9 @@ export type IntradayPlanLeg = Required<ApiSchemas["IntradayPlanLeg"]>;
 export type IntradayPlan = Omit<ApiSchemas["IntradayPlan"], "legs"> & { legs: IntradayPlanLeg[] };
 export type IntradayButtons = Omit<Required<ApiSchemas["IntradayButtonsSchema"]>, "plans"> & { plans: IntradayPlan[] };
 export type IntradaySetCreate = ApiSchemas["IntradaySetCreate"];
+export type IntradayLevel = ApiSchemas["IntradayLevelSchema"];
+export type IntradayLevelCreate = Partial<ApiSchemas["IntradayLevelCreate"]> &
+  Pick<ApiSchemas["IntradayLevelCreate"], "id" | "trading_mode" | "button" | "kind" | "level" | "trades">;
 export type IntradayOrders = ApiSchemas["IntradayOrdersSchema"];
 export type IntradayState = Omit<ApiSchemas["IntradayStateSchema"], "rules" | "buttons"> & {
   rules: IntradayRules;
