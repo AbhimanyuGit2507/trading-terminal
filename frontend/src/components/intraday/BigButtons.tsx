@@ -2,7 +2,7 @@
 
 import { ArrowDown, ArrowLeftRight, ArrowUp, LogOut, Settings2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { QUIET_BUTTON, errorText } from "@/components/ui/panel";
+import { BUTTON, QUIET_BUTTON, errorText } from "@/components/ui/panel";
 import { accountSizes, copyingAccounts } from "@/lib/accounts";
 import { exitAllIntraday, openIntradaySet, wasRefused } from "@/lib/api/client";
 import type { IntradayState } from "@/lib/api/types";
@@ -187,7 +187,7 @@ export function BigButtons({ data, chain, symbol, spot, lotSize, expiry, blocked
           !canMatch,
           canMatch ? "Takes the strikes that cost what you entered in Configure" : "Enter a premium for a leg in Configure first"
         )}
-        <button type="button" className={`${QUIET_BUTTON} ml-auto min-h-10`} onClick={() => setConfiguring(true)}>
+        <button type="button" className={`${plan ? QUIET_BUTTON : `${BUTTON} bg-blue-600 hover:bg-blue-500`} ml-auto min-h-10`} onClick={() => setConfiguring(true)}>
           <Settings2 className="h-4 w-4" /> Configure
         </button>
       </div>

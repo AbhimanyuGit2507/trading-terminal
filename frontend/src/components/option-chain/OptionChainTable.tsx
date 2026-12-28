@@ -292,7 +292,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
                 </label>
               ))}
               <div className="border-t border-slate-800 pt-2">
-                <div className="mb-1 text-[10px] uppercase text-slate-400">Strike Window</div>
+                <div className="mb-1 text-[11px] uppercase text-slate-400">Strike Window</div>
                 <div className="flex gap-1">
                   {([15, 25, 999] as StrikeWindow[]).map((win) => (
                     <button
@@ -315,7 +315,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
         </div>
 
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-          <span>
+          <span className="hidden sm:inline">
             Option Chain{" "}
             {selectedChainExpiry ? `(${formatShortExpiry(selectedChainExpiry)})` : ""}
           </span>
@@ -392,7 +392,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
                   key={exp.expiry_date}
                   type="button"
                   onClick={() => void handleExpirySwitch(exp.expiry_date)}
-                  className={`flex shrink-0 flex-col items-center rounded-md border px-2.5 py-1 text-[10px] leading-tight transition-colors ${
+                  className={`flex shrink-0 flex-col items-center rounded-md border px-2.5 py-1 text-[11px] leading-tight transition-colors ${
                     active
                       ? "border-teal-500/60 bg-teal-600/20 text-teal-200"
                       : "border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
@@ -401,7 +401,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
                   <span className="font-mono font-bold uppercase">
                     {formatShortExpiry(exp.expiry_date)}
                   </span>
-                  <span className="text-[9px] opacity-80">
+                  <span className="text-[11px] opacity-80">
                     ({expiryCodeTag(idx, exp.is_monthly, exp.dte)})
                   </span>
                 </button>
@@ -420,8 +420,8 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
       )}
 
       {/* Row 3 & 4: StockMock Summary Sub-Header (ATM IV | ATM Basis | Straddle Prem | PCR | OI Bar | Max Pain) */}
-      <div className="space-y-1.5 border-b border-slate-800 bg-[#0e1523] px-3 py-2 text-[11px]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-slate-800 bg-[#0e1523] px-3 py-2 text-[11px] sm:block sm:space-y-1.5">
+        <div className="contents sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
           <div className="font-mono text-slate-300">
             ATM IV: <strong className="text-white">{atmIv > 0 ? atmIv.toFixed(1) : "--"}</strong>
           </div>
@@ -464,7 +464,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
               );
             })}
             {chosenBasis !== atmBasis && strikes.length > 0 && (
-              <span className="text-[10px] text-amber-300">
+              <span className="text-[11px] text-amber-300">
                 No {chosenBasis === "fut" ? "Fut" : "Synth Fut"} price, using Spot
               </span>
             )}
@@ -478,14 +478,14 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="contents sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
           <div className="font-mono text-slate-300">
             PCR: <strong className="text-white">{pcr > 0 ? pcr.toFixed(2) : "--"}</strong>
           </div>
 
           {/* Call OI vs Put OI Tug-of-War Meter */}
-          <div className="flex flex-1 items-center gap-2 px-2">
-            <span className="font-mono text-[10px] text-rose-300">
+          <div className="order-last flex basis-full items-center gap-2 whitespace-nowrap sm:order-none sm:flex-1 sm:basis-0 sm:px-2">
+            <span className="font-mono text-[11px] text-rose-300">
               {formatCompactOi(totalCallOi)}{" "}
               <span className="opacity-75">({formatSignedCompactOi(totalCallOiChange)})</span>
             </span>
@@ -493,7 +493,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
               <div className="bg-rose-500" style={{ width: `${callPct}%` }} />
               <div className="bg-emerald-500" style={{ width: `${putPct}%` }} />
             </div>
-            <span className="font-mono text-[10px] text-emerald-300">
+            <span className="font-mono text-[11px] text-emerald-300">
               {formatCompactOi(totalPutOi)}{" "}
               <span className="opacity-75">({formatSignedCompactOi(totalPutOiChange)})</span>
             </span>
@@ -534,12 +534,12 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
           className="terminal-scroll min-h-0 flex-1 overflow-auto focus:outline-none"
         >
           <table className="w-full border-separate border-spacing-0 text-xs">
-            <thead className="sticky top-0 z-20 bg-[#0d1422] text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <thead className="sticky top-0 z-20 bg-[#0d1422] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               <tr>
                 <th scope="col" className="border-b border-slate-800 px-2 py-2 text-right text-emerald-400">
                   Call LTP {addons.showDelta ? "(Δ)" : ""}
                 </th>
-                <th scope="col" className="border-b border-slate-800 px-2 py-2 text-right">
+                <th scope="col" className="border-b border-slate-800 whitespace-nowrap px-2 py-2 text-right">
                   {addons.showIv ? "OI · Call IV" : "Call OI"}
                 </th>
                 <th
@@ -548,7 +548,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
                 >
                   Strike
                 </th>
-                <th scope="col" className="border-b border-slate-800 px-2 py-2 text-left">
+                <th scope="col" className="border-b border-slate-800 whitespace-nowrap px-2 py-2 text-left">
                   {addons.showIv ? "Put IV · OI" : "Put OI"}
                 </th>
                 <th scope="col" className="border-b border-slate-800 px-2 py-2 text-left text-rose-400">
@@ -579,20 +579,20 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
 
       {/* Zero-delay single-strip hovered strike Bid/Ask + Greeks inspector */}
       {strikes.length > 0 && (
-        <div className="flex min-h-[26px] items-center justify-between border-t border-slate-800 bg-[#0d1422] px-3 py-1 font-mono text-[10px] tabular-nums text-slate-400">
+        <div className="flex min-h-[26px] items-center justify-between gap-3 border-t border-slate-800 bg-[#0d1422] px-3 py-1 font-mono text-[11px] tabular-nums text-slate-400">
           {hoveredStrike !== null && rowsByStrike[hoveredStrike] && addons.showGreeksTooltip ? (
             (() => {
               const hr = rowsByStrike[hoveredStrike];
               return (
                 <>
                   <span>
-                    <strong className="text-emerald-300">CE {hoveredStrike}</strong>{" "}
+                    <strong className="text-slate-200">{hoveredStrike}</strong> <strong className="text-emerald-300">CE</strong>{" "}
                     Bid {showPrice(hr.ce_bid, digits)}/{showPrice(hr.ce_ask, digits)} · θ{" "}
                     {showWith(hr.ce_ltp, hr.ce_theta, digits)} · ΔOI{" "}
                     {formatSignedCompactOi(hr.ce_oi_change)}
                   </span>
                   <span>
-                    <strong className="text-rose-300">PE {hoveredStrike}</strong>{" "}
+                    <strong className="text-rose-300">PE</strong>{" "}
                     Bid {showPrice(hr.pe_bid, digits)}/{showPrice(hr.pe_ask, digits)} · θ{" "}
                     {showWith(hr.pe_ltp, hr.pe_theta, digits)} · ΔOI{" "}
                     {formatSignedCompactOi(hr.pe_oi_change)}

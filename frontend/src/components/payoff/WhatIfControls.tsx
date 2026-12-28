@@ -57,7 +57,7 @@ export function WhatIfControls({
         <div className="grid flex-1 gap-2.5 md:grid-cols-3">
           {/* Target Spot */}
           <div className="space-y-0.5">
-            <div className="flex items-center justify-between text-[10.5px] leading-none">
+            <div className="flex items-center justify-between text-[11px] leading-none">
               <span className="text-slate-400">Target Spot</span>
               <span className="font-mono font-semibold text-slate-100">
                 {Math.round(targetSpot)}{" "}
@@ -92,9 +92,9 @@ export function WhatIfControls({
 
           {/* Target Time */}
           <div className="space-y-0.5">
-            <div className="flex items-center justify-between text-[10.5px] leading-none">
+            <div className="flex items-center justify-between text-[11px] leading-none">
               <span className="text-slate-400">Target Date</span>
-              <span className="font-mono text-[10px] font-medium tabular-nums text-slate-200">
+              <span className="font-mono text-[11px] font-medium tabular-nums text-slate-200">
                 {baseDatetimeIso ? formatIstDateTime(new Date(curMs).toISOString()) : "--"}
               </span>
             </div>
@@ -123,7 +123,7 @@ export function WhatIfControls({
 
           {/* IV Shift */}
           <div className="space-y-0.5">
-            <div className="flex items-center justify-between text-[10.5px] leading-none">
+            <div className="flex items-center justify-between text-[11px] leading-none">
               <span className="text-slate-400">IV Shift</span>
               <span className="font-mono font-semibold tabular-nums text-slate-100">
                 {ivShiftPct >= 0 ? `+${ivShiftPct}%` : `${ivShiftPct}%`}
@@ -153,7 +153,7 @@ export function WhatIfControls({
           type="button"
           onClick={onReset}
           title="Reset What-If target spot, date, and IV shift"
-          className="inline-flex shrink-0 items-center justify-center gap-1 self-end rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-300 hover:border-slate-600 hover:text-white md:self-center"
+          className="inline-flex shrink-0 items-center justify-center gap-1 self-end rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 hover:border-slate-600 hover:text-white md:self-center"
         >
           <RotateCcw className="h-2.5 w-2.5" />
           Reset

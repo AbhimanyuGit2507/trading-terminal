@@ -218,7 +218,7 @@ function CopiedTrades({
         <>
           <div className="mt-1 overflow-x-auto">
             <table className="w-full text-left text-xs tabular-nums">
-              <thead className="text-[10px] uppercase text-slate-400">
+              <thead className="text-[11px] uppercase text-slate-400">
                 <tr>
                   <th className={TH}>Contract</th>
                   <th className={`${TH} text-right`}>Lots</th>

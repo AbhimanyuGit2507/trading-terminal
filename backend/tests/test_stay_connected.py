@@ -27,8 +27,8 @@ def at(day: int, hour: int, minute: int = 0) -> datetime:
 @pytest.mark.parametrize(
     ("when", "awake"),
     [
-        (at(4, 7, 40), False), (at(4, 8, 5), True), (at(4, 23), True), (at(5, 3), True),
-        (at(8, 16), True), (at(8, 17), False), (at(9, 12), False), (at(10, 23), False), (at(11, 3), False),
+        (at(4, 1), True), (at(4, 8, 5), True), (at(4, 23), True), (at(5, 3), True),
+        (at(8, 16), True), (at(8, 17), False), (at(9, 12), False), (at(10, 17, 50), False), (at(10, 18, 40), True), (at(11, 3), True),
         (at(25, 23), True), (at(26, 12), True), (at(27, 3), True),  # Tuesday the 26th is a holiday
     ],
 )

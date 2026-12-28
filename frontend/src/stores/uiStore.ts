@@ -134,7 +134,7 @@ export const useUiStore = create<UiState>((set) => ({
   killUnlockModalOpen: false,
   presetsOpen: false,
   leftWidthPct: 43,
-  builderHeightPct: 34,
+  builderHeightPct: 38, // three legs without scrolling on a laptop
 
   hydrateThemeFromStorage: () => {
     applyThemeToDocument();

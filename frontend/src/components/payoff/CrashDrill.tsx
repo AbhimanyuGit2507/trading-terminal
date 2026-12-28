@@ -5,7 +5,7 @@ import { BASE, CATEGORY, Chart, GRID, INK, NEGATIVE, POSITIVE } from "@/componen
 import { BUTTON, errorText, Fact, money, Problem, TH } from "@/components/ui/panel";
 import { runCrashDrill } from "@/lib/api/client";
 import type { CrashDrillResult, MarketSymbol, StrategyLeg } from "@/lib/api/types";
-import { formatInr, formatShortExpiry } from "@/lib/format";
+import { formatDay, formatInr } from "@/lib/format";
 import { quoteIvToDecimal } from "@/lib/quant";
 import { isIndex } from "@/lib/stocks";
 import { useMarketStore } from "@/stores/marketStore";
@@ -29,7 +29,7 @@ function DayTable({ title, days }: { title: string; days: Day[] }) {
           <tbody>
             {days.map((d) => (
               <tr key={d.day} className="border-t border-slate-800">
-                <td className="whitespace-nowrap px-2 py-1.5">{formatShortExpiry(d.day)} {d.day.slice(0, 4)}</td>
+                <td className="whitespace-nowrap px-2 py-1.5">{formatDay(d.day)}</td>
                 <td className="px-2 py-1.5 text-right">
                   {d.index_move_pct > 0 ? "+" : ""}
                   {d.index_move_pct.toFixed(1)}%
@@ -104,7 +104,7 @@ export function CrashDrill({
           <h3 className="text-sm font-bold text-slate-100">If the next trading day repeats a real one</h3>
           {result && (
             <p className="text-xs text-slate-400">
-              {result.days.toLocaleString("en-IN")} real days, {result.first_day} to {result.last_day}
+              {result.days.toLocaleString("en-IN")} real days, {formatDay(result.first_day)} to {formatDay(result.last_day)}
               {symbol !== "NIFTY" &&
                 (isIndex(symbol)
                   ? ". NIFTY's moves are used for this index too"
@@ -146,7 +146,7 @@ export function CrashDrill({
                 },
                 yAxis: {
                   type: "value",
-                  axisLabel: { color: INK, fontSize: 10 },
+                  axisLabel: { color: INK, fontSize: 11 },
                   splitLine: { lineStyle: { color: GRID } },
                 },
                 series: [

@@ -32,7 +32,7 @@ import {
 } from "@/lib/api/client";
 import type { StrategyLeg, StrategyResponse } from "@/lib/api/types";
 import { accountSizes, copyingAccounts } from "@/lib/accounts";
-import { formatInr, formatIstShort, formatPnl, formatShortExpiry } from "@/lib/format";
+import { formatInr, formatIstShort, formatPnl, formatShortExpiry, pnlColor } from "@/lib/format";
 import { normalizeEntryIv, quoteIvToDecimal } from "@/lib/quant";
 import {
   buildPresetLegs,
@@ -78,7 +78,7 @@ function LegStatus({ leg }: { leg: StrategyLeg }) {
         : leg.placed_mode
           ? ["Paper trade", "text-emerald-400"]
           : ["Not placed", "text-slate-500"];
-  return <div className={`text-[10px] ${tone}`}>{text}</div>;
+  return <div className={`text-[11px] ${tone}`}>{text}</div>;
 }
 
 function StrikeButton({
@@ -461,14 +461,14 @@ export function StrategyBuilderPanel() {
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#111827]">
       {/* 1. Compact Single-Line Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 whitespace-nowrap border-b border-slate-800 px-2 py-1.5">
-        <div className="flex flex-wrap items-center gap-1">
+      <div className="flex shrink-0 flex-wrap items-center gap-1 whitespace-nowrap border-b border-slate-800 px-2 py-1.5">
+        <div className="contents">
           <button
             type="button"
             onClick={togglePresetsOpen}
             aria-expanded={presetsOpen}
             title="Toggle Ready-Made & Saved Presets"
-            className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+            className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-semibold transition-colors ${
               presetsOpen
                 ? "border-blue-500/50 bg-blue-600/20 text-blue-200"
                 : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-white"
@@ -477,7 +477,7 @@ export function StrategyBuilderPanel() {
             <Sparkles className="h-2.5 w-2.5 text-amber-400" />
             <span>Presets</span>
             {savedStrategies.length > 0 && (
-              <span className="rounded bg-blue-500/20 px-1 font-mono text-[9px] text-blue-300">
+              <span className="rounded bg-blue-500/20 px-1 font-mono text-[11px] text-blue-300">
                 {savedStrategies.length}
               </span>
             )}
@@ -508,10 +508,10 @@ export function StrategyBuilderPanel() {
 
           {/* Lot Multiplier */}
           <div
-            className="flex shrink-0 items-center gap-0.5 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-[10px]"
+            className="flex shrink-0 items-center gap-0.5 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-[11px]"
             title="Scale all open leg lots proportionally"
           >
-            <span className="px-0.5 text-[9px] font-semibold uppercase text-slate-400">
+            <span className="px-0.5 text-[11px] font-semibold uppercase text-slate-400">
               Mult
             </span>
             {[1, 2, 3, 5, 10].map((factor) => (
@@ -519,7 +519,7 @@ export function StrategyBuilderPanel() {
                 key={factor}
                 type="button"
                 onClick={() => setLotMultiplier(factor)}
-                className={`rounded px-1 py-0.5 font-mono text-[10px] font-semibold leading-none transition-colors ${
+                className={`rounded px-1 py-0.5 font-mono text-[11px] font-semibold leading-none transition-colors ${
                   lotMultiplier === factor
                     ? "bg-blue-600 text-white"
                     : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
@@ -542,7 +542,7 @@ export function StrategyBuilderPanel() {
                 step={1}
                 value={lotMultiplier}
                 onCommit={(v) => setLotMultiplier(Math.min(100, v ?? lotMultiplier))}
-                className="w-6 bg-transparent text-center font-mono text-[10px] font-semibold text-white focus:outline-none"
+                className="w-6 bg-transparent text-center font-mono text-[11px] font-semibold text-white focus:outline-none"
               />
               <button
                 type="button"
@@ -556,7 +556,7 @@ export function StrategyBuilderPanel() {
           </div>
 
           {/* Lots | Qty */}
-          <div className="flex shrink-0 items-center rounded border border-slate-700 bg-slate-900 p-0.5 text-[10px] font-semibold">
+          <div className="flex shrink-0 items-center rounded border border-slate-700 bg-slate-900 p-0.5 text-[11px] font-semibold">
             <button
               type="button"
               onClick={() => setDisplayQtyMode("lots")}
@@ -585,14 +585,14 @@ export function StrategyBuilderPanel() {
           <button
             type="button"
             onClick={togglePnlUnit}
-            className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-200 hover:bg-slate-800"
+            className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-200 hover:bg-slate-800"
           >
             {pnlUnit === "INR" ? "₹" : "Pts"}
           </button>
 
           {/* Daily Max Loss Alert */}
           <div
-            className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+            className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${
               maxLossTriggered
                 ? "border-rose-500/60 bg-rose-950/40 text-rose-200"
                 : "border-slate-700 bg-slate-900 text-slate-300"
@@ -601,9 +601,9 @@ export function StrategyBuilderPanel() {
             <ShieldAlert className="h-2.5 w-2.5 text-amber-400" />
             <label
               htmlFor="daily-max-loss-input"
-              className="text-[9px] font-semibold uppercase text-slate-400"
+              className="text-[11px] text-slate-400"
             >
-              MaxL₹
+              Max loss ₹
             </label>
             <CommitNumberInput
               id="daily-max-loss-input"
@@ -613,13 +613,13 @@ export function StrategyBuilderPanel() {
               placeholder="Off"
               value={dailyMaxLossLimit}
               onCommit={setDailyMaxLossLimit}
-              className="w-14 bg-transparent font-mono text-[10px] font-semibold text-white focus:outline-none"
+              className="w-14 bg-transparent font-mono text-[11px] font-semibold text-white focus:outline-none"
             />
             <label
               htmlFor="profit-target-input"
-              className="border-l border-slate-700 pl-1 text-[9px] font-semibold uppercase text-slate-400"
+              className="border-l border-slate-700 pl-1 text-[11px] text-slate-400"
             >
-              Tgt₹
+              Target ₹
             </label>
             <CommitNumberInput
               id="profit-target-input"
@@ -629,11 +629,11 @@ export function StrategyBuilderPanel() {
               placeholder="Off"
               value={profitTarget}
               onCommit={setProfitTarget}
-              className="w-14 bg-transparent font-mono text-[10px] font-semibold text-white focus:outline-none"
+              className="w-14 bg-transparent font-mono text-[11px] font-semibold text-white focus:outline-none"
             />
             <label
-              className="inline-flex cursor-pointer items-center gap-0.5 border-l border-slate-700 pl-1 text-[9px] text-slate-300"
-              title="Auto-square-off all legs on Max Loss breach"
+              className="inline-flex cursor-pointer items-center gap-0.5 border-l border-slate-700 pl-1 text-[11px] text-slate-300"
+              title="Close every leg by itself when the loss reaches the maximum"
             >
               <input
                 type="checkbox"
@@ -641,7 +641,7 @@ export function StrategyBuilderPanel() {
                 onChange={(e) => setAutoSquareOffOnMaxLoss(e.target.checked)}
                 className="accent-blue-500"
               />
-              Auto
+              Auto close
             </label>
           </div>
         </div>
@@ -740,11 +740,11 @@ export function StrategyBuilderPanel() {
       {presetsOpen && (
         <div className="pop-enter shrink-0 space-y-1.5 border-b border-slate-800 bg-[#0e1523] px-2 py-1.5">
           <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               Presets:
             </span>
             {!hasChain && (
-              <span className="text-[10px] text-amber-300">These need option prices, and there are none right now.</span>
+              <span className="text-[11px] text-amber-300">These need option prices, and there are none right now.</span>
             )}
             {STRATEGY_PRESETS.map((preset) => (
               <button
@@ -753,7 +753,7 @@ export function StrategyBuilderPanel() {
                 disabled={isLoadingPreset || !hasChain}
                 title={hasChain ? undefined : "There are no option prices right now"}
                 onClick={() => void handleApplyPreset(preset.key, preset.label)}
-                className="rounded border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-200 transition-colors hover:border-blue-500/50 hover:bg-blue-600/15 hover:text-blue-200 disabled:opacity-40"
+                className="rounded border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-200 transition-colors hover:border-blue-500/50 hover:bg-blue-600/15 hover:text-blue-200 disabled:opacity-40"
               >
                 {preset.label}
               </button>
@@ -761,15 +761,15 @@ export function StrategyBuilderPanel() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1 border-t border-slate-800/80 pt-1">
-            <span className="mr-1 inline-flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-emerald-400">
+            <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
               <FolderOpen className="h-2.5 w-2.5" />
               Saved:
             </span>
             {loadingSaved && savedStrategies.length === 0 ? (
-              <span className="text-[10px] text-slate-500">Loading saved presets…</span>
+              <span className="text-[11px] text-slate-500">Loading saved presets…</span>
             ) : savedStrategies.length === 0 ? (
-              <span className="text-[10px] text-slate-500">
-                No saved presets yet — enter a name and click Save.
+              <span className="text-[11px] text-slate-500">
+                Nothing saved yet. Type a name and press Save.
               </span>
             ) : (
               savedStrategies.map((saved) => {
@@ -778,7 +778,7 @@ export function StrategyBuilderPanel() {
                 return (
                   <div
                     key={saved.id}
-                    className={`inline-flex items-center rounded border text-[10px] transition-colors ${
+                    className={`inline-flex items-center rounded border text-[11px] transition-colors ${
                       isActive
                         ? "border-emerald-500/60 bg-emerald-600/20 text-emerald-200"
                         : "border-slate-700/80 bg-slate-900 text-slate-200 hover:border-emerald-500/40 hover:bg-emerald-600/10"
@@ -791,7 +791,7 @@ export function StrategyBuilderPanel() {
                       className="inline-flex items-center gap-1 px-2 py-0.5 font-medium"
                     >
                       <span>{saved.name}</span>
-                      <span className="rounded bg-slate-800 px-1 font-mono text-[9px] text-slate-400">
+                      <span className="rounded bg-slate-800 px-1 font-mono text-[11px] text-slate-400">
                         {saved.symbol} · {openCount}L
                       </span>
                     </button>
@@ -813,7 +813,7 @@ export function StrategyBuilderPanel() {
               onClick={() => void fetchSavedStrategies()}
               disabled={loadingSaved}
               title="Refresh saved presets"
-              className="ml-auto inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-40"
+              className="ml-auto inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-40"
             >
               <RefreshCw className={`h-2.5 w-2.5 ${loadingSaved ? "animate-spin" : ""}`} />
             </button>
@@ -840,7 +840,7 @@ export function StrategyBuilderPanel() {
           </div>
         ) : (
           <table className="w-full border-collapse text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0e1523] text-[10px] uppercase tracking-wider text-slate-400">
+            <thead className="sticky top-0 z-10 bg-[#0e1523] text-[11px] uppercase tracking-wider text-slate-400">
               <tr className="border-b border-slate-800">
                 <th className="w-7 px-2 py-1.5 text-center">On</th>
                 <th className="w-10 px-1 py-1.5 text-center">B/S</th>
@@ -898,7 +898,7 @@ export function StrategyBuilderPanel() {
                         onClick={() => flipLegSide(leg.leg_id)}
                         disabled={!plan}
                         title={plan ? "Click to flip Buy / Sell" : lockedNote}
-                        className={`h-5 w-5 rounded text-[10px] font-bold ${
+                        className={`h-5 w-5 rounded text-[11px] font-bold ${
                           leg.side === "BUY"
                             ? "border border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
                             : "border border-rose-500/40 bg-rose-500/20 text-rose-300"
@@ -939,7 +939,7 @@ export function StrategyBuilderPanel() {
                           </>
                         )}
                       </div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="text-[11px] text-slate-400">
                         {leg.symbol} · {formatShortExpiry(leg.expiry)}
                       </div>
                     </td>
@@ -991,7 +991,7 @@ export function StrategyBuilderPanel() {
                               : "Option price at which to exit with a loss. Press Enter to set."
                           }
                           onCommit={(v) => updateLegRisk(leg.leg_id, { stop_loss_price: v })}
-                          className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center font-mono text-[10px] text-rose-300 placeholder:text-slate-600 focus:border-rose-500 focus:outline-none disabled:opacity-40"
+                          className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center font-mono text-[11px] text-rose-300 placeholder:text-slate-600 focus:border-rose-500 focus:outline-none disabled:opacity-40"
                         />
                         <CommitNumberInput
                           label="Leg target price"
@@ -1004,7 +1004,7 @@ export function StrategyBuilderPanel() {
                               : "Option price at which to take profit. Press Enter to set."
                           }
                           onCommit={(v) => updateLegRisk(leg.leg_id, { target_price: v })}
-                          className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center font-mono text-[10px] text-emerald-300 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none disabled:opacity-40"
+                          className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-center font-mono text-[11px] text-emerald-300 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none disabled:opacity-40"
                         />
                       </div>
                     </td>
@@ -1025,7 +1025,7 @@ export function StrategyBuilderPanel() {
                           type="button"
                           disabled={Boolean(leg.pending_action)}
                           onClick={() => openPartialExitModal(leg.leg_id)}
-                          className="disabled:opacity-40 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-500/25"
+                          className="disabled:opacity-40 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
                         >
                           Exit
                         </button>
@@ -1094,7 +1094,7 @@ export function StrategyBuilderPanel() {
               Realized:{" "}
               <strong
                 className={
-                  realizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"
+                  pnlColor(realizedPnl)
                 }
               >
                 {formatPnl(realizedPnl, pnlUnit, primaryLotSize, {
@@ -1107,7 +1107,7 @@ export function StrategyBuilderPanel() {
             Total MTM:{" "}
             <strong
               className={
-                netCombinedPnl >= 0 ? "text-emerald-400" : "text-rose-400"
+                pnlColor(netCombinedPnl)
               }
             >
               {formatPnl(netCombinedPnl, pnlUnit, primaryLotSize, {
@@ -1125,7 +1125,7 @@ export function StrategyBuilderPanel() {
 
       {showClosed && closedLegs.length > 0 && (
         <div className="max-h-36 overflow-auto border-t border-slate-800 bg-[#0b0f17] px-3 py-2 text-[11px]">
-          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Closed / Settled Trades
           </div>
           <div className="space-y-1 font-mono">
@@ -1145,7 +1145,7 @@ export function StrategyBuilderPanel() {
                 </span>
                 <span
                   className={
-                    c.realized_pnl >= 0 ? "text-emerald-400" : "text-rose-400"
+                    pnlColor(c.realized_pnl)
                   }
                 >
                   {formatPnl(c.realized_pnl, pnlUnit, primaryLotSize, {
@@ -1165,7 +1165,7 @@ export function StrategyBuilderPanel() {
           style={{ left: legMenu.x, top: legMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="border-b border-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-400">
+          <div className="border-b border-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-400">
             {legForMenu.strike ?? "FUT"} {legForMenu.option_type} ·{" "}
             {formatShortExpiry(legForMenu.expiry)}
           </div>

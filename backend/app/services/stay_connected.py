@@ -1,6 +1,6 @@
 """Keeps a free server awake through the trading week, and extends Dhan logins in time.
 
-It may sleep on weekends and while no Dhan login is live. Vercel and GitHub try to wake it every
+It may sleep on weekends, until the evening before the next trading day, and while no Dhan login is live. Vercel and GitHub try to wake it every
 morning and evening (frontend/vercel.json, .github/workflows/wake.yml), but don't always succeed.
 """
 
@@ -26,7 +26,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_FROM, _UNTIL = time(7, 45), time(16, 5)  # the morning visit comes between 8:00 and 8:15
+_UNTIL = time(16, 5)
+_EVENING = time(18)  # the evening visit comes from 18:30 on
 _SPARE = timedelta(minutes=15)  # a login should outlast the close by this much
 _TRY_EVERY = timedelta(minutes=30)
 # The longest time between two visits is from 18:30 to 8:15. A login must not end in between.
@@ -36,11 +37,16 @@ _NEXT_VISIT = timedelta(hours=15)
 def should_stay_awake(now: datetime, schedule: MarketScheduleService) -> bool:
     """Through the trading week, nights and a single holiday included. It sleeps on weekends.
 
+    From Sunday evening it stays awake: that night has three visits to wake it, the morning alone
+    can fail.
+
     It must not sleep in between: Render does not wake a free server for every visitor, and a
     server that misses the morning has no stops, no timed exits and soon no Dhan login.
     """
     today, day = now.date(), timedelta(days=1)
-    if schedule.is_trading_day(today) and _FROM <= now.time() <= _UNTIL:
+    if schedule.is_trading_day(today) and now.time() <= _UNTIL:
+        return True
+    if schedule.is_trading_day(today + day) and now.time() >= _EVENING:
         return True
     last = today if now.time() > _UNTIL else today - day
     following = last + day

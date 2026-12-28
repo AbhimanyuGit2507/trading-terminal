@@ -79,7 +79,7 @@ export function SimulatorBar() {
               key={step}
               type="button"
               onClick={() => void stepTime(step)}
-              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-300 hover:bg-slate-800"
+              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-300 hover:bg-slate-800"
             >
               {stepLabel(step)}
             </button>
@@ -87,7 +87,7 @@ export function SimulatorBar() {
           <button
             type="button"
             onClick={() => void stepTime("SOD")}
-            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300 hover:bg-slate-800"
+            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-teal-300 hover:bg-slate-800"
           >
             SOD
           </button>
@@ -154,7 +154,7 @@ export function SimulatorBar() {
           <button
             type="button"
             onClick={() => void stepTime("EOD")}
-            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300 hover:bg-slate-800"
+            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-teal-300 hover:bg-slate-800"
           >
             EOD
           </button>
@@ -163,7 +163,7 @@ export function SimulatorBar() {
               key={step}
               type="button"
               onClick={() => void stepTime(step)}
-              className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+              className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
             >
               {stepLabel(step)}
             </button>
@@ -189,7 +189,7 @@ export function SimulatorBar() {
             aria-label="AutoPlay step size"
             value={autoStepSize}
             onChange={(e) => setAutoStepSize(e.target.value as SimulatorStepSize)}
-            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-200"
+            className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
           >
             {AUTO_STEPS.map((st) => (
               <option key={st} value={st}>
@@ -204,7 +204,7 @@ export function SimulatorBar() {
                 key={sp}
                 type="button"
                 onClick={() => setPlaybackSpeed(sp)}
-                className={`rounded px-1 py-0.5 font-mono text-[10px] ${
+                className={`rounded px-1 py-0.5 font-mono text-[11px] ${
                   playbackSpeed === sp ? "bg-teal-600 text-white" : "text-slate-400 hover:text-white"
                 }`}
               >
@@ -214,7 +214,7 @@ export function SimulatorBar() {
           </div>
 
           <span
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
               hasPrices
                 ? "bg-emerald-500/15 text-emerald-300"
                 : "bg-amber-500/15 text-amber-300"

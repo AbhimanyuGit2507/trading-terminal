@@ -154,7 +154,7 @@ export function DatePicker({
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
-            <div className="grid grid-cols-7 text-center text-[10px] font-semibold text-slate-400" aria-hidden="true">
+            <div className="grid grid-cols-7 text-center text-[11px] font-semibold text-slate-400" aria-hidden="true">
               {WEEKDAYS.map((d) => (
                 <span key={d} className="py-1">
                   {d}

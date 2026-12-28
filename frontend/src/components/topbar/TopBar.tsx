@@ -14,6 +14,7 @@ import {
   Radio,
   Sliders,
 } from "lucide-react";
+import { PageHelpButton } from "@/components/topbar/PageHelpButton";
 import { StockPicker } from "@/components/stocks/StockPicker";
 import type { ExecutionMode } from "@/lib/api/types";
 import { copiesText, hasCopyProblem } from "@/lib/accounts";
@@ -103,7 +104,7 @@ export function TopBar() {
   const armOrTriggerKillSwitch = useRiskStore((s) => s.armOrTriggerKillSwitch);
 
   const handleNavClick = async (nextNav: NavMode) => {
-    setChartsDropdownOpen((o) => nextNav === "charts" && !o);
+    setChartsDropdownOpen((o) => nextNav === "charts" && navMode === "charts" && !o); // the first click shows the page
     await goTo(nextNav);
   };
 
@@ -132,7 +133,7 @@ export function TopBar() {
       setLastExecutionNotice(
         res.error ??
           (next === "PAPER_LIVE"
-            ? "Unable to switch backend execution mode to Paper."
+            ? "Could not switch to Paper. Try again."
             : "Connect DhanHQ token before switching to Sandbox."),
         "err"
       );
@@ -416,10 +417,12 @@ export function TopBar() {
             </button>
           ))}
 
+          <PageHelpButton key={navMode} page={navMode} name={pageLabel} />
+
           {marketSchedule && marketSchedule.freeze_off_market_hours && !marketSchedule.is_market_open_now && marketSchedule.market_status_reason !== "WEEKEND" && (
             <span
               title={`Feed frozen (${marketSchedule.market_status_reason}) · Open ${marketSchedule.market_open_ist}–${marketSchedule.market_close_ist} IST`}
-              className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300"
+              className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-300"
             >
               {marketSchedule.market_status_reason === "HOLIDAY" ? "HOLIDAY" : "OFF HRS"}
             </span>

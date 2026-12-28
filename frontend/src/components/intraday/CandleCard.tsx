@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CARD } from "@/components/ui/panel";
+import { formatPrice } from "@/lib/format";
 import type { MinuteCandle } from "@/lib/api/types";
 import { candleIsCurrent, candleMove, points } from "@/lib/intraday";
 
@@ -33,7 +34,7 @@ function Row({ name, candle, live, now }: { name: string; candle: MinuteCandle |
           <dl className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
             <div>
               <dt className="text-slate-400">Open</dt>
-              <dd className="font-mono tabular-nums text-slate-100">{move.open.toFixed(2)}</dd>
+              <dd className="font-mono tabular-nums text-slate-100">{formatPrice(move.open, 2)}</dd>
             </div>
             <div>
               <dt className="text-slate-400">High from open</dt>

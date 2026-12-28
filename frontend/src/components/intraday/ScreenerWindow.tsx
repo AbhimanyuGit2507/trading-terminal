@@ -418,7 +418,7 @@ export function ScreenerWindow({ chosen, onClose, onChosen }: { chosen: string[]
                   </td>
                   <td className="px-2 py-2">
                     <span className="font-bold text-slate-100">{r.symbol}</span>
-                    {r.banned && <span className="ml-1.5 rounded bg-rose-600 px-1 py-px text-[9px] font-bold text-white">BAN</span>}
+                    {r.banned && <span className="ml-1.5 rounded bg-rose-600 px-1 py-px text-[11px] font-bold text-white">BAN</span>}
                     <span className="block max-w-44 truncate text-[11px] text-slate-400">{r.name}</span>
                   </td>
                   {columns.map((f) => (

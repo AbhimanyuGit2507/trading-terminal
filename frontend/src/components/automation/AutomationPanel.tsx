@@ -17,7 +17,7 @@ import {
 } from "@/lib/api/client";
 import type { CondorRule, CondorTestResponse, EodHistoryStatus, PaperRule, SellCheck } from "@/lib/api/types";
 import { DEFAULT_RULE, describeRule, PAPER_DAYS_NEEDED, sellVerdict, testVerdict } from "@/lib/automation";
-import { formatInr, formatIstDateTime, formatIstShort, formatShortExpiry, formatSignedInr } from "@/lib/format";
+import { formatDay, formatInr, formatIstDateTime, formatIstShort, formatShortExpiry } from "@/lib/format";
 import { inUse, noteUse } from "@/lib/rest";
 
 const REFRESH_MS = 60_000;
@@ -74,7 +74,7 @@ export function AutomationPanel() {
               : history.running
                 ? `Downloading NSE prices: ${history.done_days} of ${history.total_days} days. You can leave this page.`
                 : ready
-                  ? `${history.days} trading days of NSE closing prices, ${history.first_day} to ${history.last_day}. New days are added each evening.`
+                  ? `${history.days} trading days of NSE closing prices, ${formatDay(history.first_day)} to ${formatDay(history.last_day)}. New days are added each evening.`
                   : "No NSE closing prices are stored yet. The download is free and takes about 15 minutes."}
           </p>
           {!running && history?.message && <p className="text-[11px] text-slate-400">{history.message}</p>}

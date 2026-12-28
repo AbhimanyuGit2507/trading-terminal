@@ -11,7 +11,7 @@ import {
   listStrategyRules,
 } from "@/lib/api/client";
 import type { AlertSettings, AvailableDatesResponse, DisciplineState, EodHistoryStatus, StrategyRule } from "@/lib/api/types";
-import { formatIstShort } from "@/lib/format";
+import { formatDay, formatIstShort } from "@/lib/format";
 import { goTo } from "@/lib/navigation";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
@@ -93,7 +93,7 @@ export function HomePanel() {
       failed: failed.includes("dates"),
       title: "Store past prices",
       text: dates?.max_date
-        ? `${dates.dates.length} days of NIFTY by the minute, up to ${dates.max_date}.`
+        ? `${dates.dates.length} days of NIFTY by the minute, up to ${formatDay(dates.max_date)}.`
         : "The simulator and Backtest need them. Choose the dates once and download.",
       action: "Download",
       go: () => setActiveDrawer("ingest"),
@@ -102,7 +102,7 @@ export function HomePanel() {
       done: nse ? nse.days > 0 : null,
       failed: failed.includes("nse"),
       title: "Store daily NSE prices",
-      text: nse?.days ? `${nse.days} days, up to ${nse.last_day}.` : "Free, about 15 minutes. Needed for the VIX and gap limits.",
+      text: nse?.days ? `${nse.days} days, up to ${formatDay(nse.last_day)}.` : "Free, about 15 minutes. Needed for the VIX and gap limits.",
       action: "Open",
       go: () => void goTo("automation"),
     },

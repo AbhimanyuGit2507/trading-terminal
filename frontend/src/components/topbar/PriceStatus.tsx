@@ -53,7 +53,7 @@ export function PriceStatus() {
       }`}
     >
       {warn ? <CircleOff className="h-3.5 w-3.5 shrink-0" /> : <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
-      <span className="min-w-0">
+      <span className="min-w-0 max-sm:basis-4/5">
         <strong className="font-semibold text-white">{notice.title}</strong> {notice.detail}
       </span>
       {notice.action === "dhan" && (

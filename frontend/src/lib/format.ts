@@ -131,3 +131,24 @@ export function formatShortExpiry(expiryIso: string): string {
   }).format(d);
 }
 
+
+/** "05 Jan 2027" for "2027-01-05". The day is written out, so no time zone can move it. */
+export function formatDay(day: string | null | undefined): string {
+  return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? `${formatShortExpiry(day)} ${day.slice(0, 4)}` : (day ?? "--");
+}
+
+/** "26,184.5": a price grouped the Indian way. */
+export function formatPrice(value: number, digits: number): string {
+  return value.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/** "NIFTY 05 Jan 26300 CE" for "NSE_FNO:NIFTY:2027-01-05:26300:CE". */
+export function contractName(contractId: string): string {
+  const [, symbol, expiry, ...rest] = contractId.split(":");
+  return expiry && rest.length > 0 ? [symbol, formatShortExpiry(expiry), ...rest].join(" ") : contractId;
+}
+
+/** Green for a profit, red for a loss, neither for nothing. */
+export function pnlColor(value: number): string {
+  return value > 0 ? "text-emerald-400" : value < 0 ? "text-rose-400" : "text-slate-300";
+}

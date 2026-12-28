@@ -1,9 +1,12 @@
 """Tests for DhanHQ v2 binary packet decoder & WS subscription diff logic."""
 
 import asyncio
+import json
 import struct
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -12,6 +15,7 @@ from app.providers.dhan_ws import DhanLiveMarketProvider, decode_dhan_binary_pac
 from app.providers.mock_static import MockStaticProvider
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
+from app.services.market_schedule import get_market_schedule
 
 
 def test_decode_dhan_binary_packets() -> None:
@@ -125,3 +129,44 @@ async def test_a_feed_that_goes_silent_is_left_only_while_the_market_is_open(
     monkeypatch.setattr(provider, "_market_open", lambda: False)
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(provider._read(_SilentFeed()), 0.2)
+
+
+class _Asked:
+    def __init__(self) -> None:
+        self.messages: list[dict[str, Any]] = []
+
+    async def send(self, text: str) -> None:
+        self.messages.append(json.loads(text))
+
+
+async def test_an_index_is_asked_for_as_a_quote_because_dhan_sends_nothing_for_it_in_full(tmp_path: Path) -> None:
+    provider = DhanLiveMarketProvider(DhanTokenManager(), DhanScripMaster(tmp_path / "s.csv"))
+    provider.scrip_master.load_from_csv_text(
+        "SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_CUSTOM_SYMBOL,SEM_EXPIRY_DATE,SEM_STRIKE_PRICE,SEM_OPTION_TYPE\n"
+        "NSE,D,45001,OPTIDX,NIFTY-Nov2026-24350-CE,NIFTY,2026-11-26,24350,CE\n"
+    )
+    feed = _Asked()
+
+    await provider._send_subscription_diff(
+        feed, {"IDX_I:NIFTY:SPOT", "IDX_I:INDIAVIX:SPOT", "NSE_FNO:NIFTY:2026-11-26:24350:CE"}
+    )
+    asked = {m["RequestCode"]: {i["SecurityId"] for i in m["InstrumentList"]} for m in feed.messages}
+    assert asked == {17: {"13", "21"}, 21: {"45001"}}
+
+    feed.messages.clear()
+    await provider._send_subscription_diff(feed, set())
+    assert {m["RequestCode"]: m["InstrumentCount"] for m in feed.messages} == {18: 2, 22: 1}
+    assert provider._subscribed_keys == set()
+
+
+def test_every_index_price_counts_for_its_minute_candle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An index has no volume, so a changed volume can't be the sign of a new price."""
+    provider = DhanLiveMarketProvider(DhanTokenManager(), DhanScripMaster(tmp_path / "s.csv"))
+    monkeypatch.setattr(get_market_schedule(), "freeze_off_market_hours", False)
+    provider._add_to_candle = MagicMock()  # type: ignore[method-assign]
+    for price in (25300.0, 25310.0, 25295.0):
+        provider.process_binary_message(
+            struct.pack("<BHBIfHIfIIIffff", 4, 50, 0, 13, price, 0, 1700000100, 0, 0, 0, 0, price, price, price, price)
+        )
+    assert [call.args[1] for call in provider._add_to_candle.call_args_list] == [25300.0, 25310.0, 25295.0]
+    assert provider.ticks["IDX_I:NIFTY:SPOT"].ltp == 25295.0

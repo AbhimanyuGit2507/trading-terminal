@@ -3,7 +3,7 @@
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import { type InputHTMLAttributes, type ReactNode, useState } from "react";
 import type { Verdict } from "@/lib/automation";
-import { formatSignedInr } from "@/lib/format";
+import { formatSignedInr, pnlColor } from "@/lib/format";
 
 export const CARD = "rounded-xl border border-slate-800 bg-[#111827] p-3 sm:p-4";
 export const BUTTON =
@@ -19,9 +19,7 @@ export function errorText(err: unknown): string {
 }
 
 export function money(value: number) {
-  return (
-    <span className={value >= 0 ? "text-emerald-400" : "text-rose-400"}>{formatSignedInr(value, 0)}</span>
-  );
+  return <span className={pnlColor(value)}>{formatSignedInr(value, 0)}</span>;
 }
 
 export function Fact({ label, value, note }: { label: string; value: ReactNode; note?: string }) {

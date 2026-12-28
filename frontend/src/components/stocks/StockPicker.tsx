@@ -3,7 +3,7 @@
 import { ChevronDown, Search, Star } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { StockRow } from "@/lib/api/types";
-import { formatShortExpiry } from "@/lib/format";
+import { formatPrice, formatShortExpiry } from "@/lib/format";
 import { findStocks, isIndex } from "@/lib/stocks";
 import { useStocksStore } from "@/stores/stocksStore";
 
@@ -156,13 +156,13 @@ export function StockPicker({
                     <span className="min-w-0 flex-1">
                       <span className={`block text-xs font-bold ${row.symbol === symbol ? "text-blue-300" : "text-slate-100"}`}>
                         {row.symbol}
-                        {row.banned && <span className="ml-1.5 rounded bg-rose-600 px-1 py-px text-[9px] font-bold text-white">BAN</span>}
+                        {row.banned && <span className="ml-1.5 rounded bg-rose-600 px-1 py-px text-[11px] font-bold text-white">BAN</span>}
                       </span>
                       <span className="block truncate text-[11px] text-slate-400">{row.name}</span>
                     </span>
                     {row.day && (
                       <span className="text-right font-mono text-[11px] tabular-nums text-slate-200">
-                        {row.day.spot.toFixed(2)}
+                        {formatPrice(row.day.spot, 2)}
                         {change != null && (
                           <span className={`block ${change >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
                             {change >= 0 ? "+" : ""}

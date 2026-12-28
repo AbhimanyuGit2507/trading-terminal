@@ -15,6 +15,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import { IntradayToo } from "@/components/portfolio/IntradayToo";
 import {
   createStrategy,
   deleteStrategy,
@@ -27,7 +28,7 @@ import type {
   LegQuote,
   StrategyResponse,
 } from "@/lib/api/types";
-import { formatIstDateTime, formatSignedInr } from "@/lib/format";
+import { formatIstDateTime, formatSignedInr, pnlColor } from "@/lib/format";
 import { asPlan, getEffectiveLegs, holdsDhanWork } from "@/lib/orders/book";
 import { squareOffSaved } from "@/lib/orders/portfolioExit";
 import {
@@ -362,11 +363,11 @@ export function PortfolioPanel() {
                 <h1 className="text-sm font-bold tracking-tight text-white">
                   Strategy Portfolio
                 </h1>
-                <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] font-medium text-slate-300">
                   {summary.includedStrategies}/{summary.totalStrategies} selected
                 </span>
                 {lastUpdatedIso && (
-                  <span className="text-[10px] text-slate-500 tabular-nums">
+                  <span className="text-[11px] text-slate-500 tabular-nums">
                     Synced {formatIstDateTime(lastUpdatedIso).split(",")[1]?.trim() ?? ""}
                   </span>
                 )}
@@ -380,13 +381,11 @@ export function PortfolioPanel() {
           <div className="flex flex-wrap items-center gap-3">
             {/* Total MTM */}
             <div className="rounded-lg border border-slate-800 bg-[#0b0f17] px-3 py-1.5">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
                 Total Portfolio P&amp;L
               </div>
               <div
-                className={`text-base font-bold tabular-nums ${
-                  summary.totalPnl >= 0 ? "text-emerald-400" : "text-rose-400"
-                }`}
+                className={`text-base font-bold tabular-nums ${pnlColor(summary.totalPnl)}`}
               >
                 {formatSignedInr(summary.totalPnl, 0)}
               </div>
@@ -399,20 +398,18 @@ export function PortfolioPanel() {
 
             {/* Unrealized */}
             <div className="rounded-lg border border-slate-800 bg-[#0b0f17] px-3 py-1.5">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
                 Unrealized MTM
               </div>
               <div
-                className={`text-sm font-semibold tabular-nums ${
-                  summary.unrealizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"
-                }`}
+                className={`text-sm font-semibold tabular-nums ${pnlColor(summary.unrealizedPnl)}`}
               >
                 {summary.openLegCount > 0 && summary.unpricedCount === summary.openLegCount
                   ? NO_PRICE
                   : formatSignedInr(summary.unrealizedPnl, 0)}
               </div>
               {summary.unpricedCount > 0 && (
-                <div className="text-[10px] text-amber-300">
+                <div className="text-[11px] text-amber-300">
                   {summary.unpricedCount} {summary.unpricedCount === 1 ? "leg has" : "legs have"} no price
                 </div>
               )}
@@ -420,13 +417,11 @@ export function PortfolioPanel() {
 
             {/* Realized */}
             <div className="rounded-lg border border-slate-800 bg-[#0b0f17] px-3 py-1.5">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
                 Realized P&amp;L
               </div>
               <div
-                className={`text-sm font-semibold tabular-nums ${
-                  summary.realizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"
-                }`}
+                className={`text-sm font-semibold tabular-nums ${pnlColor(summary.realizedPnl)}`}
               >
                 {formatSignedInr(summary.realizedPnl, 0)}
               </div>
@@ -434,14 +429,14 @@ export function PortfolioPanel() {
 
             {/* Net Portfolio Greeks */}
             <div className="rounded-lg border border-slate-800 bg-[#0b0f17] px-3 py-1.5">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">
                 Net Portfolio Greeks
               </div>
               <div className="flex items-center gap-2.5 text-xs font-medium tabular-nums">
                 <span className="text-slate-200">
                   Δ <strong className="text-white">{summary.netDelta.toFixed(1)}</strong>
                 </span>
-                <span className={summary.netTheta >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                <span className={pnlColor(summary.netTheta)}>
                   θ/d <strong>{summary.netTheta >= 0 ? "+" : ""}{summary.netTheta.toFixed(0)}</strong>
                 </span>
                 <span className="text-slate-300">
@@ -569,6 +564,8 @@ export function PortfolioPanel() {
             </div>
           )}
 
+          <IntradayToo />
+
           {loading && (
             <div className="rounded-xl border border-slate-800 bg-[#0e1523] py-12 text-center text-xs text-slate-400">
               Loading saved strategies and live quotes…
@@ -649,11 +646,11 @@ export function PortfolioPanel() {
                         >
                           {strategy.name}
                         </button>
-                        <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300">
+                        <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-blue-300">
                           {strategy.symbol}
                         </span>
                         <span
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${
                             moneyKind(strategy) === "REAL"
                               ? "border-rose-500/50 bg-rose-950/60 text-rose-200"
                               : "border-slate-700 bg-slate-900 text-slate-300"
@@ -662,16 +659,16 @@ export function PortfolioPanel() {
                           {KINDS.find((k) => k.kind === moneyKind(strategy))?.label}
                         </span>
                         {row.isActive ? (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-300">
                             {row.openLegs.length} Open
                           </span>
                         ) : (
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-400">
                             Closed
                           </span>
                         )}
                         {row.closedCount > 0 && (
-                          <span className="text-[10px] text-slate-500">
+                          <span className="text-[11px] text-slate-500">
                             ({row.closedCount} settled)
                           </span>
                         )}
@@ -700,40 +697,34 @@ export function PortfolioPanel() {
                   <div className="flex flex-wrap items-center gap-4">
                     <div className="flex items-center gap-4 text-right tabular-nums">
                       <div>
-                        <div className="text-[10px] text-slate-500">Unrealized</div>
+                        <div className="text-[11px] text-slate-500">Unrealized</div>
                         <div
-                          className={`text-xs font-semibold ${
-                            row.unrealizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"
-                          }`}
+                          className={`text-xs font-semibold ${pnlColor(row.unrealizedPnl)}`}
                         >
                           {row.isActive && row.pricedCount === 0 ? NO_PRICE : formatSignedInr(row.unrealizedPnl, 0)}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] text-slate-500">Realized</div>
+                        <div className="text-[11px] text-slate-500">Realized</div>
                         <div
-                          className={`text-xs font-semibold ${
-                            row.realizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"
-                          }`}
+                          className={`text-xs font-semibold ${pnlColor(row.realizedPnl)}`}
                         >
                           {formatSignedInr(row.realizedPnl, 0)}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] text-slate-500">Total P&amp;L</div>
+                        <div className="text-[11px] text-slate-500">Total P&amp;L</div>
                         <div
-                          className={`text-sm font-bold ${
-                            row.totalPnl >= 0 ? "text-emerald-400" : "text-rose-400"
-                          }`}
+                          className={`text-sm font-bold ${pnlColor(row.totalPnl)}`}
                         >
                           {formatSignedInr(row.totalPnl, 0)}
                         </div>
                       </div>
                       <div className="hidden sm:block">
-                        <div className="text-[10px] text-slate-500">Δ / θ</div>
+                        <div className="text-[11px] text-slate-500">Δ / θ</div>
                         <div className="text-xs text-slate-300">
                           {row.netDelta.toFixed(1)} /{" "}
-                          <span className={row.netTheta >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                          <span className={pnlColor(row.netTheta)}>
                             {row.netTheta >= 0 ? "+" : ""}
                             {row.netTheta.toFixed(0)}
                           </span>
@@ -817,7 +808,7 @@ export function PortfolioPanel() {
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-[11px] tabular-nums">
                           <thead>
-                            <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-500">
+                            <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-500">
                               <th className="py-1.5 pr-2">Side</th>
                               <th className="py-1.5 pr-2">Lots (Qty)</th>
                               <th className="py-1.5 pr-2">Contract</th>
@@ -835,7 +826,7 @@ export function PortfolioPanel() {
                               <tr key={lm.leg.leg_id} className="hover:bg-slate-900/40">
                                 <td className="py-1.5 pr-2">
                                   <span
-                                    className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                    className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-bold ${
                                       lm.leg.side === "BUY"
                                         ? "bg-emerald-500/15 text-emerald-300"
                                         : "bg-rose-500/15 text-rose-300"
@@ -863,11 +854,7 @@ export function PortfolioPanel() {
                                   </span>
                                 </td>
                                 <td
-                                  className={`py-1.5 pr-2 text-right ${
-                                    lm.priceChangePct >= 0
-                                      ? "text-emerald-400"
-                                      : "text-rose-400"
-                                  }`}
+                                  className={`py-1.5 pr-2 text-right ${pnlColor(lm.priceChangePct)}`}
                                 >
                                   {lm.hasPrice
                                     ? `${lm.priceChangePct >= 0 ? "+" : ""}${lm.priceChangePct.toFixed(1)}%`
@@ -881,11 +868,7 @@ export function PortfolioPanel() {
                                       : NO_PRICE}
                                 </td>
                                 <td
-                                  className={`py-1.5 pr-2 text-right font-semibold ${
-                                    lm.unrealizedPnl >= 0
-                                      ? "text-emerald-400"
-                                      : "text-rose-400"
-                                  }`}
+                                  className={`py-1.5 pr-2 text-right font-semibold ${pnlColor(lm.unrealizedPnl)}`}
                                 >
                                   {lm.hasPrice ? formatSignedInr(lm.unrealizedPnl, 0) : NO_PRICE}
                                 </td>
@@ -893,9 +876,7 @@ export function PortfolioPanel() {
                                   {showWith(lm.ltp, lm.delta, 1)}
                                 </td>
                                 <td
-                                  className={`py-1.5 text-right ${
-                                    lm.theta >= 0 ? "text-emerald-400" : "text-rose-400"
-                                  }`}
+                                  className={`py-1.5 text-right ${pnlColor(lm.theta)}`}
                                 >
                                   {lm.hasPrice && lm.theta >= 0 ? "+" : ""}
                                   {showWith(lm.ltp, lm.theta, 0)}
@@ -909,7 +890,7 @@ export function PortfolioPanel() {
 
                     {strategy.closed_legs.length > 0 && (
                       <div className="mt-2.5 border-t border-slate-800/70 pt-2">
-                        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                           Settled / Closed Legs ({strategy.closed_legs.length})
                         </div>
                         <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -930,11 +911,7 @@ export function PortfolioPanel() {
                                 {formatContractLabel(cl.option_type, cl.strike, cl.expiry)}
                               </span>
                               <span
-                                className={`font-semibold ${
-                                  cl.realized_pnl >= 0
-                                    ? "text-emerald-400"
-                                    : "text-rose-400"
-                                }`}
+                                className={`font-semibold ${pnlColor(cl.realized_pnl)}`}
                               >
                                 {formatSignedInr(cl.realized_pnl, 0)}
                               </span>

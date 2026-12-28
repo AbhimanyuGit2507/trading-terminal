@@ -4,9 +4,12 @@ name: Wake the server
 # the day's prices and extend the Dhan login. Vercel visits it too (frontend/vercel.json); this
 # second visitor is there because on some days the one from Vercel does not get through.
 on:
-  schedule: # UTC: 8:07 and 18:37 in India, often a few minutes late
+  schedule: # UTC: 8:07 and 18:37 in India, often late and sometimes left out by GitHub
     - cron: "37 2 * * *"
     - cron: "7 13 * * *"
+    # The trading week starts on Monday, after the server slept: more tries from Sunday evening on.
+    - cron: "22 15,17 * * 0" # Sunday 20:52 and 22:52
+    - cron: "52 0,1 * * 1-5" # Monday to Friday 6:22 and 7:22
   workflow_dispatch:
 
 permissions: {}

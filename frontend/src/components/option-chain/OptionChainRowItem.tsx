@@ -80,7 +80,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
               disabled={!isPriced(row.ce_ltp)}
               title={isPriced(row.ce_ltp) ? undefined : "No price is available"}
               onClick={() => onAddLeg(strike, "CE", "BUY")}
-              className={`disabled:pointer-events-none disabled:opacity-30 rounded border px-1.5 py-0.5 text-[10px] font-bold transition-all ${
+              className={`disabled:pointer-events-none disabled:opacity-30 rounded border px-1.5 py-0.5 text-[11px] font-bold transition-all ${
                 cePosition?.side === "BUY"
                   ? "border-emerald-400 bg-emerald-600 text-white"
                   : "border-emerald-500/40 bg-emerald-600/20 text-emerald-300 opacity-85 hover:bg-emerald-600 hover:text-white group-hover:opacity-100"
@@ -94,7 +94,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
               disabled={!isPriced(row.ce_ltp)}
               title={isPriced(row.ce_ltp) ? undefined : "No price is available"}
               onClick={() => onAddLeg(strike, "CE", "SELL")}
-              className={`disabled:pointer-events-none disabled:opacity-30 rounded border px-1.5 py-0.5 text-[10px] font-bold transition-all ${
+              className={`disabled:pointer-events-none disabled:opacity-30 rounded border px-1.5 py-0.5 text-[11px] font-bold transition-all ${
                 cePosition?.side === "SELL"
                   ? "border-rose-400 bg-rose-600 text-white"
                   : "border-rose-500/40 bg-rose-600/20 text-rose-300 opacity-85 hover:bg-rose-600 hover:text-white group-hover:opacity-100"
@@ -106,7 +106,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
           <div className="text-right font-mono">
             <span className="font-semibold text-slate-100">{showPrice(row.ce_ltp, digits)}</span>
             {addons.showDelta && (
-              <span className="ml-1 text-[10px] text-slate-400">
+              <span className="ml-1 text-[11px] text-slate-400">
                 ({showWith(row.ce_ltp, row.ce_delta, 2)})
               </span>
             )}
@@ -123,7 +123,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
           />
         )}
         <div className="relative z-10 flex items-center justify-end gap-1.5">
-          <span className="text-[10px] text-slate-400">
+          <span className="text-[11px] text-slate-400">
             {formatCompactOi(row.ce_oi)}
           </span>
           {addons.showIv && (
@@ -143,7 +143,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
       >
         <div className="flex flex-col items-center leading-tight">
           <span>{strike}</span>
-          {isAtm && <span className="text-[9px] font-semibold text-teal-300 group-hover:text-white">(ATM)</span>}
+          {isAtm && <span className="text-[11px] font-semibold text-teal-300 group-hover:text-white">(ATM)</span>}
         </div>
       </th>
 
@@ -159,7 +159,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
           {addons.showIv && (
             <span className="w-8 font-mono text-slate-300">{showPrice(row.pe_iv, 1)}</span>
           )}
-          <span className="text-[10px] text-slate-400">
+          <span className="text-[11px] text-slate-400">
             {formatCompactOi(row.pe_oi)}
           </span>
         </div>
@@ -171,7 +171,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
           <div className="text-left font-mono">
             <span className="font-semibold text-slate-100">{showPrice(row.pe_ltp, digits)}</span>
             {addons.showDelta && (
-              <span className="ml-1 text-[10px] text-slate-400">
+              <span className="ml-1 text-[11px] text-slate-400">
                 ({showWith(row.pe_ltp, row.pe_delta, 2)})
               </span>
             )}
@@ -183,7 +183,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
               disabled={!isPriced(row.pe_ltp)}
               title={isPriced(row.pe_ltp) ? undefined : "No price is available"}
               onClick={() => onAddLeg(strike, "PE", "BUY")}
-              className={`disabled:pointer-events-none disabled:opacity-30 rounded border px-1.5 py-0.5 text-[10px] font-bold transition-all ${
+              className={`disabled:pointer-events-none disabled:opacity-30 rounded border px-1.5 py-0.5 text-[11px] font-bold transition-all ${
                 pePosition?.side === "BUY"
                   ? "border-emerald-400 bg-emerald-600 text-white"
                   : "border-emerald-500/40 bg-emerald-600/20 text-emerald-300 opacity-85 hover:bg-emerald-600 hover:text-white group-hover:opacity-100"
@@ -197,7 +197,7 @@ export const OptionChainRowItem = React.memo(function OptionChainRowItem({
               disabled={!isPriced(row.pe_ltp)}
               title={isPriced(row.pe_ltp) ? undefined : "No price is available"}
               onClick={() => onAddLeg(strike, "PE", "SELL")}
-              className={`disabled:pointer-events-none disabled:opacity-30 rounded border px-1.5 py-0.5 text-[10px] font-bold transition-all ${
+              className={`disabled:pointer-events-none disabled:opacity-30 rounded border px-1.5 py-0.5 text-[11px] font-bold transition-all ${
                 pePosition?.side === "SELL"
                   ? "border-rose-400 bg-rose-600 text-white"
                   : "border-rose-500/40 bg-rose-600/20 text-rose-300 opacity-85 hover:bg-rose-600 hover:text-white group-hover:opacity-100"

@@ -12,10 +12,11 @@ import {
 } from "@/lib/api/client";
 import { copiesText, hasCopyProblem } from "@/lib/accounts";
 import type { BrokerActionResponse, BrokerOrderRecord, BrokerPositionRecord, OrderAuditLog } from "@/lib/api/types";
-import { formatIstDateTime, formatSignedInr } from "@/lib/format";
+import { contractName, formatIstDateTime, formatSignedInr, pnlColor } from "@/lib/format";
 import { useRiskStore } from "@/stores/riskStore";
 import { useUiStore } from "@/stores/uiStore";
 
+const MODES: Record<string, string> = { PAPER_LIVE: "Paper", DHAN_LIVE: "Real", DHAN_SANDBOX: "Sandbox", SIMULATOR: "Practice" };
 const WORKING = new Set(["PENDING", "TRANSIT", "PART_TRADED"]);
 
 type DrawerTab = "audit" | "broker";
@@ -153,11 +154,11 @@ export function OrdersDrawer() {
         if (dialogRef.current) dialogRef.current.returnValue = "";
         if (activeDrawer === "orders") setActiveDrawer(null);
       }}
-      className="m-auto w-full max-w-5xl rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-[#111827] dark:text-slate-100"
+      className="m-auto w-full max-w-5xl rounded-xl border border-slate-200 bg-white p-3 sm:p-5 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-[#111827] dark:text-slate-100"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
-        <div className="flex items-center gap-3">
-          <h1 id="orders-audit-title" className="text-base font-semibold text-slate-900 dark:text-white">
+      <div className="relative flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h1 id="orders-audit-title" className="w-full pr-8 text-base font-semibold text-slate-900 sm:w-auto sm:pr-0 dark:text-white">
             Orders &amp; Broker Positions
           </h1>
           <div className="flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-900">
@@ -224,7 +225,7 @@ export function OrdersDrawer() {
             autoFocus
             aria-label="Close order log"
             onClick={handleClose}
-            className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            className="absolute right-0 top-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 sm:static dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -254,7 +255,7 @@ export function OrdersDrawer() {
             </p>
           ) : (
             <table className="w-full border-separate border-spacing-0 text-xs tabular-nums">
-              <thead className="sticky top-0 bg-slate-100 text-[10px] uppercase text-slate-600 dark:bg-[#0d1422] dark:text-slate-400">
+              <thead className="sticky top-0 whitespace-nowrap bg-slate-100 text-[11px] uppercase text-slate-600 dark:bg-[#0d1422] dark:text-slate-400">
                 <tr>
                   <th className="border-b border-slate-200 px-2 py-2 text-left dark:border-slate-800">Time</th>
                   <th className="border-b border-slate-200 px-2 py-2 text-left dark:border-slate-800">Mode</th>
@@ -273,20 +274,20 @@ export function OrdersDrawer() {
                     key={o.id}
                     className="border-b border-slate-200 hover:bg-slate-50 dark:border-slate-800/60 dark:hover:bg-slate-800/30"
                   >
-                    <td className="px-2 py-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <td className="whitespace-nowrap px-2 py-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                       {formatIstDateTime(o.executed_at)}
                     </td>
-                    <td className="px-2 py-1.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                      {o.trading_mode}
+                    <td className="px-2 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      {MODES[o.trading_mode] ?? o.trading_mode}
                       {o.is_super_order ? " · SUPER" : ""}
                       {o.account_name && <div className="text-blue-300">{o.account_name}</div>}
                     </td>
-                    <td className="px-2 py-1.5 font-mono text-[11px] text-slate-800 dark:text-slate-200">
-                      {o.contract_id}
+                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-[11px] text-slate-800 dark:text-slate-200">
+                      {contractName(o.contract_id)}
                     </td>
                     <td className="px-2 py-1.5">
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
                           o.side === "BUY"
                             ? "bg-[#DCFCE7] text-[#15803D] dark:bg-emerald-600/20 dark:text-emerald-300"
                             : "bg-[#FEE2E2] text-[#B91C1C] dark:bg-rose-600/20 dark:text-rose-300"
@@ -304,12 +305,12 @@ export function OrdersDrawer() {
                     <td className="px-2 py-1.5 text-[11px]">
                       <span className="font-semibold">{o.status}</span>
                       {o.broker_order_id && (
-                        <span className="ml-1 font-mono text-[10px] text-slate-500">
+                        <span className="ml-1 font-mono text-[11px] text-slate-500">
                           #{o.broker_order_id}
                         </span>
                       )}
                       {o.oms_error && (
-                        <div className="max-w-[200px] truncate text-[10px] text-rose-600 dark:text-rose-400" title={o.oms_error}>
+                        <div className="max-w-[200px] truncate text-[11px] text-rose-600 dark:text-rose-400" title={o.oms_error}>
                           {o.oms_error}
                         </div>
                       )}
@@ -321,7 +322,7 @@ export function OrdersDrawer() {
                           : `${o.slice_index}/${o.total_slices}`
                         : "1/1"}
                     </td>
-                    <td className="px-2 py-1.5 font-mono text-[10px] text-slate-500">
+                    <td className="px-2 py-1.5 font-mono text-[11px] text-slate-500">
                       {o.idempotency_key.slice(0, 8)}…
                     </td>
                   </tr>
@@ -342,7 +343,7 @@ export function OrdersDrawer() {
               </p>
             ) : (
               <table className="w-full border border-slate-200 text-xs tabular-nums dark:border-slate-800">
-                <thead className="bg-slate-100 text-[10px] uppercase text-slate-600 dark:bg-slate-900 dark:text-slate-400">
+                <thead className="bg-slate-100 text-[11px] uppercase text-slate-600 dark:bg-slate-900 dark:text-slate-400">
                   <tr>
                     <th className="px-2 py-1.5 text-left">Symbol</th>
                     <th className="px-2 py-1.5 text-left">Prod</th>
@@ -368,7 +369,7 @@ export function OrdersDrawer() {
                         </td>
                         <td
                           className={`px-2 py-1.5 text-right font-mono font-semibold ${
-                            mtm >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                            pnlColor(mtm)
                           }`}
                         >
                           {formatSignedInr(mtm)}
@@ -391,7 +392,7 @@ export function OrdersDrawer() {
               </p>
             ) : (
               <table className="w-full border border-slate-200 text-xs tabular-nums dark:border-slate-800">
-                <thead className="bg-slate-100 text-[10px] uppercase text-slate-600 dark:bg-slate-900 dark:text-slate-400">
+                <thead className="bg-slate-100 text-[11px] uppercase text-slate-600 dark:bg-slate-900 dark:text-slate-400">
                   <tr>
                     <th className="px-2 py-1.5 text-left">Order ID</th>
                     <th className="px-2 py-1.5 text-left">Symbol / SecID</th>
@@ -420,7 +421,7 @@ export function OrdersDrawer() {
                       <td className="px-2 py-1.5">
                         <span className="font-semibold">{bo.order_status}</span>
                         {bo.oms_error_description && (
-                          <div className="text-[10px] text-rose-600 dark:text-rose-400">
+                          <div className="text-[11px] text-rose-600 dark:text-rose-400">
                             {bo.oms_error_description}
                           </div>
                         )}

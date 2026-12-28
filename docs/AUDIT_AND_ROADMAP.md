@@ -60,6 +60,11 @@ How it works now: [INTRADAY.md](INTRADAY.md). The server watches the trades, so 
 - **Several accounts:** the copies are closed with the main one, and what did not close is shown and tried again. Only this trade's own copies are closed, also when the Builder holds the same option. A slow account does not hold up the stop.
 - **Limits:** the server looks at the price every second or so and then sends an ordinary order. In a jump the fill can be well past the stop. A stop is not a promise.
 
+## Live prices
+
+- Dhan's live feed has several kinds of request. "Full" covers options, futures and shares. **For an index Dhan accepts it but never sends a price,** because an index has no order book. So indices and India VIX are asked for as a "quote" (`_request_codes` in `dhan_ws.py`). Until 28 December 2026 they were not: index prices came only with Dhan's option chain, every 3.5 seconds, and India VIX never.
+- If the live feed gives nothing for an index, the option chain's price is still used.
+
 ## Dhan login
 
 A token lasts 24 hours. The server extends it by itself every morning and evening, free days included, for every connected account. An expired token can't be extended: then paste a new one. If extending fails, an alert is sent.
@@ -70,7 +75,8 @@ Render's free plan gives 750 hours a month and puts the server to sleep after 15
 
 - **Every day at 8:00 and 18:30** (up to 15 minutes later) Vercel opens `/api/wake`, which wakes the server for about 15 minutes. It extends the Dhan logins and stores the day's prices. The times are in `frontend/vercel.json`.
 - **A second visitor** comes from GitHub at about 8:07 and 18:37 (`.github/workflows/wake.yml`), but neither can be relied on: on 27 December 2026 Render answered both with `502 no-deploy` for minutes while the server slept. Any visitor can get that answer; asking again gets through in the end. GitHub stops such schedules after 60 days without activity in the repository; switch it on again under Actions.
-- **From the first trading morning to 16:05 on the last day of the week it stays awake,** nights and a single holiday included, while a Dhan login is live. That is about 450 hours a month. On weekends it sleeps, so the login ends then: paste a new token before the week's first market open.
+- **From 18:00 on the evening before a trading day to 16:05 on the last trading day of the week it stays awake,** nights included, while a Dhan login is live. That is about 510 hours a month. It starts in the evening because the morning visits can fail: on Monday 28 December 2026 both did, and the server came back at 9:16, only when someone opened the app. From Friday 16:05 to Sunday evening it sleeps, so a login can end then: paste a new token before the week's first market open.
+- **Extra GitHub visits** on Sunday at 20:52 and 22:52 and on weekday mornings at 6:22 and 7:22 give more chances. GitHub can be hours late.
 - **An open page** keeps the server awake while it is used. After 15 minutes without a touch it pauses if the market is closed, or if it is in the background with no open Builder orders. A touch carries on. A page left open carries on by itself when the market opens.
 - If both visits fail, the server sleeps until someone opens the app.
 

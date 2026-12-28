@@ -6,7 +6,7 @@ import { BASE, CATEGORY, Chart, GRID, INK, POSITIVE } from "@/components/automat
 import { BUTTON, CARD, FIELD, Fact, Problem, QUIET_BUTTON, errorText } from "@/components/ui/panel";
 import { getStockHistory } from "@/lib/api/client";
 import type { StockDay, StockRow } from "@/lib/api/types";
-import { formatCompactOi, formatShortExpiry, getIstDateStr } from "@/lib/format";
+import { formatCompactOi, formatPrice, formatShortExpiry, getIstDateStr } from "@/lib/format";
 import { goTo } from "@/lib/navigation";
 import { NO_PRICE } from "@/lib/prices";
 import { BUILD_UPS, type BuildUp, type StockColumn, expectedMovePct, findStocks, sortStocks } from "@/lib/stocks";
@@ -29,7 +29,7 @@ const COLUMNS: Array<{ key: StockColumn; label: string; hint: string }> = [
 const NUMBER = "px-2 py-2 text-right font-mono tabular-nums";
 const signed = (v: number | null | undefined) => (v == null ? NO_PRICE : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`);
 const colour = (v: number | null | undefined) => (!v ? "text-slate-300" : v > 0 ? "text-emerald-400" : "text-rose-400");
-const show = (v: number | null | undefined, digits: number, unit = "") => (v == null ? NO_PRICE : `${v.toFixed(digits)}${unit}`);
+const show = (v: number | null | undefined, digits: number, unit = "") => (v == null ? NO_PRICE : `${formatPrice(v, digits)}${unit}`);
 
 async function open(symbol: string, page: NavMode): Promise<void> {
   useStocksStore.getState().used(symbol);
@@ -42,7 +42,7 @@ function Line({ label, days, value, unit }: { label: string; days: StockDay[]; v
     () => ({
       ...BASE,
       xAxis: { ...CATEGORY, boundaryGap: false, data: days.map((d) => d.trade_date) },
-      yAxis: { type: "value" as const, scale: true, axisLabel: { color: INK, fontSize: 10 }, splitLine: { lineStyle: { color: GRID } } },
+      yAxis: { type: "value" as const, scale: true, axisLabel: { color: INK, fontSize: 11 }, splitLine: { lineStyle: { color: GRID } } },
       series: [
         {
           name: label,
@@ -291,7 +291,7 @@ export function StocksPanel() {
                         <button type="button" aria-expanded={isOpen} className="min-w-0 py-1.5 pr-2 text-left">
                           <span className="block whitespace-nowrap font-bold text-slate-100">
                             {row.symbol}
-                            {row.banned && <span className="ml-1.5 rounded bg-rose-600 px-1 py-px text-[9px] font-bold text-white">BAN</span>}
+                            {row.banned && <span className="ml-1.5 rounded bg-rose-600 px-1 py-px text-[11px] font-bold text-white">BAN</span>}
                           </span>
                           <span className="block max-w-24 truncate text-[11px] text-slate-400 sm:max-w-44">{row.name}</span>
                         </button>

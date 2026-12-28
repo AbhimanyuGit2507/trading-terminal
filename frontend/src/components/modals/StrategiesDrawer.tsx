@@ -121,7 +121,7 @@ export function StrategiesDrawer() {
         {error && <p className="py-4 text-center text-xs text-red-600 dark:text-rose-400">{error}</p>}
         {!loading && !error && items.length === 0 && (
           <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-            No saved strategies yet. Click Save in the Builder panel to persist one.
+            No saved strategies yet. Build one in the Builder, give it a name and press Save.
           </p>
         )}
 
@@ -135,10 +135,10 @@ export function StrategiesDrawer() {
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
                   {strat.name}
                 </span>
-                <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-600/20 dark:text-blue-300">
+                <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:bg-blue-600/20 dark:text-blue-300">
                   {strat.symbol}
                 </span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
                   {strat.legs.length} open leg(s)
                 </span>
               </div>

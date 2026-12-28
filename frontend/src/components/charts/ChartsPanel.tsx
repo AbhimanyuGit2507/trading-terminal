@@ -11,7 +11,7 @@ import { DatePicker } from "@/components/ui/DatePicker";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAvailableSimulatorDates, getOiProfile, getRollingStraddle } from "@/lib/api/client";
 import type { OiProfileResponse, RollingStraddleResponse } from "@/lib/api/types";
-import { formatCompactOi, getIstDateStr } from "@/lib/format";
+import { formatCompactOi, formatDay, getIstDateStr } from "@/lib/format";
 import { NO_PRICE, showPrice } from "@/lib/prices";
 import { useMarketStore } from "@/stores/marketStore";
 import { type ChartsSubTab, useUiStore } from "@/stores/uiStore";
@@ -26,6 +26,9 @@ function toIstDateStr(iso?: string | null): string {
     day: "2-digit",
   }).format(safeDate);
 }
+
+/** One line that can be paged through, ending before the zoom buttons on the right. */
+const LEGEND = { type: "scroll" as const, top: 4, left: 8, right: 80, itemWidth: 18, itemGap: 8 };
 
 export function ChartsPanel() {
   const symbol = useMarketStore((s) => s.symbol);
@@ -200,15 +203,15 @@ export function ChartsPanel() {
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 56, right: 56, top: 36, bottom: 44 },
+          grid: { left: 56, right: 56, top: 56, bottom: 44 },
           toolbox: chartToolbox,
           dataZoom: buildDataZoom([0, 1]),
           tooltip,
-          legend: { top: 6, textStyle: { color: "#94a3b8", fontSize: 11 } },
+          legend: { ...LEGEND, textStyle: { color: "#94a3b8", fontSize: 11 } },
           xAxis: {
             type: "category",
             data: pts.map((p) => p.timestamp_ist.slice(11, 16)),
-            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLabel: { color: "#94a3b8", fontSize: 11 },
             axisLine: { lineStyle: { color: "#334155" } },
           },
           yAxis: [
@@ -216,16 +219,16 @@ export function ChartsPanel() {
               type: "value",
               name: "Straddle ₹",
               scale: true,
-              nameTextStyle: { color: "#60a5fa", fontSize: 10 },
-              axisLabel: { color: "#94a3b8", fontSize: 10 },
+              nameTextStyle: { color: "#60a5fa", fontSize: 11 },
+              axisLabel: { color: "#94a3b8", fontSize: 11 },
               splitLine: { lineStyle: { color: "#1e293b" } },
             },
             {
               type: "value",
               name: `${symbol} Spot`,
               scale: true,
-              nameTextStyle: { color: "#94a3b8", fontSize: 10 },
-              axisLabel: { color: "#64748b", fontSize: 10 },
+              nameTextStyle: { color: "#94a3b8", fontSize: 11 },
+              axisLabel: { color: "#64748b", fontSize: 11 },
               splitLine: { show: false },
             },
           ],
@@ -234,6 +237,7 @@ export function ChartsPanel() {
               name: "Combined Straddle",
               type: "line",
               showSymbol: false,
+              itemStyle: { color: "#3b82f6" }, // the dot in the legend and the tooltip
               lineStyle: { color: "#3b82f6", width: 2 },
               data: pts.map((p) => p.straddle_premium),
             },
@@ -241,6 +245,7 @@ export function ChartsPanel() {
               name: "VWAP",
               type: "line",
               showSymbol: false,
+              itemStyle: { color: "#f59e0b" }, // the dot in the legend and the tooltip
               lineStyle: { color: "#f59e0b", width: 1.6, type: "dotted" },
               data: pts.map((p) => p.vwap),
             },
@@ -249,6 +254,7 @@ export function ChartsPanel() {
               type: "line",
               yAxisIndex: 1,
               showSymbol: false,
+              itemStyle: { color: "#94a3b8" }, // the dot in the legend and the tooltip
               lineStyle: { color: "#94a3b8", width: 1.5, type: "dashed" },
               data: pts.map((p) => p.spot),
             },
@@ -275,22 +281,22 @@ export function ChartsPanel() {
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 56, right: 24, top: 36, bottom: 44 },
+          grid: { left: 56, right: 24, top: 56, bottom: 44 },
           toolbox: chartToolbox,
           dataZoom: buildDataZoom(0),
           tooltip,
-          legend: { top: 6, textStyle: { color: "#94a3b8", fontSize: 11 } },
+          legend: { ...LEGEND, textStyle: { color: "#94a3b8", fontSize: 11 } },
           xAxis: {
             type: "category",
             data: pts.map((p) => String(p.strike)),
-            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLabel: { color: "#94a3b8", fontSize: 11 },
             axisLine: { lineStyle: { color: "#334155" } },
           },
           yAxis: {
             type: "value",
             axisLabel: {
               color: "#94a3b8",
-              fontSize: 10,
+              fontSize: 11,
               formatter: (v: number) => formatCompactOi(v),
             },
             splitLine: { lineStyle: { color: "#1e293b" } },
@@ -317,7 +323,7 @@ export function ChartsPanel() {
                             position: "insideEndTop",
                             formatter: `Spot ${Math.round(refSpot)}`,
                             color: "#f8fafc",
-                            fontSize: 10,
+                            fontSize: 11,
                           },
                         },
                       ],
@@ -356,23 +362,23 @@ export function ChartsPanel() {
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 52, right: 24, top: 36, bottom: 44 },
+          grid: { left: 52, right: 24, top: 56, bottom: 44 },
           toolbox: chartToolbox,
           dataZoom: buildDataZoom(0),
           tooltip,
-          legend: { top: 6, textStyle: { color: "#94a3b8", fontSize: 11 } },
+          legend: { ...LEGEND, textStyle: { color: "#94a3b8", fontSize: 11 } },
           xAxis: {
             type: "category",
             data: pts.map((p) => String(p.strike)),
-            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLabel: { color: "#94a3b8", fontSize: 11 },
             axisLine: { lineStyle: { color: "#334155" } },
           },
           yAxis: {
             type: "value",
             name: "IV %",
             scale: true,
-            nameTextStyle: { color: "#94a3b8", fontSize: 10 },
-            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            nameTextStyle: { color: "#94a3b8", fontSize: 11 },
+            axisLabel: { color: "#94a3b8", fontSize: 11 },
             splitLine: { lineStyle: { color: "#1e293b" } },
           },
           series: [
@@ -380,6 +386,7 @@ export function ChartsPanel() {
               name: "Call IV%",
               type: "line",
               showSymbol: false,
+              itemStyle: { color: "#f87171" }, // the dot in the legend and the tooltip
               lineStyle: { color: "#f87171", width: 2 },
               data: pts.map((p) => p.ce_iv || null),
               ...(atmLabel
@@ -396,7 +403,7 @@ export function ChartsPanel() {
                             position: "insideEndTop",
                             formatter: `Spot ${Math.round(refSpot)}`,
                             color: "#f8fafc",
-                            fontSize: 10,
+                            fontSize: 11,
                           },
                         },
                       ],
@@ -408,6 +415,7 @@ export function ChartsPanel() {
               name: "Put IV%",
               type: "line",
               showSymbol: false,
+              itemStyle: { color: "#4ade80" }, // the dot in the legend and the tooltip
               lineStyle: { color: "#4ade80", width: 2 },
               data: pts.map((p) => p.pe_iv || null),
             },
@@ -539,7 +547,7 @@ export function ChartsPanel() {
               {loading
                 ? "Loading chart data…"
                 : chartsSubTab === "rolling_straddle"
-                ? `No 1-minute ${symbol} prices are stored for ${tradeDate}. Download that day from Dhan to draw this chart.`
+                ? `No 1-minute ${symbol} prices are stored for ${formatDay(tradeDate)}. Download that day from Dhan to draw this chart.`
                 : `There are no ${symbol} prices for this expiry right now, so there is nothing to draw.`}
             </p>
             {!loading && (
@@ -550,7 +558,7 @@ export function ChartsPanel() {
                     onClick={() => setActiveDrawer("dhan")}
                     className="rounded border border-blue-500/40 bg-blue-600/20 px-3 py-1 text-xs font-semibold text-blue-200"
                   >
-                    Connect Dhan API
+                    Connect Dhan
                   </button>
                 ) : (
                   <>
@@ -561,12 +569,12 @@ export function ChartsPanel() {
                           symbol,
                           fromDate: tradeDate,
                           toDate: tradeDate,
-                          reason: `Date ${tradeDate} for ${symbol} is outside the local Parquet cache. Download from DhanHQ?`,
+                          reason: `No prices are stored for ${symbol} on ${formatDay(tradeDate)}. Download them from Dhan to draw this chart.`,
                         })
                       }
                       className="rounded border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200"
                     >
-                      Download Historical Data for {tradeDate}
+                      Download {formatDay(tradeDate)}
                     </button>
                     {latestCachedDate && latestCachedDate !== tradeDate && (
                       <button
@@ -574,7 +582,7 @@ export function ChartsPanel() {
                         onClick={() => setTradeDate(latestCachedDate)}
                         className="rounded border border-teal-500/40 bg-teal-600/20 px-3 py-1 text-xs font-semibold text-teal-200 hover:bg-teal-600/30"
                       >
-                        Load Latest Cached ({latestCachedDate})
+                        Show the latest stored day ({formatDay(latestCachedDate)})
                       </button>
                     )}
                   </>

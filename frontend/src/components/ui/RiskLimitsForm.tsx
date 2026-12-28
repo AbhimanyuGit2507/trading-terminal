@@ -71,7 +71,7 @@ export function RiskLimitsForm() {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={message && !message.ok ? "text-rose-300" : "text-slate-400"}>
-          {message?.text ?? "Press Enter to save a limit."}
+          {message?.text ?? "A limit is saved when you press Enter or leave its box."}
         </span>
         <button
           type="button"

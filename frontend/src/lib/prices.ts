@@ -1,5 +1,5 @@
 import type { FeedStatus } from "@/lib/api/types";
-import { formatIstShort } from "@/lib/format";
+import { formatIstShort, formatPrice } from "@/lib/format";
 
 /**
  * Every price on the platform was quoted by Dhan or recorded from the market. A price of 0 means
@@ -12,7 +12,7 @@ export function isPriced(value: number | null | undefined): value is number {
 }
 
 export function showPrice(value: number | null | undefined, digits = 2): string {
-  return isPriced(value) ? value.toFixed(digits) : NO_PRICE;
+  return isPriced(value) ? formatPrice(value, digits) : NO_PRICE;
 }
 
 /** For numbers that belong to a price, such as a delta: they mean nothing without it. */

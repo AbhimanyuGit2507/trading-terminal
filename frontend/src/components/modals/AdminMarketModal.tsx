@@ -8,6 +8,7 @@ import {
   triggerAutoIngestNow,
   updateMarketSchedule,
 } from "@/lib/api/client";
+import { formatDay } from "@/lib/format";
 import type { MarketScheduleResponse } from "@/lib/api/types";
 import { RiskLimitsForm } from "@/components/ui/RiskLimitsForm";
 import { useMarketStore } from "@/stores/marketStore";
@@ -145,7 +146,7 @@ export function AdminMarketModal() {
       setNotice(
         res.status
           ? String(res.status)
-          : `Daily download finished (${res.total_bars ?? 0} bars for ${res.date}).`
+          : `Daily download finished (${res.total_bars ?? 0} bars for ${formatDay(res.date)}).`
       );
       const refreshed = await getMarketSchedule();
       applyResponse(refreshed);
@@ -178,7 +179,7 @@ export function AdminMarketModal() {
           </h2>
           {statusMeta && (
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                 statusMeta.is_market_open_now
                   ? "bg-emerald-500/20 text-emerald-300"
                   : "bg-amber-500/20 text-amber-300"
@@ -304,9 +305,9 @@ export function AdminMarketModal() {
             {holidays.map((d) => (
               <span
                 key={d}
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[10px] text-slate-300"
+                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300"
               >
-                {d}
+                {formatDay(d)}
                 <button
                   type="button"
                   onClick={() => setHolidays((prev) => prev.filter((x) => x !== d))}

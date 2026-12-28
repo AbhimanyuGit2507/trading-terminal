@@ -35,7 +35,7 @@ export function TerminalAuthGate() {
           <div>
             <h1 className="text-base font-bold tracking-tight text-white">
               TradeFastly{" "}
-              <span className="ml-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-teal-300">
+              <span className="ml-1 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-teal-300">
                 PRO F&amp;O
               </span>
             </h1>
@@ -51,14 +51,14 @@ export function TerminalAuthGate() {
               <RefreshCw className="h-4 w-4 animate-spin" />
               <span>
                 {phase === "checking"
-                  ? "Connecting to TradeFastly Backend…"
-                  : "Waking TradeFastly Backend Engine…"}
+                  ? "Connecting to the server…"
+                  : "Waking the server…"}
               </span>
             </div>
             <p className="text-[11px] leading-relaxed text-slate-400">
               {phase === "waking"
-                ? `Backend cold-start detected (Render free tier wakes in ~30–50s). Attempt #${wakeAttempts} · ${wakeElapsedSec}s elapsed.`
-                : "Verifying backend readiness and single-user session security."}
+                ? `The free server was asleep. It usually takes up to a minute to start. ${wakeElapsedSec}s so far, try ${wakeAttempts}.`
+                : "This takes a moment."}
             </p>
           </div>
         )}

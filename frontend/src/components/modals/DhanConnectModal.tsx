@@ -325,7 +325,7 @@ export function DhanConnectModal() {
               </span>
             </div>
             {egressIp?.public_ip && (
-              <div className="mt-0.5 text-[10px] text-slate-400">
+              <div className="mt-0.5 text-[11px] text-slate-400">
                 Dhan accepts orders only from the IP saved in your Dhan API settings. It must match
                 this one exactly{egressIp.public_ip.includes(":")
                   ? ". This is an IPv6 address, which Dhan accepts."
@@ -333,7 +333,7 @@ export function DhanConnectModal() {
               </div>
             )}
             {egressIp?.error && (
-              <div className="mt-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+              <div className="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400">
                 {egressIp.error}
               </div>
             )}

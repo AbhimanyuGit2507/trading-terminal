@@ -23,7 +23,7 @@ const BOOKS = [
 const SHOWN = 25;
 
 function held(minutes: number | null): string {
-  if (minutes === null) return "none";
+  if (minutes === null) return "--";
   if (minutes < 90) return `${minutes} min`;
   return minutes < 2880 ? `${Math.round(minutes / 60)} hours` : `${Math.round(minutes / 1440)} days`;
 }
@@ -190,9 +190,9 @@ export function JournalPanel() {
         <>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
             <Fact label="Result after charges" value={money(summary.net)} note={`${summary.trades} closed trades`} />
-            <Fact label="Won" value={summary.trades ? `${Math.round((100 * summary.won) / summary.trades)}%` : "none"} note={`${summary.won} of ${summary.trades}`} />
-            <Fact label="Average win" value={summary.average_win === null ? "none" : formatInr(summary.average_win)} note={`held ${held(summary.winners_held_min)}`} />
-            <Fact label="Average loss" value={summary.average_loss === null ? "none" : formatInr(-summary.average_loss)} note={`held ${held(summary.losers_held_min)}`} />
+            <Fact label="Won" value={summary.trades ? `${Math.round((100 * summary.won) / summary.trades)}%` : "--"} note={`${summary.won} of ${summary.trades}`} />
+            <Fact label="Average win" value={summary.average_win === null ? "--" : formatInr(summary.average_win)} note={`held ${held(summary.winners_held_min)}`} />
+            <Fact label="Average loss" value={summary.average_loss === null ? "--" : formatInr(-summary.average_loss)} note={`held ${held(summary.losers_held_min)}`} />
             <Fact label="Charges" value={formatInr(summary.charges)} note={`before them ${formatSignedInr(summary.gross, 0)}`} />
             <Fact label="Deepest fall" value={formatInr(summary.worst_fall)} note="from a high point" />
           </div>
@@ -269,7 +269,7 @@ export function JournalPanel() {
                     xAxis: { ...CATEGORY, boundaryGap: false, data: curve.map((p) => p.day) },
                     yAxis: {
                       type: "value",
-                      axisLabel: { color: INK, fontSize: 10, formatter: (v: number) => `${v / 1000}k` },
+                      axisLabel: { color: INK, fontSize: 11, formatter: (v: number) => `${v / 1000}k` },
                       splitLine: { lineStyle: { color: GRID } },
                     },
                     series: [

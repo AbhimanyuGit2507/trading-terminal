@@ -165,7 +165,7 @@ describe("Phase 5: Dark-Mode Lock, StockMock 5-Mode Navigation & Clean Offline S
     const ui = useUiStore.getState();
     expect(ui.presetsOpen).toBe(false);
     expect(ui.leftWidthPct).toBe(43);
-    expect(ui.builderHeightPct).toBe(34);
+    expect(ui.builderHeightPct).toBe(38);
 
     ui.togglePresetsOpen();
     expect(useUiStore.getState().presetsOpen).toBe(true);

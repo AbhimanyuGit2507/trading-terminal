@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { PlusCircle } from "lucide-react";
 import type { OptionSide } from "@/lib/api/types";
-import { formatShortExpiry } from "@/lib/format";
+import { formatPrice, formatShortExpiry } from "@/lib/format";
 import { priceDigits } from "@/lib/stocks";
 import { useMarketStore } from "@/stores/marketStore";
 import { useStrategyStore } from "@/stores/strategyStore";
@@ -50,6 +50,8 @@ export function MarketContextStrip() {
   const defaultLots = useUiStore((s) => s.defaultLots);
   const navMode = useUiStore((s) => s.navMode);
 
+  // These show positions or charts: a future added there would only appear in the Builder.
+  const canAdd = !["intraday", "portfolio", "charts"].includes(navMode);
   if (["home", "stocks", "backtest", "automation", "journal", "accounts"].includes(navMode)) return null;
 
   // Futures expire monthly, so this is often later than the options on screen.
@@ -86,10 +88,10 @@ export function MarketContextStrip() {
 
   return (
     <div className="border-b border-slate-800 bg-[#0b101b] px-4 py-1.5 text-xs tabular-nums">
-      <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-3">
+      <div className="mx-auto flex max-w-[1720px] flex-row-reverse items-center justify-between gap-3 sm:flex-row sm:flex-wrap">
         {/* Left: + Add Futures Quick Action (Exact StockMock Strip) */}
-        <div ref={futPopoverRef} className="relative flex items-center gap-3">
-          <button
+        <div ref={futPopoverRef} className={`relative shrink-0 items-center gap-3 sm:flex ${canAdd ? "flex" : "hidden"}`}>
+          {canAdd && <button
             type="button"
             disabled={!futuresContractId || futuresPrice <= 0}
             title={futuresPrice > 0 ? undefined : "No futures price is available right now"}
@@ -98,13 +100,13 @@ export function MarketContextStrip() {
           >
             <PlusCircle className="h-3.5 w-3.5" />
             <span>Add Futures</span>
-          </button>
+          </button>}
 
           {futPopoverOpen && (
-            <div className="pop-enter absolute left-0 top-full z-40 mt-1 flex items-center gap-2 rounded-lg border border-slate-700 bg-[#111827] px-3 py-2 shadow-2xl">
+            <div className="pop-enter absolute right-0 top-full sm:left-0 sm:right-auto z-40 mt-1 flex items-center gap-2 whitespace-nowrap rounded-lg border border-slate-700 bg-[#111827] px-3 py-2 shadow-2xl">
               <span className="font-mono text-[11px] text-slate-300">
                 {symbol} FUT ({futuresExpiry ? formatShortExpiry(futuresExpiry) : "--"}) @{" "}
-                <strong className="text-white">{futuresPrice.toFixed(digits)}</strong>
+                <strong className="text-white">{formatPrice(futuresPrice, digits)}</strong>
               </span>
               <button
                 type="button"
@@ -132,16 +134,16 @@ export function MarketContextStrip() {
         </div>
 
         {/* Right: Day Open | Spot | Fut | Synth Fut (Exact StockMock Strip) */}
-        <div className="flex flex-wrap items-center gap-4 font-mono text-xs">
+        <div className="flex min-w-0 items-center gap-4 overflow-x-auto whitespace-nowrap font-mono text-xs [scrollbar-width:none] sm:flex-wrap sm:overflow-visible">
           <div>
             <span className="font-sans text-slate-400">Day Open: </span>
-            <strong className="text-slate-100">{dayOpen > 0 ? dayOpen.toFixed(digits) : "--"}</strong>
+            <strong className="text-slate-100">{dayOpen > 0 ? formatPrice(dayOpen, digits) : "--"}</strong>
           </div>
 
-          <div>
+          <div className="order-first sm:order-none">
             <span className="font-sans text-slate-400">Spot: </span>
             <strong className="text-white">
-              {spot > 0 ? spot.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits }) : "--"}
+              {spot > 0 ? formatPrice(spot, digits) : "--"}
             </strong>
             {spot > 0 && dayOpen > 0 && (
               <span className={`ml-1 text-[11px] ${chgColor}`}>
@@ -155,17 +157,17 @@ export function MarketContextStrip() {
           <div>
             <span className="font-sans text-slate-400">Fut: </span>
             <strong className="text-sky-300">
-              {futuresPrice > 0 ? futuresPrice.toFixed(digits) : "--"}
+              {futuresPrice > 0 ? formatPrice(futuresPrice, digits) : "--"}
             </strong>
           </div>
 
           <div>
             <span className="font-sans text-slate-400">Synth Fut: </span>
             <strong className="text-teal-300">
-              {forwardPrice > 0 ? forwardPrice.toFixed(digits) : "--"}
+              {forwardPrice > 0 ? formatPrice(forwardPrice, digits) : "--"}
             </strong>
             {selectedChainExpiry && (
-              <span className="ml-1 font-sans text-[10px] text-slate-400">
+              <span className="ml-1 font-sans text-[11px] text-slate-400">
                 ({formatShortExpiry(selectedChainExpiry)})
               </span>
             )}

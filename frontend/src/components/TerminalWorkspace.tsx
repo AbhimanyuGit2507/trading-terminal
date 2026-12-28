@@ -487,7 +487,7 @@ export function TerminalWorkspace() {
                 aria-label="Resize strategy builder height"
                 title="Drag to resize Strategy Builder vs Payoff height (double-click to reset)"
                 onPointerDown={handleVerticalSplitStart}
-                onDoubleClick={() => setBuilderHeightPct(34)}
+                onDoubleClick={() => setBuilderHeightPct(38)}
                 className="hidden h-1 w-full shrink-0 cursor-row-resize touch-none bg-slate-800 transition-colors hover:bg-teal-500/80 active:bg-teal-400 lg:block"
               />
 

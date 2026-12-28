@@ -228,7 +228,7 @@ export function LiveConfirmModal() {
         {/* Product / Order Type Controls */}
         <div className="grid grid-cols-3 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900">
           <div>
-            <label htmlFor="ticket-product" className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+            <label htmlFor="ticket-product" className="block text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">
               Product Type
             </label>
             <select
@@ -243,7 +243,7 @@ export function LiveConfirmModal() {
           </div>
 
           <div>
-            <label htmlFor="ticket-ordertype" className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+            <label htmlFor="ticket-ordertype" className="block text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">
               Order Type
             </label>
             <select
@@ -258,7 +258,7 @@ export function LiveConfirmModal() {
           </div>
 
           <div>
-            <label htmlFor="ticket-buffer" className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+            <label htmlFor="ticket-buffer" className="block text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">
               Limit Buffer (Ticks × ₹0.05)
             </label>
             <input
@@ -277,7 +277,7 @@ export function LiveConfirmModal() {
         {/* Ordered Basket Legs */}
         <div className="max-h-56 overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
           <table className="w-full text-left text-xs tabular-nums">
-            <thead className="bg-slate-100 text-[10px] uppercase text-slate-600 dark:bg-slate-900 dark:text-slate-400">
+            <thead className="bg-slate-100 text-[11px] uppercase text-slate-600 dark:bg-slate-900 dark:text-slate-400">
               <tr>
                 <th className="px-2.5 py-2">Order</th>
                 <th className="px-2.5 py-2">Contract</th>
@@ -295,7 +295,7 @@ export function LiveConfirmModal() {
                   <tr key={leg.leg_id} className="border-t border-slate-200 dark:border-slate-800">
                     <td className="px-2.5 py-2">
                       <span
-                        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-bold ${
                           isBuy
                             ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-600/20 dark:text-emerald-300"
                             : "bg-rose-100 text-rose-800 dark:bg-rose-600/20 dark:text-rose-300"
@@ -341,13 +341,13 @@ export function LiveConfirmModal() {
         {/* Margin vs Available Funds Summary */}
         <div className="grid grid-cols-3 gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-900">
           <div>
-            <div className="text-[10px] uppercase text-slate-500 dark:text-slate-400">Est. Margin</div>
+            <div className="text-[11px] uppercase text-slate-500 dark:text-slate-400">Est. Margin</div>
             <div className="font-mono text-sm font-bold text-slate-900 dark:text-white">
               {estMargin === null ? "Not known" : formatInr(estMargin)}
             </div>
           </div>
           <div>
-            <div className="text-[10px] uppercase text-slate-500 dark:text-slate-400">
+            <div className="text-[11px] uppercase text-slate-500 dark:text-slate-400">
               Dhan Available Funds ({env})
             </div>
             <div
@@ -363,7 +363,7 @@ export function LiveConfirmModal() {
             </div>
           </div>
           <div>
-            <div className="text-[10px] uppercase text-slate-500 dark:text-slate-400">Est. Charges</div>
+            <div className="text-[11px] uppercase text-slate-500 dark:text-slate-400">Est. Charges</div>
             <div className="font-mono text-sm font-semibold text-slate-800 dark:text-slate-200">
               {formatInr(estCharges)}
             </div>

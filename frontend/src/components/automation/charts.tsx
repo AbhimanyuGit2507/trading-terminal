@@ -23,7 +23,7 @@ export const BASE: echarts.EChartsCoreOption = {
 };
 export const CATEGORY = {
   type: "category" as const,
-  axisLabel: { color: INK, fontSize: 10, hideOverlap: true },
+  axisLabel: { color: INK, fontSize: 11, hideOverlap: true },
   axisLine: { lineStyle: { color: "#334155" } },
   axisTick: { show: false },
 };
@@ -54,7 +54,7 @@ export function EdgeChart({ history }: { history: SellCheck["history"] }) {
         xAxis: { ...CATEGORY, data: history.map((h) => h.month.slice(0, 7)) },
         yAxis: {
           type: "value",
-          axisLabel: { color: INK, fontSize: 10 },
+          axisLabel: { color: INK, fontSize: 11 },
           splitLine: { lineStyle: { color: GRID } },
         },
         series: [
@@ -89,7 +89,7 @@ export function ProfitChart({ test }: { test: CondorTestResponse }) {
         xAxis: { ...CATEGORY, boundaryGap: false, data: points.map((p) => p.day) },
         yAxis: {
           type: "value",
-          axisLabel: { color: INK, fontSize: 10, formatter: (v: number) => `${v / 1000}k` },
+          axisLabel: { color: INK, fontSize: 11, formatter: (v: number) => `${v / 1000}k` },
           splitLine: { lineStyle: { color: GRID } },
         },
         series: [

@@ -4,7 +4,7 @@ import * as echarts from "@/lib/echarts";
 import { useEffect, useRef } from "react";
 import { CARD, Fact, money, QUIET_BUTTON, VerdictBox } from "@/components/ui/panel";
 import type { BacktestEquityPoint, BacktestRunResponse } from "@/lib/api/types";
-import { formatInr, formatSignedInr } from "@/lib/format";
+import { formatDay, formatInr, formatSignedInr, pnlColor } from "@/lib/format";
 import { backtestVerdict } from "@/lib/strategies";
 
 /** Running profit and the fall from its highest point. */
@@ -61,14 +61,14 @@ export function EquityChart({ points: pts }: { points: BacktestEquityPoint[] }) 
         xAxis: {
           type: "category",
           data: pts.map((p) => p.trade_date),
-          axisLabel: { color: "#94a3b8", fontSize: 10 },
+          axisLabel: { color: "#94a3b8", fontSize: 11 },
           axisLine: { lineStyle: { color: "#334155" } },
         },
         yAxis: {
           type: "value",
           axisLabel: {
             color: "#94a3b8",
-            fontSize: 10,
+            fontSize: 11,
             formatter: (v: number) =>
               Math.abs(v) >= 1000 ? `${Number((v / 1000).toFixed(1))}k` : `${v}`,
           },
@@ -79,6 +79,7 @@ export function EquityChart({ points: pts }: { points: BacktestEquityPoint[] }) 
             name: "Cumulative P&L (₹)",
             type: "line",
             showSymbol: false,
+            itemStyle: { color: "#22c55e" },
             lineStyle: { color: "#22c55e", width: 2 },
             areaStyle: { color: "rgba(34, 197, 94, 0.16)" },
             data: pts.map((p) => p.cumulative_pnl),
@@ -92,6 +93,7 @@ export function EquityChart({ points: pts }: { points: BacktestEquityPoint[] }) 
             name: "Drawdown (₹)",
             type: "line",
             showSymbol: false,
+            itemStyle: { color: "#ef4444" },
             lineStyle: { color: "#ef4444", width: 1.5 },
             areaStyle: { color: "rgba(239, 68, 68, 0.18)" },
             data: pts.map((p) => -Math.abs(p.drawdown)),
@@ -177,7 +179,7 @@ export function BacktestResult({ result }: { result: BacktestRunResponse }) {
           <summary className="cursor-pointer text-xs font-semibold text-slate-200">All {result.trades.length} trades</summary>
           <div className="mt-1 max-h-[340px] overflow-auto">
             <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 bg-[#0e1523] text-[10px] uppercase tracking-wider text-slate-400">
+              <thead className="sticky top-0 bg-[#0e1523] text-[11px] uppercase tracking-wider text-slate-400">
                 <tr className="border-b border-slate-800">
                   <th className="px-3 py-2 text-left">Entry → Exit</th>
                   <th className="px-2 py-2 text-left">Expiry</th>
@@ -193,17 +195,17 @@ export function BacktestResult({ result }: { result: BacktestRunResponse }) {
                 {result.trades.map((t, idx) => (
                   <tr key={`${t.trade_date}-${idx}`} className="hover:bg-slate-800/40">
                     <td className="px-3 py-1.5 text-slate-100">
-                      {t.trade_date} {t.entry_time}
+                      {formatDay(t.trade_date)} {t.entry_time}
                       <span className="text-slate-500">
                         {" "}
                         →{" "}
-                        {t.exit_date && t.exit_date !== t.trade_date ? `${t.exit_date} ` : ""}
+                        {t.exit_date && t.exit_date !== t.trade_date ? `${formatDay(t.exit_date)} ` : ""}
                         {t.exit_time}
                       </span>
                       {t.old_price && (
                         <span
                           title="Nobody traded this option in the exact minute, so the last real price before it was used"
-                          className="ml-1 rounded bg-amber-500/15 px-1 font-sans text-[9px] text-amber-300"
+                          className="ml-1 rounded bg-amber-500/15 px-1 font-sans text-[11px] text-amber-300"
                         >
                           earlier price
                         </span>
@@ -220,9 +222,7 @@ export function BacktestResult({ result }: { result: BacktestRunResponse }) {
                       {formatInr(t.charges, 0)}
                     </td>
                     <td
-                      className={`px-2 py-1.5 text-right font-semibold ${
-                        t.net_pnl >= 0 ? "text-emerald-400" : "text-rose-400"
-                      }`}
+                      className={`px-2 py-1.5 text-right font-semibold ${pnlColor(t.net_pnl)}`}
                     >
                       {formatSignedInr(t.net_pnl, 0)}
                     </td>

@@ -138,7 +138,7 @@ export function OptionChainFullPanel() {
       {
         backgroundColor: "#0b0f17",
         animation: false,
-        grid: { left: 46, right: 48, top: 36, bottom: 28 },
+        grid: { left: 46, right: 48, top: 56, bottom: 28 },
         toolbox: {
           right: 6,
           top: 0,
@@ -176,13 +176,18 @@ export function OptionChainFullPanel() {
           textStyle: { color: "#f8fafc", fontSize: 11 },
         },
         legend: {
+          type: "scroll",
           top: 4,
-          textStyle: { color: "#94a3b8", fontSize: 10 },
+          left: 8,
+          right: 72,
+          itemWidth: 18,
+          itemGap: 8,
+          textStyle: { color: "#94a3b8", fontSize: 11 },
         },
         xAxis: {
           type: "category",
           data: pts.map((p) => String(p.strike)),
-          axisLabel: { color: "#94a3b8", fontSize: 10 },
+          axisLabel: { color: "#94a3b8", fontSize: 11 },
           axisLine: { lineStyle: { color: "#334155" } },
         },
         yAxis: [
@@ -190,17 +195,17 @@ export function OptionChainFullPanel() {
             type: "value",
             name: "IV %",
             scale: true,
-            nameTextStyle: { color: "#94a3b8", fontSize: 10 },
-            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            nameTextStyle: { color: "#94a3b8", fontSize: 11 },
+            axisLabel: { color: "#94a3b8", fontSize: 11 },
             splitLine: { lineStyle: { color: "#1e293b" } },
           },
           {
             type: "value",
             name: "OI",
-            nameTextStyle: { color: "#64748b", fontSize: 10 },
+            nameTextStyle: { color: "#64748b", fontSize: 11 },
             axisLabel: {
               color: "#64748b",
-              fontSize: 9,
+              fontSize: 11,
               formatter: (v: number) => formatCompactOi(v),
             },
             splitLine: { show: false },
@@ -225,6 +230,7 @@ export function OptionChainFullPanel() {
             name: "Call IV%",
             type: "line",
             showSymbol: false,
+            itemStyle: { color: "#f87171" }, // the dot in the legend and the tooltip
             lineStyle: { color: "#f87171", width: 2 },
             data: pts.map((p) => p.ce_iv || null),
             ...(atmLabel
@@ -241,7 +247,7 @@ export function OptionChainFullPanel() {
                           position: "insideEndTop",
                           formatter: `Spot ${Math.round(refSpot)}`,
                           color: "#f8fafc",
-                          fontSize: 9,
+                          fontSize: 11,
                         },
                       },
                     ],
@@ -253,6 +259,7 @@ export function OptionChainFullPanel() {
             name: "Put IV%",
             type: "line",
             showSymbol: false,
+            itemStyle: { color: "#4ade80" }, // the dot in the legend and the tooltip
             lineStyle: { color: "#4ade80", width: 2 },
             data: pts.map((p) => p.pe_iv || null),
           },

@@ -203,7 +203,7 @@ export function IngestHistoryModal() {
 
         {/* Quick Multi-Year Presets */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Range:
           </span>
           {[
@@ -302,7 +302,7 @@ export function IngestHistoryModal() {
                 style={{ width: `${pct}%` }}
               />
             </div>
-            <div className="text-[10px] text-slate-400">
+            <div className="text-[11px] text-slate-400">
               Bars written: <strong className="text-slate-200">{job.bars_written.toLocaleString("en-IN")}</strong>
               {job.skipped_windows > 0 && ` · Skipped days: ${job.skipped_windows}`}
             </div>

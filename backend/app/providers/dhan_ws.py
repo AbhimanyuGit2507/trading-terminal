@@ -115,6 +115,14 @@ _WS_SILENT_AFTER_S = 20.0  # an open market moves the index every second
 # A REST snapshot older than this must not be used to price a live order.
 _LIVE_SNAPSHOT_MAX_AGE_S = 15.0
 _VIX_CID = "IDX_I:INDIAVIX:SPOT"
+# Request codes to (start, stop) a contract. Dhan accepts "full" for an index but then never sends
+# anything, because an index has no order book. It does send it as a "quote".
+_ASK_FULL = (21, 22)
+_ASK_QUOTE = (17, 18)
+
+
+def _request_codes(exchange_segment: str) -> tuple[int, int]:
+    return _ASK_QUOTE if exchange_segment == "IDX_I" else _ASK_FULL
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,7 +401,7 @@ class DhanLiveMarketProvider:
     def compute_subscription_diff(
         self, desired_contracts: set[str]
     ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-        """Compute Dhan RequestCode 21 (sub) and 22 (unsub) instrument diffs."""
+        """What to start and what to stop, as Dhan names it."""
         desired_keys: set[tuple[str, str]] = set()
         for cid in desired_contracts:
             mapped = self.scrip_master.to_dhan(cid)
@@ -413,38 +421,33 @@ class DhanLiveMarketProvider:
     async def _send_subscription_diff(self, ws: Any, desired_contracts: set[str]) -> None:
         async with self._sub_diff_lock:
             to_add, to_remove = self.compute_subscription_diff(desired_contracts)
-            for batch_start in range(0, len(to_remove), 100):
-                chunk = to_remove[batch_start : batch_start + 100]
-                await ws.send(
-                    json.dumps(
-                        {
-                            "RequestCode": 22,
-                            "InstrumentCount": len(chunk),
-                            "InstrumentList": chunk,
-                        }
-                    )
-                )
-                for item in chunk:
-                    key = (item["ExchangeSegment"], item["SecurityId"])
-                    self._subscribed_keys.discard(key)
-                    stale_cid = self.scrip_master.to_contract(*key)
-                    if stale_cid is not None:
-                        self.ticks.pop(stale_cid, None)
-                        self.candles.pop(stale_cid, None)
+            await self._request(ws, to_remove, start=False)
+            for item in to_remove:
+                key = (item["ExchangeSegment"], item["SecurityId"])
+                self._subscribed_keys.discard(key)
+                stale_cid = self.scrip_master.to_contract(*key)
+                if stale_cid is not None:
+                    self.ticks.pop(stale_cid, None)
+                    self.candles.pop(stale_cid, None)
+            await self._request(ws, to_add, start=True)
 
-            for batch_start in range(0, len(to_add), 100):
-                chunk = to_add[batch_start : batch_start + 100]
+    async def _request(self, ws: Any, items: list[dict[str, str]], *, start: bool) -> None:
+        """Ask Dhan to start or stop these, at most 100 in one message and one kind per message."""
+        for codes in (_ASK_QUOTE, _ASK_FULL):
+            kind = [i for i in items if _request_codes(i["ExchangeSegment"]) == codes]
+            for first in range(0, len(kind), 100):
+                chunk = kind[first : first + 100]
                 await ws.send(
                     json.dumps(
                         {
-                            "RequestCode": 21,
+                            "RequestCode": codes[0] if start else codes[1],
                             "InstrumentCount": len(chunk),
                             "InstrumentList": chunk,
                         }
                     )
                 )
-                for item in chunk:
-                    self._subscribed_keys.add((item["ExchangeSegment"], item["SecurityId"]))
+                if start:
+                    self._subscribed_keys.update((i["ExchangeSegment"], i["SecurityId"]) for i in chunk)
 
     def _handle_feed_disconnect(self, reason: int | None) -> None:
         if reason in _WS_TOKEN_INVALID:
@@ -493,8 +496,9 @@ class DhanLiveMarketProvider:
         oi = int(pkt.oi) if pkt.oi is not None else (prev.oi if prev else 0)
         vol = int(pkt.volume) if pkt.volume is not None else (prev.volume if prev else 0)
         now = datetime.now(IST)
-        # A changed bid or ask alone is not a trade, so it must not start a candle.
-        if pkt.ltp is not None and ltp > 0 and (prev is None or pkt.volume is None or vol != prev.volume):
+        # A changed bid or ask alone is not a trade, so it must not start a candle. An index has no volume.
+        no_volume = pkt.exchange_segment == "IDX_I"
+        if pkt.ltp is not None and ltp > 0 and (prev is None or pkt.volume is None or no_volume or vol != prev.volume):
             self._add_to_candle(cid, ltp, now, watched=prev is not None)
         self.ticks[cid] = LiveQuoteCacheEntry(
             ltp=ltp,
@@ -990,7 +994,8 @@ class DhanLiveMarketProvider:
         # Live ticks lead; Dhan's option chain covers the strikes that have not ticked yet.
         spot_val = spot_tick.ltp
         rest_by_k = {r.strike: r for r in rest_chain.rows} if rest_chain else {}
-        strikes = _strikes_around(spot_val, spec, self.scrip_master.strikes(sym, chosen_expiry) or sorted(rest_by_k))
+        near = _strikes_around(spot_val, spec, self.scrip_master.strikes(sym, chosen_expiry) or sorted(rest_by_k))
+        strikes = sorted({*near, *rest_by_k})
         calls = {k: self._best_known(spec, sym, chosen_expiry, k, "CE", rest_by_k.get(k)) for k in strikes}
         puts = {k: self._best_known(spec, sym, chosen_expiry, k, "PE", rest_by_k.get(k)) for k in strikes}
         day_open = await self._fetch_day_open_rest(sym, now_ist.date())

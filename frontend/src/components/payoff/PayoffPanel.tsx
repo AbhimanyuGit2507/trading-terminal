@@ -29,6 +29,7 @@ import type {
 } from "@/lib/api/types";
 import {
   formatCompactOi,
+  formatDay,
   formatPnl,
 } from "@/lib/format";
 import {
@@ -93,6 +94,8 @@ interface ChartContextMenuState {
   nearestStrike: number | null;
 }
 
+/** One line that can be paged through, ending before the zoom buttons on the right. */
+const CHART_LEGEND = { type: "scroll" as const, top: 4, left: 8, right: 72, itemWidth: 18, itemGap: 8 };
 const DARK_TOOLTIP_STYLE = {
   backgroundColor: "#0f172a",
   borderColor: "#334155",
@@ -679,7 +682,7 @@ export function PayoffPanel() {
           borderWidth: 1,
           borderRadius: 4,
           padding: [3, 6],
-          fontSize: 10,
+          fontSize: 11,
           fontWeight: "bold",
         },
       },
@@ -698,7 +701,7 @@ export function PayoffPanel() {
           position: "insideEndTop",
           formatter: `Target: ${Math.round(whatIf.targetSpot)}`,
           color: "#93c5fd",
-          fontSize: 10,
+          fontSize: 11,
         },
       });
     }
@@ -720,7 +723,7 @@ export function PayoffPanel() {
               position: "insideStartTop",
               formatter: sd.tag,
               color: "#94a3b8",
-              fontSize: 10,
+              fontSize: 11,
             },
           });
         }
@@ -988,7 +991,7 @@ export function PayoffPanel() {
           axisLine: { lineStyle: { color: "#334155" } },
           axisLabel: {
             color: "#94a3b8",
-            fontSize: 10,
+            fontSize: 11,
             formatter: (v: number) => Math.round(v).toString(),
           },
           splitLine: { lineStyle: { color: "#1e293b", type: "dashed" } },
@@ -999,7 +1002,7 @@ export function PayoffPanel() {
             axisLine: { lineStyle: { color: "#334155" } },
             axisLabel: {
               color: "#94a3b8",
-              fontSize: 10,
+              fontSize: 11,
               formatter: (v: number) =>
                 pnlUnit === "POINTS"
                   ? `${Math.round(v)}p`
@@ -1015,7 +1018,7 @@ export function PayoffPanel() {
             splitLine: { show: false },
             axisLabel: {
               color: "#64748b",
-              fontSize: 9,
+              fontSize: 11,
               formatter: (v: number) => formatCompactOi(v),
             },
           },
@@ -1097,7 +1100,7 @@ export function PayoffPanel() {
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 58, right: 54, top: 32, bottom: 42 },
+          grid: { left: 58, right: 54, top: 56, bottom: 42 },
           toolbox: {
             right: 8,
             top: 2,
@@ -1126,29 +1129,29 @@ export function PayoffPanel() {
           ],
           tooltip: { ...DARK_TOOLTIP_STYLE, trigger: "axis" },
           legend: {
-            top: 4,
-            textStyle: { color: "#94a3b8", fontSize: 10 },
+            ...CHART_LEGEND,
+            textStyle: { color: "#94a3b8", fontSize: 11 },
           },
           xAxis: {
             type: "category",
             data: xTimes,
-            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLabel: { color: "#94a3b8", fontSize: 11 },
             axisLine: { lineStyle: { color: "#334155" } },
           },
           yAxis: [
             {
               type: "value",
               name: pnlUnit === "POINTS" ? "MTM (Pts)" : "MTM ₹",
-              nameTextStyle: { color: "#94a3b8", fontSize: 10 },
-              axisLabel: { color: "#94a3b8", fontSize: 10 },
+              nameTextStyle: { color: "#94a3b8", fontSize: 11 },
+              axisLabel: { color: "#94a3b8", fontSize: 11 },
               splitLine: { lineStyle: { color: "#1e293b" } },
             },
             {
               type: "value",
               name: "Spot",
               scale: true,
-              nameTextStyle: { color: "#64748b", fontSize: 10 },
-              axisLabel: { color: "#64748b", fontSize: 10 },
+              nameTextStyle: { color: "#64748b", fontSize: 11 },
+              axisLabel: { color: "#64748b", fontSize: 11 },
               splitLine: { show: false },
             },
           ],
@@ -1157,6 +1160,7 @@ export function PayoffPanel() {
               name: pnlUnit === "POINTS" ? "Intraday MTM (Pts)" : "Intraday MTM",
               type: "line",
               showSymbol: false,
+              itemStyle: { color: "#22c55e" }, // the dot in the legend and the tooltip
               lineStyle: { color: "#22c55e", width: 2 },
               areaStyle: { color: "rgba(34, 197, 94, 0.16)" },
               data: pts.map((p) => Math.round(p.mtm_pnl * unitScale * 100) / 100),
@@ -1166,6 +1170,7 @@ export function PayoffPanel() {
               type: "line",
               yAxisIndex: 1,
               showSymbol: false,
+              itemStyle: { color: "#94a3b8" }, // the dot in the legend and the tooltip
               lineStyle: { color: "#94a3b8", width: 1.5, type: "dashed" },
               data: pts.map((p) => p.spot),
             },
@@ -1192,7 +1197,7 @@ export function PayoffPanel() {
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 56, right: 20, top: 34, bottom: 38 },
+          grid: { left: 56, right: 20, top: 56, bottom: 38 },
           toolbox: {
             right: 8,
             top: 2,
@@ -1221,20 +1226,20 @@ export function PayoffPanel() {
           ],
           tooltip: { ...DARK_TOOLTIP_STYLE, trigger: "axis" },
           legend: {
-            top: 4,
-            textStyle: { color: "#94a3b8", fontSize: 10 },
+            ...CHART_LEGEND,
+            textStyle: { color: "#94a3b8", fontSize: 11 },
           },
           xAxis: {
             type: "category",
             data: pts.map((p) => String(p.strike)),
-            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLabel: { color: "#94a3b8", fontSize: 11 },
             axisLine: { lineStyle: { color: "#334155" } },
           },
           yAxis: {
             type: "value",
             axisLabel: {
               color: "#94a3b8",
-              fontSize: 10,
+              fontSize: 11,
               formatter: (v: number) => formatCompactOi(v),
             },
             splitLine: { lineStyle: { color: "#1e293b" } },
@@ -1261,7 +1266,7 @@ export function PayoffPanel() {
                             position: "insideEndTop",
                             formatter: `Spot ${Math.round(refSpot)}`,
                             color: "#f8fafc",
-                            fontSize: 9,
+                            fontSize: 11,
                           },
                         },
                       ],
@@ -1291,7 +1296,7 @@ export function PayoffPanel() {
         {
           backgroundColor: "#0b0f17",
           animation: false,
-          grid: { left: 54, right: 56, top: 32, bottom: 42 },
+          grid: { left: 54, right: 56, top: 56, bottom: 42 },
           toolbox: {
             right: 8,
             top: 2,
@@ -1320,13 +1325,13 @@ export function PayoffPanel() {
           ],
           tooltip: { ...DARK_TOOLTIP_STYLE, trigger: "axis" },
           legend: {
-            top: 4,
-            textStyle: { color: "#94a3b8", fontSize: 10 },
+            ...CHART_LEGEND,
+            textStyle: { color: "#94a3b8", fontSize: 11 },
           },
           xAxis: {
             type: "category",
             data: pts.map((p) => p.timestamp_ist.slice(11, 16)),
-            axisLabel: { color: "#94a3b8", fontSize: 10 },
+            axisLabel: { color: "#94a3b8", fontSize: 11 },
             axisLine: { lineStyle: { color: "#334155" } },
           },
           yAxis: [
@@ -1334,16 +1339,16 @@ export function PayoffPanel() {
               type: "value",
               name: "Straddle Prem",
               scale: true,
-              nameTextStyle: { color: "#60a5fa", fontSize: 10 },
-              axisLabel: { color: "#94a3b8", fontSize: 10 },
+              nameTextStyle: { color: "#60a5fa", fontSize: 11 },
+              axisLabel: { color: "#94a3b8", fontSize: 11 },
               splitLine: { lineStyle: { color: "#1e293b" } },
             },
             {
               type: "value",
               name: "Spot",
               scale: true,
-              nameTextStyle: { color: "#94a3b8", fontSize: 10 },
-              axisLabel: { color: "#64748b", fontSize: 10 },
+              nameTextStyle: { color: "#94a3b8", fontSize: 11 },
+              axisLabel: { color: "#64748b", fontSize: 11 },
               splitLine: { show: false },
             },
           ],
@@ -1352,6 +1357,7 @@ export function PayoffPanel() {
               name: "Combined Straddle",
               type: "line",
               showSymbol: false,
+              itemStyle: { color: "#3b82f6" }, // the dot in the legend and the tooltip
               lineStyle: { color: "#3b82f6", width: 2 },
               data: pts.map((p) => p.straddle_premium),
             },
@@ -1359,6 +1365,7 @@ export function PayoffPanel() {
               name: "VWAP",
               type: "line",
               showSymbol: false,
+              itemStyle: { color: "#f59e0b" }, // the dot in the legend and the tooltip
               lineStyle: { color: "#f59e0b", width: 1.5, type: "dotted" },
               data: pts.map((p) => p.vwap),
             },
@@ -1367,6 +1374,7 @@ export function PayoffPanel() {
               type: "line",
               yAxisIndex: 1,
               showSymbol: false,
+              itemStyle: { color: "#94a3b8" }, // the dot in the legend and the tooltip
               lineStyle: { color: "#94a3b8", width: 1.3, type: "dashed" },
               data: pts.map((p) => p.spot),
             },
@@ -1467,7 +1475,7 @@ export function PayoffPanel() {
           ))}
         </div>
 
-        <div className="flex shrink-0 flex-nowrap items-center gap-1 text-[10px]">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1 text-[11px]">
           {rightTab === "graph" && (
             <>
               <button
@@ -1507,7 +1515,7 @@ export function PayoffPanel() {
           )}
 
           {rightTab === "oi" && (
-            <div className="flex shrink-0 items-center rounded border border-slate-700 bg-slate-900 p-0.5 text-[10px]">
+            <div className="flex shrink-0 items-center rounded border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setOiMetricMode("oi")}
@@ -1536,7 +1544,7 @@ export function PayoffPanel() {
           <button
             type="button"
             onClick={togglePnlUnit}
-            className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-200 hover:border-slate-600 hover:text-white"
+            className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-200 hover:border-slate-600 hover:text-white"
             title="Switch payoff units between ₹ INR and points"
           >
             {pnlUnit === "INR" ? "₹ INR" : "Pts"}
@@ -1622,7 +1630,7 @@ export function PayoffPanel() {
             <div className="flex items-center gap-3">
               {rightTab === "strategy" && (
                 <span>
-                  Intraday Strategy MTM ({tradeDateStr}) · recorded 1-minute prices
+                  Intraday Strategy MTM ({formatDay(tradeDateStr)}) · recorded 1-minute prices
                 </span>
               )}
               {rightTab === "oi" && (
@@ -1639,7 +1647,7 @@ export function PayoffPanel() {
               )}
               {rightTab === "rolling_straddle" && (
                 <span>
-                  ATM Rolling Straddle + VWAP ({tradeDateStr}) · recorded 1-minute prices
+                  ATM Rolling Straddle + VWAP ({formatDay(tradeDateStr)}) · recorded 1-minute prices
                 </span>
               )}
             </div>
@@ -1647,7 +1655,7 @@ export function PayoffPanel() {
               type="button"
               onClick={() => void loadSubTabData()}
               disabled={subLoading}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:text-white disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:text-white disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3 w-3 ${subLoading ? "animate-spin" : ""}`}
@@ -1711,7 +1719,7 @@ export function PayoffPanel() {
             </div>
           ) : (
             <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 bg-[#0e1523] text-[10px] uppercase tracking-wider text-slate-400">
+              <thead className="sticky top-0 bg-[#0e1523] text-[11px] uppercase tracking-wider text-slate-400">
                 <tr className="border-b border-slate-800">
                   <th className="px-3 py-2 text-left">Spot Level</th>
                   <th className="px-3 py-2 text-right">% Move</th>
@@ -1720,7 +1728,7 @@ export function PayoffPanel() {
                   <th className="px-3 py-2 text-right">Target Δ</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70 font-mono">
+              <tbody className="divide-y divide-slate-800/70 whitespace-nowrap font-mono">
                 {payoffTableRows.map((row) => (
                   <tr
                     key={row.spot}
@@ -1735,12 +1743,12 @@ export function PayoffPanel() {
                     <td className="px-3 py-1.5 text-slate-100">
                       {row.spot.toLocaleString("en-IN")}
                       {row.isCurrentSpot && (
-                        <span className="ml-1.5 rounded bg-amber-500/25 px-1 text-[9px] text-amber-300">
+                        <span className="ml-1.5 rounded bg-amber-500/25 px-1 text-[11px] text-amber-300">
                           SPOT
                         </span>
                       )}
                       {row.isBreakeven && (
-                        <span className="ml-1.5 rounded bg-blue-500/25 px-1 text-[9px] text-blue-300">
+                        <span className="ml-1.5 rounded bg-blue-500/25 px-1 text-[11px] text-blue-300">
                           BE
                         </span>
                       )}
@@ -1800,7 +1808,7 @@ export function PayoffPanel() {
             </div>
           ) : (
             <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 bg-[#0e1523] text-[10px] uppercase tracking-wider text-slate-400">
+              <thead className="sticky top-0 bg-[#0e1523] text-[11px] uppercase tracking-wider text-slate-400">
                 <tr className="border-b border-slate-800">
                   <th className="px-3 py-2 text-left">Leg</th>
                   <th className="px-2 py-2 text-right">Qty</th>
@@ -1815,9 +1823,9 @@ export function PayoffPanel() {
               <tbody className="divide-y divide-slate-800/70 font-mono">
                 {greeksBreakdown.rows.map((r) => (
                   <tr key={r.legId} className="hover:bg-slate-800/40">
-                    <td className="px-3 py-1.5 font-sans">
+                    <td className="whitespace-nowrap px-3 py-1.5 font-sans">
                       <span
-                        className={`mr-1.5 inline-block rounded px-1 text-[10px] font-bold ${
+                        className={`mr-1.5 inline-block rounded px-1 text-[11px] font-bold ${
                           r.side === "BUY"
                             ? "bg-emerald-500/20 text-emerald-300"
                             : "bg-rose-500/20 text-rose-300"
@@ -1892,7 +1900,7 @@ export function PayoffPanel() {
           style={{ left: chartMenu.x, top: chartMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="border-b border-slate-800 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="border-b border-slate-800 px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Chart Action @ {chartMenu.spotAtCursor.toLocaleString("en-IN")}
           </div>
           <button
@@ -1910,7 +1918,7 @@ export function PayoffPanel() {
           {chartMenu.nearestStrike !== null &&
             rowsByStrike[chartMenu.nearestStrike] && (
               <div className="mt-1 border-t border-slate-800 pt-1">
-                <div className="px-2 py-0.5 text-[10px] text-slate-400">
+                <div className="px-2 py-0.5 text-[11px] text-slate-400">
                   Nearest Strike: {chartMenu.nearestStrike} ({selectedChainExpiry})
                 </div>
                 {(

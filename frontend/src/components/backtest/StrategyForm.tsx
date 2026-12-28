@@ -1,7 +1,7 @@
 "use client";
 
 import { Play, Plus, Trash2 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { SymbolSelect } from "@/components/stocks/SymbolSelect";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { BUTTON, CARD, Choice, FIELD, NumberBox, Problem, QUIET_BUTTON, TH } from "@/components/ui/panel";
@@ -224,11 +224,24 @@ export function StrategyForm({ stored, running, error, onTest }: { stored: strin
         </div>
         <button type="submit" disabled={running || problem !== null} className={`${BUTTON} w-full bg-blue-600 hover:bg-blue-500 sm:w-auto sm:px-6`}>
           <Play className="h-3.5 w-3.5" />
-          {running ? "Running backtest…" : "Start backtest"}
+          {running ? <RunningFor /> : "Start backtest"}
         </button>
+        {running && (
+          <p className="basis-full text-right text-xs text-slate-400">A few months take seconds, several years a minute or more.</p>
+        )}
       </div>
     </form>
   );
+}
+
+/** Counts the seconds, so that a long test does not look stuck. */
+function RunningFor() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span className="tabular-nums">Running backtest… {seconds} s</span>;
 }
 
 /** A table cell on wide screens; on a phone the fields wrap, each with its own label. */

@@ -6,6 +6,7 @@ import { CompareSettings } from "@/components/backtest/CompareSettings";
 import { StrategyForm } from "@/components/backtest/StrategyForm";
 import { BUTTON, CARD, errorText, FIELD, Problem, QUIET_BUTTON } from "@/components/ui/panel";
 import { getAvailableSimulatorDates, runBacktest, saveStrategyRule } from "@/lib/api/client";
+import { formatDay } from "@/lib/format";
 import type { BacktestRunRequest } from "@/lib/api/types";
 import { goTo } from "@/lib/navigation";
 import { useLabStore } from "@/stores/labStore";
@@ -30,7 +31,7 @@ export function BacktestPanel() {
     getAvailableSimulatorDates(symbol)
       .then((res) => {
         if (gone) return;
-        setStored(res.min_date && res.max_date ? `${res.dates.length} days, ${res.min_date} to ${res.max_date}` : "none yet");
+        setStored(res.min_date && res.max_date ? `${res.dates.length} days, ${formatDay(res.min_date)} to ${formatDay(res.max_date)}` : "none yet");
         const lab = useLabStore.getState();
         if (!lab.datesChosen && res.min_date && res.max_date) lab.setDates(res.min_date, res.max_date, false);
       })
@@ -55,7 +56,7 @@ export function BacktestPanel() {
         symbol,
         fromDate: from_date,
         toDate: to_date,
-        reason: `No prices are stored for ${symbol} between ${from_date} and ${to_date}. Download them from Dhan to run this test.`,
+        reason: `No prices are stored for ${symbol} between ${formatDay(from_date)} and ${formatDay(to_date)}. Download them from Dhan to run this test.`,
       });
       return;
     }
