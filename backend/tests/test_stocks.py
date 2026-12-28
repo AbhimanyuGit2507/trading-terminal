@@ -20,7 +20,7 @@ from app.schemas.domain import BacktestLegRule, BacktestRunRequest
 from app.services.backtest_engine import run_parquet_backtest
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
-from app.services.dhan_stock_day import fetch_from_dhan
+from app.services.dhan_stock_day import fetch_closes_before, fetch_from_dhan
 from app.services.historical_ingestor import HistoricalOptionBar, write_parquet_partitions
 from app.services.stock_days import (
     StockData,
@@ -30,6 +30,7 @@ from app.services.stock_days import (
     parse_freeze_limits,
     parse_position_limits,
     parse_volatility,
+    save_days,
     summarise,
 )
 from app.services.stock_rules import why_refused
@@ -348,6 +349,60 @@ async def test_dhan_steps_in_when_nse_turns_the_server_away(tmp_path: Path) -> N
     assert (second.future_oi_change, _day(second).build_up, _day(second).future_oi_change_pct) == (2000, "LONG_BUILDUP", 20.0)
     chain = data.closing_chain("ITC", DEC)
     assert chain is not None and (chain.spot, chain.future, chain.as_of.date()) == (298.0, 302.0, THU)
+
+
+def _after_close(quotes: Any) -> Any:
+    """Dhan's shares after the close: the price is right, the change is always zero."""
+
+    async def answer(wanted: dict[str, list[int]]) -> dict[str, dict[str, Any]]:
+        got = await quotes(wanted)
+        return {seg: {n: {**q, "net_change": 0} if seg == "NSE_EQ" else q for n, q in of.items()} for seg, of in got.items()}
+
+    return answer
+
+
+async def test_a_days_change_is_learned_while_shares_trade_because_dhan_says_zero_after_the_close(tmp_path: Path) -> None:
+    master, settings = _loaded(tmp_path), {}  # type: ignore[var-annotated]
+    settled = _after_close(_dhan_quotes(WED, 5000, []))
+    during = _dhan_quotes(WED, 5000, [])
+
+    async def back_up() -> None: ...
+
+    async def load() -> dict[str, Any]:
+        return dict(settings)
+
+    async def save(data: dict[str, Any]) -> None:
+        settings.update(data)
+
+    async def ask_dhan(day: date, open_before: Any) -> Any:
+        return await fetch_from_dhan(settled, master, day, open_before, pause_s=0)
+
+    async def ask_closes(day: date) -> dict[str, float]:
+        return await fetch_closes_before(during, day)
+
+    def made(folder: str) -> StockData:
+        data = StockData(tmp_path / folder, back_up, load, save, ask_dhan=ask_dhan, ask_closes=ask_closes)
+        data._mark_refused(datetime(2026, 12, 23, 8, 0, tzinfo=IST))
+        return data
+
+    # Not seen while it traded: the change is unknown, not zero.
+    late = made("late")
+    await late.keep_current(datetime(2026, 12, 23, 16, 20, tzinfo=IST))
+    assert (_day(late.history("ITC")[0]).change_pct, late.history("ITC")[0].spot) == (None, 298.0)
+    assert await fetch_closes_before(settled, WED) == {}
+
+    seen = made("seen")
+    await seen.keep_current(datetime(2026, 12, 23, 9, 16, tzinfo=IST))
+    assert seen.closes_before(WED) == {}  # the first minutes still show the day before
+    await seen.keep_current(datetime(2026, 12, 23, 11, 0, tzinfo=IST))
+    assert seen.closes_before(WED) == {"ITC": 296.0, "M&M": 296.0}
+
+    # A restart before the evening does not lose it, and a day kept with only zeros is taken again.
+    after = made("seen")
+    await after.restore()
+    save_days(tmp_path / "seen", [[StockDay(WED, s, 298.0, prev_close=298.0) for s in ("ITC", "M&M")]])
+    await after.keep_current(datetime(2026, 12, 23, 16, 20, tzinfo=IST))
+    assert _day(after.history("ITC")[0]).change_pct == 0.68
 
 
 def test_when_dhans_quotes_stand_still() -> None:

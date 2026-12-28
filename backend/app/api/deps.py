@@ -22,7 +22,7 @@ from app.services.approvals import Approvals
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_login import DhanQrLogins
 from app.services.dhan_scrip_master import DhanScripMaster
-from app.services.dhan_stock_day import OpenBefore, fetch_from_dhan
+from app.services.dhan_stock_day import OpenBefore, fetch_closes_before, fetch_from_dhan
 from app.services.discipline_guard import DisciplineGuard
 from app.services.eod_history import EOD_SYMBOL, EodHistoryService
 from app.services.intraday import IntradayDesk
@@ -91,12 +91,15 @@ def get_stock_data() -> StockData:
     async def ask_dhan(day: date, open_before: OpenBefore) -> tuple[list[Contract], dict[str, float]] | None:
         return await fetch_from_dhan(get_market_provider().market_quotes, get_scrip_master(), day, open_before)
 
-    return StockData(parquet_dir, back_up, load, save, ask_dhan=ask_dhan)
+    async def ask_closes(day: date) -> dict[str, float]:
+        return await fetch_closes_before(get_market_provider().market_quotes, day)
+
+    return StockData(parquet_dir, back_up, load, save, ask_dhan=ask_dhan, ask_closes=ask_closes)
 
 
 @lru_cache
 def get_screener() -> Screener:
-    return Screener(get_market_provider().market_quotes)
+    return Screener(get_market_provider().market_quotes, get_stock_data().closes_before)
 
 
 @lru_cache

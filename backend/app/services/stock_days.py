@@ -451,6 +451,7 @@ AskDhan = Callable[
     [date, Mapping[tuple[str, date, float, str], int]], Awaitable[tuple[list[Contract], dict[str, float]] | None]
 ]
 _REFUSED_FOR = timedelta(hours=24)
+_SHARES_TRADE_FROM, _SHARES_TRADE_UNTIL = time(9, 20), time(15, 25)
 _SETTLED_AFTER = timedelta(minutes=15)  # after the close, until the last quotes stand still
 
 
@@ -465,10 +466,13 @@ class StockData:
         save_settings: Callable[[dict[str, Any]], Awaitable[None]],
         client: httpx.AsyncClient | None = None,
         ask_dhan: AskDhan | None = None,
+        ask_closes: Callable[[date], Awaitable[dict[str, float]]] | None = None,
     ) -> None:
         self.parquet_dir = parquet_dir
         self.nse_refuses = False
         self._ask_dhan = ask_dhan
+        self._ask_closes = ask_closes
+        self._closes_before: tuple[date, dict[str, float]] | None = None
         self._ask_nse_again: datetime | None = None
         self.status = StockSyncStatus()
         self.problem = ""  # why the newest data could not be fetched
@@ -517,6 +521,8 @@ class StockData:
             restore_saved(saved["terms"])
         if saved.get("ban_day"):
             set_ban_list(date.fromisoformat(saved["ban_day"]), saved["banned"])
+        if saved.get("closes_of"):
+            self._closes_before = date.fromisoformat(saved["closes_of"]), saved["closes_before"]
 
     async def remember(self) -> None:
         ban_day, banned = ban_list()
@@ -525,6 +531,8 @@ class StockData:
             "banned": sorted(banned),
             "terms": to_saved(),
         }
+        if self._closes_before is not None:
+            data |= {"closes_of": self._closes_before[0].isoformat(), "closes_before": self._closes_before[1]}
         if data != self._saved:
             await self._save_settings(data)
             self._saved = data
@@ -539,6 +547,7 @@ class StockData:
     async def keep_current(self, now: datetime) -> None:
         """The newest day, and on a new installation the month before it."""
         if self._refused(now):
+            await self._learn_closes(now)
             await self._day_from_dhan(now)
             return
         newest = self.newest_published(now)
@@ -565,12 +574,26 @@ class StockData:
         settled = datetime.combine(today, options_close(today), IST) + _SETTLED_AFTER
         return today if now >= settled else None
 
+    def closes_before(self, day: date) -> Mapping[str, float]:
+        """What each share closed at before this day; empty when that was not learned while it traded."""
+        return self._closes_before[1] if self._closes_before is not None and self._closes_before[0] == day else {}
+
+    async def _learn_closes(self, now: datetime) -> None:
+        today = now.date()
+        if self._ask_closes is None or self.closes_before(today) or not is_trading_day(today):
+            return
+        if not _SHARES_TRADE_FROM <= now.time() < _SHARES_TRADE_UNTIL:
+            return
+        if closes := await self._ask_closes(today):
+            self._closes_before = today, closes
+            await self.remember()
+
     async def _day_from_dhan(self, now: datetime) -> None:
         day = self.last_session(now)
         if self._ask_dhan is None or day is None:
             return
         stored = await asyncio.to_thread(self.stored_days)
-        if stored and stored[-1] >= day:
+        if stored and stored[-1] >= day and not await asyncio.to_thread(self._without_changes, day):
             return
         before = shift_to_previous_trading_day(day - timedelta(days=1))
         open_before = await asyncio.to_thread(self._open_interest_of, before)
@@ -584,7 +607,7 @@ class StockData:
         contracts, prices_before = got
 
         def store() -> list[StockDay]:
-            known = {s: (price, None) for s, price in prices_before.items()}
+            known = {s: (price, None) for s, price in {**prices_before, **self.closes_before(day)}.items()}
             rows = summarise(day, contracts, known, {}, changes_known=bool(open_before))
             save_close(self.parquet_dir, day, contracts)
             return rows
@@ -592,6 +615,12 @@ class StockData:
         await self._store([await asyncio.to_thread(store)])
         self.problem = ""
         logger.info("Stock figures of %s taken from Dhan: %d contracts", day, len(contracts))
+
+    def _without_changes(self, day: date) -> bool:
+        """Every share of that day was kept as unchanged, which is only Dhan's answer after the close."""
+        sql = "SELECT count(prev_close), count_if(prev_close <> spot) FROM {source} WHERE trade_date = ?"
+        known, moved = _query(_day_files(self.parquet_dir), sql, day)[0]
+        return known > 1 and moved == 0
 
     def _open_interest_of(self, day: date) -> dict[tuple[str, date, float, str], int]:
         path = _close_path(self.parquet_dir)

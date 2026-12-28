@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import pytest
@@ -60,6 +61,18 @@ async def test_a_day_without_trading_shows_no_zero_change() -> None:
     table = await made.table([ROW])
     row = table.rows[0]
     assert (row.price, row.change, row.change_pct, row.volume, table.traded_on) == (1228.8, None, None, None, None)
+
+
+async def test_after_the_close_a_zero_change_is_not_believed() -> None:
+    settled = {**QUOTE, "net_change": 0}
+    made, _ = screener(settled)
+    row = (await made.table([ROW])).rows[0]
+    assert (row.price, row.change, row.change_pct, row.volume) == (1228.8, None, None, 8846107)
+
+    made, _ = screener(settled)
+    made._closes_before = lambda day: {"RELIANCE": 1235.0} if day == date(2026, 12, 24) else {}
+    row = (await made.table([ROW])).rows[0]
+    assert (row.change, row.change_pct) == (-6.2, -0.5)
 
 
 async def test_without_dhan_there_are_no_prices_but_a_reason() -> None:

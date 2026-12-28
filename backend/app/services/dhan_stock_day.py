@@ -68,6 +68,27 @@ def read_quote(quote: Mapping[str, Any]) -> _Traded:
     )
 
 
+async def fetch_closes_before(quotes: Quotes, day: date) -> dict[str, float]:
+    """What each share closed at the day before, asked while this day's trading goes on.
+
+    After the close Dhan says zero change for every share, and it can't be told any more.
+    """
+    symbols = {int(s.security_id): s.symbol for s in listed_stocks() if s.security_id.isdigit()}
+    if not symbols:
+        return {}
+    answer = (await quotes({"NSE_EQ": list(symbols)})).get("NSE_EQ") or {}
+    shares = {
+        symbols[int(n)]: read_quote(q)
+        for n, q in answer.items()
+        if str(n).isdigit() and int(n) in symbols and isinstance(q, Mapping)
+    }
+    today = {s: q for s, q in shares.items() if q.day == day and q.before > 0}
+    moved = sum(q.before != q.price for q in today.values())
+    if len(today) < len(symbols) * _FEWEST_SHARES or moved < len(today) / 2:
+        return {}
+    return {s: q.before for s, q in today.items()}
+
+
 async def _ask(quotes: Quotes, segment: str, ids: list[int], pause_s: float) -> dict[int, _Traded]:
     """Only what is needed of each answer is kept: a server has little memory."""
     found: dict[int, _Traded] = {}
@@ -107,7 +128,10 @@ async def fetch_from_dhan(
     open_before: OpenBefore,
     pause_s: float = _PAUSE_S,
 ) -> tuple[list[Contract], dict[str, float]] | None:
-    """(every contract, each share's price the day before), or None when Dhan's quotes are of another day."""
+    """(every contract, each share's price the day before), or None when Dhan's quotes are of another day.
+
+    A share without a change is left out of the second: after the close Dhan says that of all of them.
+    """
     stocks = {int(s.security_id): s for s in listed_stocks() if s.security_id.isdigit()}
     if not stocks:
         logger.warning("Dhan's list of stocks is not loaded yet")
@@ -149,4 +173,4 @@ async def fetch_from_dhan(
                 spot=spot[symbol].price,
             )
         )
-    return (contracts, {s: q.before for s, q in spot.items() if q.before > 0}) if contracts else None
+    return (contracts, {s: q.before for s, q in spot.items() if 0 < q.before != q.price}) if contracts else None

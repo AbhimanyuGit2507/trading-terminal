@@ -10,7 +10,7 @@ import asyncio
 import csv
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -48,14 +48,16 @@ def _read_facts() -> dict[str, _Facts]:
 
 
 class Screener:
-    def __init__(self, quotes: Quotes) -> None:
+    def __init__(self, quotes: Quotes, closes_before: Callable[[date], Mapping[str, float]] = lambda _day: {}) -> None:
         self._quotes = quotes
+        self._closes_before = closes_before
         self._facts = _read_facts()
         self._asking = asyncio.Lock()
         self._asked = -_FRESH_S
         self._found: dict[str, dict[str, Any]] = {}
         self._found_at: datetime | None = None
         self._problem = ""
+        self._no_changes = False
 
     async def _refresh(self) -> None:
         """Everybody who looks at the same time shares one question to Dhan."""
@@ -78,6 +80,8 @@ class Screener:
 
     async def table(self, stocks: list[StockRowSchema]) -> ScreenerResponse:
         await self._refresh()
+        # After the close Dhan says zero change for every share.
+        self._no_changes = not any(number(q.get("net_change")) for q in self._found.values())
         days = [d for q in self._found.values() if (d := day_of(q.get("last_trade_time"))) is not None]
         return ScreenerResponse(
             rows=[self._row(s) for s in stocks],
@@ -91,8 +95,12 @@ class Screener:
         quote, facts, day = self._found.get(stock.symbol, {}), self._facts.get(stock.symbol), stock.day
         price = number(quote.get("last_price")) or None
         # On days without trading Dhan answers with the last price, but zero change and volume.
-        traded = price is not None and day_of(quote.get("last_trade_time")) is not None
+        traded_on = day_of(quote.get("last_trade_time"))
+        traded = price is not None and traded_on is not None
         change = number(quote.get("net_change")) if traded else None
+        if price is not None and traded_on is not None and self._no_changes:
+            close = self._closes_before(traded_on).get(stock.symbol)
+            change = price - close if close else None
         before = price - change if price is not None and change is not None else 0.0
         high, low = number(quote.get("52_week_high")), number(quote.get("52_week_low"))
         return ScreenerRowSchema(

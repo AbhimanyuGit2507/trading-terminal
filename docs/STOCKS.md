@@ -37,7 +37,9 @@ change here.
 | Ban list and largest order size | NSE's daily files | daily |
 
 NSE turns some hosting companies away, Render among them. Then the evening figures come from Dhan's quotes
-after 4 PM on a trading day (about 80 seconds for all stocks). On days without trading Dhan's quotes carry no
+after 4 PM on a trading day (about 80 seconds for all stocks).
+After the close Dhan says zero change for every share, so the server learns the previous close once while the
+shares trade. A day it missed shows "--" as its change. On days without trading Dhan's quotes carry no
 date, so they are not used. The ban list, the position limit and past days are missing in
 that case. The page says so and links to NSE's list. The app asks NSE again once a day.
 
