@@ -29,7 +29,7 @@ interface Loaded {
 }
 
 const PLACES: Array<{ page: NavMode; icon: ReactNode; title: string; text: string }> = [
-  { page: "intraday", icon: <Timer className="h-4 w-4" />, title: "Quick intraday trade", text: "Pick one call or put, and let it close by itself at the time you set." },
+  { page: "intraday", icon: <Timer className="h-4 w-4" />, title: "Quick intraday trade", text: "Press UP, DOWN or SIDEWAYS. The trade closes by itself at the time you set." },
   { page: "builder", icon: <LineChart className="h-4 w-4" />, title: "Trade", text: "Pick options, see the payoff, then place the order on paper or with Dhan." },
   { page: "simulator", icon: <History className="h-4 w-4" />, title: "Practise on a past day", text: "Go back to any stored day and trade it minute by minute." },
   { page: "backtest", icon: <FlaskConical className="h-4 w-4" />, title: "Test a strategy", text: "See how fixed rules would have done over months of past prices." },

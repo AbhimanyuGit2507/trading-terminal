@@ -19,7 +19,7 @@ import { isPriced, showPrice, showWith, whyNotLive } from "@/lib/prices";
 import { useAtm } from "@/stores/atm";
 import { priceDigits } from "@/lib/stocks";
 import { useMarketStore } from "@/stores/marketStore";
-import { useSimulatorStore } from "@/stores/simulatorStore";
+import { isOpeningReplay, useSimulatorStore } from "@/stores/simulatorStore";
 import { getEffectiveLegs, useStrategyStore } from "@/stores/strategyStore";
 import { type StrikeWindow, useUiStore } from "@/stores/uiStore";
 import { OptionChainRowItem } from "./OptionChainRowItem";
@@ -60,6 +60,7 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
   const loadChain = useMarketStore((s) => s.loadChain);
 
   const simMode = useSimulatorStore((s) => s.mode);
+  const isOpening = useSimulatorStore(isOpeningReplay);
   const simDatetimeIso = useSimulatorStore((s) => s.simDatetimeIso);
   const jumpToDateTime = useSimulatorStore((s) => s.jumpToDateTime);
 
@@ -508,9 +509,13 @@ export function OptionChainTable({ canHide = true }: { canHide?: boolean }) {
       {/* Main Option Chain Table OR Honest Empty State */}
       {strikes.length === 0 && !isLoadingChain ? (
         <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
-          <p className="text-sm font-semibold text-slate-200">No {symbol} option prices to show</p>
+          <p className="text-sm font-semibold text-slate-200">
+            {isOpening ? "Loading past prices…" : `No ${symbol} option prices to show`}
+          </p>
           <p className="max-w-md text-xs text-slate-400">
-            {simMode === "simulator"
+            {isOpening
+              ? "The last day with stored prices opens by itself."
+              : simMode === "simulator"
               ? "Nothing is stored for this moment and expiry. Pick another day, time or expiry."
               : `${whyNotLive(feed)} Prices appear here as soon as they arrive.`}
           </p>

@@ -73,7 +73,10 @@ async def _loop_fires(d: Desk, monkeypatch: pytest.MonkeyPatch, session: Any = N
                 return True
         return False
     finally:
+        # Let it and the note it may be writing end: they share the test's one database session.
         task.cancel()
+        others = asyncio.all_tasks() - {asyncio.current_task()}
+        await asyncio.wait(others, timeout=1)
 
 
 # --- Kill switch ---------------------------------------------------------------------------------

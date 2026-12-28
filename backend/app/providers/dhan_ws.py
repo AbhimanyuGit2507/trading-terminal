@@ -87,6 +87,7 @@ _STOCK_CHAIN_SEGMENTS = ("NSE_EQ", "NSE_FNO")
 
 _SCREEN_GONE_AFTER_S = 5.0  # an open screen asks several times a second
 _LAST_CLOSE_KEPT_S = 60.0
+_LIVE_CHAIN_KEPT_S = 0.45  # working out every strike's Greeks is most of what an open screen costs
 
 
 def underlying_scrip_id(symbol: str) -> int | None:
@@ -295,6 +296,7 @@ class DhanLiveMarketProvider:
         self._closing_chain = closing_chain  # NSE's prices of the last day, for stocks
         self._stock_segment: str | None = None
         self._last_closes: dict[tuple[str, date], tuple[float, MockChainData | None]] = {}
+        self._live_chains: dict[tuple[str, date], tuple[float, MockChainData]] = {}
         self.token_manager = token_manager
         self.scrip_master = scrip_master
         self.mock_fallback = mock_fallback
@@ -384,6 +386,7 @@ class DhanLiveMarketProvider:
         self._subscribed_keys.clear()
         self.ticks.clear()
         self.candles.clear()
+        self._live_chains.clear()
 
     async def stop(self) -> None:
         self._stop_event.set()
@@ -991,6 +994,10 @@ class DhanLiveMarketProvider:
                 return chain, expiries
             return self._no_prices(sym, chosen_expiry, now_ist), expiries
 
+        kept = self._live_chains.get((sym, chosen_expiry))
+        if kept is not None and time.monotonic() - kept[0] < _LIVE_CHAIN_KEPT_S:
+            return kept[1], expiries
+
         # Live ticks lead; Dhan's option chain covers the strikes that have not ticked yet.
         spot_val = spot_tick.ltp
         rest_by_k = {r.strike: r for r in rest_chain.rows} if rest_chain else {}
@@ -999,10 +1006,10 @@ class DhanLiveMarketProvider:
         calls = {k: self._best_known(spec, sym, chosen_expiry, k, "CE", rest_by_k.get(k)) for k in strikes}
         puts = {k: self._best_known(spec, sym, chosen_expiry, k, "PE", rest_by_k.get(k)) for k in strikes}
         day_open = await self._fetch_day_open_rest(sym, now_ist.date())
-        return (
-            self._chain_from_quotes(sym, chosen_expiry, now_ist, spot_val, calls, puts, day_open),
-            expiries,
-        )
+        chain = self._chain_from_quotes(sym, chosen_expiry, now_ist, spot_val, calls, puts, day_open)
+        self._live_chains = {k: v for k, v in self._live_chains.items() if time.monotonic() - v[0] < _LIVE_CHAIN_KEPT_S}
+        self._live_chains[sym, chosen_expiry] = (time.monotonic(), chain)
+        return chain, expiries
 
     def _best_known(
         self, spec: InstrumentSpec, sym: str, expiry: date, strike: float, opt: Side, rest: MockOptionRow | None

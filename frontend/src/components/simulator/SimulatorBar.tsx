@@ -6,7 +6,7 @@ import { useMemo } from "react";
 import type { SimulatorStepSize } from "@/lib/api/types";
 import { getIstDateStr } from "@/lib/format";
 import { useMarketStore } from "@/stores/marketStore";
-import { type PlaybackSpeed, useSimulatorStore } from "@/stores/simulatorStore";
+import { type PlaybackSpeed, isOpeningReplay, useSimulatorStore } from "@/stores/simulatorStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const LEFT_STEPS: SimulatorStepSize[] = ["-1d", "-2h", "-1h", "-15m", "-5m", "-1m"];
@@ -33,6 +33,7 @@ export function SimulatorBar() {
   const playbackSpeed = useSimulatorStore((s) => s.playbackSpeed);
   const autoStepSize = useSimulatorStore((s) => s.autoStepSize);
   const isStepping = useSimulatorStore((s) => s.isStepping);
+  const isOpening = useSimulatorStore(isOpeningReplay);
   const stepTime = useSimulatorStore((s) => s.stepTime);
   const jumpToDateTime = useSimulatorStore((s) => s.jumpToDateTime);
   const promptBeyondCache = useSimulatorStore((s) => s.promptBeyondCache);
@@ -58,9 +59,19 @@ export function SimulatorBar() {
     : availableDates[availableDates.length - 1] ?? getIstDateStr();
   const currentHourPart = displayIso && displayIso.length >= 16 ? displayIso.slice(11, 13) : "09";
   const currentMinPart = displayIso && displayIso.length >= 16 ? displayIso.slice(14, 16) : "20";
-  const quality = hasPrices
-    ? { label: "Real prices", title: "1-minute prices recorded from the market. Strikes nobody traded are left out." }
-    : { label: "No prices stored", title: "Nothing is stored for this moment and expiry" };
+  const quality = isOpening
+    ? { label: "Loading…", tone: "bg-slate-700/40 text-slate-300", title: "Looking for the last day with stored prices" }
+    : hasPrices
+      ? {
+          label: "Real prices",
+          tone: "bg-emerald-500/15 text-emerald-300",
+          title: "1-minute prices recorded from the market. Strikes nobody traded are left out.",
+        }
+      : {
+          label: "No prices stored",
+          tone: "bg-amber-500/15 text-amber-300",
+          title: "Nothing is stored for this moment and expiry",
+        };
 
   const jumpParts = (d: string, hh: string, mm: string) => {
     void jumpToDateTime(`${d}T${hh}:${mm}:00+05:30`);
@@ -214,11 +225,7 @@ export function SimulatorBar() {
           </div>
 
           <span
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-              hasPrices
-                ? "bg-emerald-500/15 text-emerald-300"
-                : "bg-amber-500/15 text-amber-300"
-            }`}
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${quality.tone}`}
             title={quality.title}
           >
             <Database className="h-3 w-3" />

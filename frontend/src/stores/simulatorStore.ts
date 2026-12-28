@@ -130,6 +130,9 @@ export interface SimulatorState {
   stepTime: (step: SimulatorStepSize) => Promise<void>;
 }
 
+/** Until the first stored moment is there, the page has nothing of its own to show. */
+export const isOpeningReplay = (s: SimulatorState) => s.mode === "simulator" && (s.isLoadingDates || (s.isStepping && !s.simDatetimeIso));
+
 export const useSimulatorStore = create<SimulatorState>((set, get) => ({
   mode: "builder",
   simDatetimeIso: "",

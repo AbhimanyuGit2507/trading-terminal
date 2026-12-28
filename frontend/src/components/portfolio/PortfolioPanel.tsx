@@ -373,7 +373,7 @@ export function PortfolioPanel() {
                 )}
               </div>
               <p className="text-[11px] text-slate-400">
-                All Builder &amp; Simulator saved strategies with live multi-symbol MTM P&amp;L and Greeks
+                Strategies you saved in the Builder or the Simulator, with their result now
               </p>
             </div>
           </div>

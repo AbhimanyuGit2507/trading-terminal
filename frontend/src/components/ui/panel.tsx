@@ -19,7 +19,7 @@ export function errorText(err: unknown): string {
 }
 
 export function money(value: number) {
-  return <span className={pnlColor(value)}>{formatSignedInr(value, 0)}</span>;
+  return <span className={`whitespace-nowrap ${pnlColor(value)}`}>{formatSignedInr(value, 0)}</span>;
 }
 
 export function Fact({ label, value, note }: { label: string; value: ReactNode; note?: string }) {

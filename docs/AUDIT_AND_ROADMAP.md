@@ -21,6 +21,26 @@ Scores out of 10, by judgement, against that goal.
 | Automation | 0 | 6 | Any tested strategy can run on paper, not yet seen on a live market day; no live orders on purpose |
 | **Overall** | **4** | **8** | The first live test, hosting, and the gaps in [COMPETITION.md](COMPETITION.md) |
 
+### Page by page, 28 December 2026
+
+Every control on every page was pressed on a computer and a phone screen, against a simulated Dhan.
+
+| Page | Before | Now | What still holds it back |
+|---|---|---|---|
+| Home | 8 | 8.5 | |
+| Intraday | 8.5 | 9 | UP, DOWN and SIDEWAYS need a strategy under Configure first |
+| Builder | 7 | 8 | Many numbers at once, above all on a phone |
+| Option Chain | 7.5 | 8.5 | A phone shows calls and strikes, puts by swiping |
+| Charts | 7 | 8 | Three charts only |
+| Simulator | 7.5 | 8 | Few stored days on the live server |
+| Backtest | 8 | 8.5 | The same; five years of prices take most of a minute |
+| Portfolio | 6.5 | 7.5 | Intraday trades are shown beside the totals, not in them |
+| Stocks and screener | 8 | 8.5 | IV rank needs a year of history |
+| Automation | 7.5 | 8 | Paper only, on purpose |
+| Journal | 8 | 8 | Dhan's real history not yet seen |
+| Accounts | 8 | 8.5 | QR and PIN login not yet tried at the real Dhan |
+| Orders window | 6 | 8 | |
+
 ## Before real money
 
 1. **Move off Render's free plan.** A free web service sleeps after 15 minutes without traffic, so nothing on the server works then: no loss limit, no stop, no timed exit. The app keeps itself awake while there is something to watch (see "When the server sleeps"), but Render promises nothing on this plan. A free Postgres database expires 30 days after creation, taking saved strategies and order history with it. Source: https://render.com/docs/free
