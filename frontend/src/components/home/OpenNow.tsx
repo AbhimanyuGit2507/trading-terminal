@@ -18,7 +18,7 @@ const REFRESH_MS = 10_000;
 export function OpenNow() {
   const ready = useMarketStore((s) => Boolean(s.dhanStatus?.trading_ready));
   const { data, load } = useIntradayStore();
-  const setActiveDrawer = useUiStore((s) => s.setActiveDrawer);
+  const setOrdersView = useUiStore((s) => s.setOrdersView);
   const [positions, setPositions] = useState<BrokerPositionRecord[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -79,7 +79,10 @@ export function OpenNow() {
           )}
           <Problem text={ready ? problem : null} />
           {ready && (
-            <button type="button" className={`${QUIET_BUTTON} mt-2`} onClick={() => setActiveDrawer("orders")}>
+            <button type="button" className={`${QUIET_BUTTON} mt-2`} onClick={() => {
+                setOrdersView({ tab: "dhan" });
+                void goTo("orders");
+              }}>
               Orders and positions
             </button>
           )}

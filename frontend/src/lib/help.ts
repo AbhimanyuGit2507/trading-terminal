@@ -60,6 +60,19 @@ export const PAGE_HELP: Record<NavMode, PageHelp> = {
     "EXIT ALL closes every trade of this page. The Rules tab closes them by itself at the times set there.",
     PAPER,
   ], ["ATM", "Leg", "Hedge"]),
+  strategies: page("Every strategy in one place: your own and the ready-made ones, each with a small picture of its result.", [
+    "Read the picture: left is a fall, right is a rise. Green is profit at expiry, red is loss.",
+    "Choose what you expect from the market to see only the strategies that fit it.",
+    "Open one in the Builder to trade it, put it on the buttons of the Intraday page, or test it on past prices.",
+    "Opening one never places an order.",
+  ], ["Leg", "Hedge", "ATM", "Breakevens"]),
+  orders: page("Every order in one list: real, paper and practice, and what it did to its strategy.", [
+    "Choose today, this week, this month, or your own dates.",
+    "Tick “Open strategies only” to see just the orders of what is still running, or choose one strategy.",
+    "Orders you sent together stand together. The label says whether they opened, adjusted or closed the strategy.",
+    "Dhan account shows the positions and orders at Dhan right now. There you can cancel a waiting order or change its price.",
+    "Trades made in the Dhan app itself show up after the Journal has fetched them.",
+  ], ["Leg", "Sq Off"]),
   builder: page("Build a strategy from options, see what it can win or lose, then place it.", [
     "Press B (buy) or S (sell) beside a strike, or choose a ready-made one under Presets.",
     "Look at the payoff chart: Max Profit, Max Loss and the breakevens.",

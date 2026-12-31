@@ -8,6 +8,7 @@ import type {
 } from "./api/types";
 import { isPriced } from "./prices";
 import { isIndex } from "./stocks";
+import type { ShapeLeg } from "./strategyShape";
 
 export type PresetKey =
   | "short_straddle"
@@ -22,19 +23,34 @@ export type PresetKey =
 export interface PresetDefinition {
   key: PresetKey;
   label: string;
-  bias: "Neutral" | "Bullish" | "Bearish" | "Volatility";
+  about: string;
 }
 
 export const STRATEGY_PRESETS: PresetDefinition[] = [
-  { key: "short_straddle", label: "Short Straddle", bias: "Neutral" },
-  { key: "long_straddle", label: "Long Straddle", bias: "Volatility" },
-  { key: "short_strangle", label: "Short Strangle", bias: "Neutral" },
-  { key: "iron_fly", label: "Iron Fly", bias: "Neutral" },
-  { key: "iron_condor", label: "Iron Condor", bias: "Neutral" },
-  { key: "bull_call_spread", label: "Bull Call Spread", bias: "Bullish" },
-  { key: "bear_put_spread", label: "Bear Put Spread", bias: "Bearish" },
-  { key: "calendar_spread", label: "Calendar Spread", bias: "Neutral" },
+  { key: "short_straddle", label: "Short Straddle", about: "Sells the call and the put at the money. Earns when the price hardly moves." },
+  { key: "long_straddle", label: "Long Straddle", about: "Buys the call and the put at the money. Needs a big move, either way." },
+  { key: "short_strangle", label: "Short Strangle", about: "Sells a call and a put two strikes away. Less money than a straddle, more room." },
+  { key: "iron_fly", label: "Iron Fly", about: "A short straddle with a bought call and put as protection." },
+  { key: "iron_condor", label: "Iron Condor", about: "A short strangle with a bought call and put as protection." },
+  { key: "bull_call_spread", label: "Bull Call Spread", about: "Buys a call and sells a higher one, which makes it cheaper." },
+  { key: "bear_put_spread", label: "Bear Put Spread", about: "Buys a put and sells a lower one, which makes it cheaper." },
+  { key: "calendar_spread", label: "Calendar Spread", about: "Sells a call of this expiry and buys the same one of the next expiry." },
 ];
+
+const sell = (kind: "CE" | "PE", offset = 0): ShapeLeg => ({ side: "SELL", kind, offset });
+const buy = (kind: "CE" | "PE", offset = 0): ShapeLeg => ({ side: "BUY", kind, offset });
+
+/** Strikes counted from the one at the money. */
+export const PRESET_LEGS: Record<PresetKey, ShapeLeg[]> = {
+  short_straddle: [sell("CE"), sell("PE")],
+  long_straddle: [buy("CE"), buy("PE")],
+  short_strangle: [sell("CE", 2), sell("PE", -2)],
+  iron_fly: [sell("CE"), sell("PE"), buy("CE", 4), buy("PE", -4)],
+  iron_condor: [sell("CE", 2), buy("CE", 5), sell("PE", -2), buy("PE", -5)],
+  bull_call_spread: [buy("CE"), sell("CE", 3)],
+  bear_put_spread: [buy("PE"), sell("PE", -3)],
+  calendar_spread: [sell("CE"), { ...buy("CE"), later: true }],
+};
 
 function makeLegFromRow(
   row: OptionChainRow,
@@ -96,16 +112,6 @@ export function buildPresetLegs(
     return makeLegFromRow(row, type, side, lots, from);
   };
 
-  const wanted: Record<PresetKey, () => Array<StrategyLeg | null>> = {
-    short_straddle: () => [leg("CE", "SELL"), leg("PE", "SELL")],
-    long_straddle: () => [leg("CE", "BUY"), leg("PE", "BUY")],
-    short_strangle: () => [leg("CE", "SELL", 2), leg("PE", "SELL", -2)],
-    iron_fly: () => [leg("CE", "SELL"), leg("PE", "SELL"), leg("CE", "BUY", 4), leg("PE", "BUY", -4)],
-    iron_condor: () => [leg("CE", "SELL", 2), leg("CE", "BUY", 5), leg("PE", "SELL", -2), leg("PE", "BUY", -5)],
-    bull_call_spread: () => [leg("CE", "BUY"), leg("CE", "SELL", 3)],
-    bear_put_spread: () => [leg("PE", "BUY"), leg("PE", "SELL", -3)],
-    calendar_spread: () => [leg("CE", "SELL"), farChain ? leg("CE", "BUY", 0, farChain) : null],
-  };
-  const legs = wanted[preset]();
+  const legs = PRESET_LEGS[preset].map((l) => (l.later ? farChain ? leg(l.kind, l.side, l.offset, farChain) : null : leg(l.kind, l.side, l.offset)));
   return legs.every((l) => l !== null) ? legs : [];
 }

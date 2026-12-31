@@ -5,9 +5,7 @@ import {
   Activity,
   BarChart3,
   Bell,
-  BookMarked,
   ChevronDown,
-  History,
   LockOpen,
   Menu,
   OctagonAlert,
@@ -32,10 +30,12 @@ import { type ChartsSubTab, type NavMode, useUiStore } from "@/stores/uiStore";
 const NAV_ITEMS: Array<{ key: NavMode; label: string }> = [
   { key: "home", label: "Home" },
   { key: "intraday", label: "Intraday" },
+  { key: "strategies", label: "Strategies" },
   { key: "builder", label: "Builder" },
   { key: "backtest", label: "Backtest" },
   { key: "simulator", label: "Simulator" },
   { key: "portfolio", label: "Portfolio" },
+  { key: "orders", label: "Orders" },
   { key: "option_chain", label: "Option Chain" },
   { key: "stocks", label: "Stocks" },
   { key: "charts", label: "Charts" },
@@ -45,11 +45,9 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string }> = [
 ];
 
 /** Pages that choose their own index or stock, or need none. */
-const OWN_INDEX: NavMode[] = ["home", "intraday", "stocks", "backtest", "automation", "journal", "accounts"];
+const OWN_INDEX: NavMode[] = ["home", "intraday", "orders", "stocks", "backtest", "automation", "journal", "accounts"];
 
 const TOOLS = [
-  { drawer: "strategies", label: "Saved", hint: "Saved strategies", Icon: BookMarked, tone: "text-blue-400" },
-  { drawer: "orders", label: "Orders", hint: "Orders", Icon: History, tone: "text-slate-400" },
   { drawer: "alerts", label: "Alerts", hint: "Alerts", Icon: Bell, tone: "text-amber-300" },
   { drawer: "admin", label: "Admin", hint: "Admin: Market Hours, Holidays & Daily Auto-Download", Icon: Sliders, tone: "text-teal-400" },
 ] as const;
@@ -226,7 +224,7 @@ export function TopBar() {
                   </button>
                 ))}
               </nav>
-              <div className="mt-1.5 grid grid-cols-4 gap-1 border-t border-slate-700 pt-1.5">
+              <div className="mt-1.5 grid grid-cols-2 gap-1 border-t border-slate-700 pt-1.5">
                 {TOOLS.map(({ drawer, label, Icon, tone }) => (
                   <button
                     key={drawer}
@@ -245,7 +243,7 @@ export function TopBar() {
           {/* Primary Platform Modes */}
           <nav
             aria-label="Primary Platform Modes"
-            className="hidden items-center rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 lg:flex xl:gap-1"
+            className="hidden items-center rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 lg:flex min-[1400px]:gap-1"
           >
             {NAV_ITEMS.map((item) => {
               const active = navMode === item.key;
@@ -258,13 +256,13 @@ export function TopBar() {
                       aria-haspopup="true"
                       aria-expanded={chartsDropdownOpen}
                       onClick={() => void handleNavClick("charts")}
-                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-semibold transition-colors xl:px-2.5 ${
+                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-semibold transition-colors xl:px-2 min-[1400px]:px-2.5 ${
                         active
                           ? "bg-teal-600 text-white shadow-sm"
                           : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"
                       }`}
                     >
-                      <BarChart3 className="h-3.5 w-3.5" />
+                      <BarChart3 className="hidden h-3.5 w-3.5 xl:block" />
                       <span>Charts</span>
                       <ChevronDown className="h-3 w-3 opacity-80" />
                     </button>
@@ -300,7 +298,7 @@ export function TopBar() {
                   key={item.key}
                   type="button"
                   onClick={() => void handleNavClick(item.key)}
-                  className={`whitespace-nowrap rounded-md px-2 py-1 text-xs font-semibold transition-colors xl:px-2.5 ${
+                  className={`whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-semibold transition-colors xl:px-2 min-[1400px]:px-2.5 ${
                     active
                       ? "bg-teal-600 text-white shadow-sm"
                       : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"

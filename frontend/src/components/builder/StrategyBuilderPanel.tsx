@@ -21,6 +21,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { applyPreset } from "@/lib/applyPreset";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createStrategy,
@@ -41,7 +42,6 @@ import {
 } from "@/lib/presets";
 import { useBackendStore } from "@/stores/backendStore";
 import { useAccountsStore } from "@/stores/accountsStore";
-import { chosenAtmStrike } from "@/stores/atm";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { CommitNumberInput } from "@/components/ui/CommitNumberInput";
@@ -255,48 +255,9 @@ export function StrategyBuilderPanel() {
   }, [legMenu]);
 
   const handleApplyPreset = async (presetKey: PresetKey, label: string) => {
-    const snap = getCurrentSnapshot();
-    if (!snap || snap.rows.length === 0) {
-      setLastExecutionNotice(
-        "There are no option prices right now, so a preset can't be built.",
-        "err"
-      );
-      return;
-    }
-    // With real trades on screen a preset is added beside them, so nothing is lost.
-    if (!holdsDhanWork(legs) && !confirmDrop(legs)) return;
     setIsLoadingPreset(true);
-    try {
-      let farSnap = null;
-      if (presetKey === "calendar_spread" && expiries.length > 1) {
-        const nextExp = expiries.find(
-          (e) => e.expiry_date > selectedChainExpiry
-        );
-        if (nextExp) {
-          farSnap = await getOptionChain(
-            symbol,
-            nextExp.expiry_date,
-            asOfIso || undefined
-          );
-        }
-      }
-      const generated = buildPresetLegs(presetKey, { ...snap, atm_strike: chosenAtmStrike() }, farSnap, 1);
-      if (generated.length > 0) {
-        replaceWithLegs(generated, `${symbol} ${label}`);
-      } else {
-        setLastExecutionNotice(
-          `${label} can't be built: at least one of its strikes has no price right now.`,
-          "err"
-        );
-      }
-    } catch (err) {
-      setLastExecutionNotice(
-        `${label} failed: ${err instanceof Error ? err.message : "no prices"}`,
-        "err"
-      );
-    } finally {
-      setIsLoadingPreset(false);
-    }
+    await applyPreset(presetKey, label);
+    setIsLoadingPreset(false);
   };
 
   const handleSaveStrategy = async () => {

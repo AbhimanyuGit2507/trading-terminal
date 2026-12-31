@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from datetime import date
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -22,11 +23,13 @@ from app.schemas.domain import (
     BatchOrderRequest,
     ExecutionResultSchema,
     OrderAuditLogSchema,
+    OrderHistoryResponse,
 )
 from app.services.accounts import AccountHub
 from app.services.dhan_auth import DhanAuthError
 from app.services.discipline_guard import DisciplineError
 from app.services.notifier import Notifier
+from app.services.order_history import order_history
 from app.services.risk_guard import RiskLimitError
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -99,6 +102,29 @@ async def get_order_batch(
         raise HTTPException(status_code=404, detail="No order was received under this key.")
     result.accounts = await hub.report(idempotency_key, result)
     return result
+
+
+@router.get("/history", response_model=OrderHistoryResponse)
+async def get_order_history(
+    since: Annotated[date | None, Query(description="First day, Indian time")] = None,
+    until: Annotated[date | None, Query(description="Last day, Indian time")] = None,
+    money: Literal["all", "real", "paper", "sandbox", "practice"] = "all",
+    strategy: UUID | Literal["intraday", "dhan", "none"] | None = None,
+    open_only: Annotated[bool, Query(description="Only strategies and trades that still hold something")] = False,
+    limit: int = Query(default=50, ge=1, le=1000),
+    session: AsyncSession = Depends(get_db_session),
+    hub: AccountHub = Depends(get_account_hub),
+) -> OrderHistoryResponse:
+    return await order_history(
+        session,
+        since=since,
+        until=until,
+        money=money,
+        strategy=str(strategy) if strategy is not None else None,
+        open_only=open_only,
+        limit=limit,
+        account_names={a.id: a.name for a in hub.accounts.values()},
+    )
 
 
 @router.get("", response_model=list[OrderAuditLogSchema])

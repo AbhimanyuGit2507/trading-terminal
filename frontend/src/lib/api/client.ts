@@ -58,7 +58,8 @@ import type {
   LegQuote,
   OiProfileResponse,
   OptionChainSnapshot,
-  OrderAuditLog,
+  MoneyKind,
+  OrderHistory,
   PaperCheck,
   PaperRule,
   PayoffEvaluateRequest,
@@ -287,10 +288,19 @@ export function setBrokerLossLimit(): Promise<{ status: string }> {
   return apiFetch<{ status: string }>("/api/v1/broker/dhan/broker-loss-limit", { method: "POST" });
 }
 
-export function listOrders(strategyId?: string, limit = 100): Promise<OrderAuditLog[]> {
-  const params = new URLSearchParams({ limit: String(limit) });
-  if (strategyId) params.set("strategy_id", strategyId);
-  return apiFetch<OrderAuditLog[]>(`/api/v1/orders?${params.toString()}`);
+export function getOrderHistory(q: {
+  since: string | null;
+  until: string | null;
+  money: "all" | MoneyKind;
+  strategy: string | null;
+  openOnly: boolean;
+  limit: number;
+}): Promise<OrderHistory> {
+  const params = new URLSearchParams({ money: q.money, open_only: String(q.openOnly), limit: String(q.limit) });
+  if (q.since) params.set("since", q.since);
+  if (q.until) params.set("until", q.until);
+  if (q.strategy) params.set("strategy", q.strategy);
+  return apiFetch(`/api/v1/orders/history?${params.toString()}`);
 }
 
 export function listStrategies(): Promise<StrategyResponse[]> {

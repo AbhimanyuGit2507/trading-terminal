@@ -804,6 +804,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orders/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Order History */
+        get: operations["get_order_history_api_v1_orders_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orders": {
         parameters: {
             query?: never;
@@ -4511,6 +4528,33 @@ export interface components {
              */
             executed_at: string;
         };
+        /** OrderGroupSchema */
+        OrderGroupSchema: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Open
+             * @default false
+             */
+            open: boolean;
+            /** Earned */
+            earned?: string | null;
+            /** Orders */
+            orders: number;
+        };
+        /** OrderHistoryResponse */
+        OrderHistoryResponse: {
+            /** Total */
+            total: number;
+            /** Totals */
+            totals: components["schemas"]["OrderTotalsSchema"][];
+            /** Groups */
+            groups: components["schemas"]["OrderGroupSchema"][];
+            /** Orders */
+            orders: components["schemas"]["OrderLineSchema"][];
+        };
         /** OrderLegInstruction */
         OrderLegInstruction: {
             /** Leg Id */
@@ -4540,6 +4584,96 @@ export interface components {
             stop_loss_price?: number | string | null;
             /** Trailing Jump */
             trailing_jump?: number | string | null;
+        };
+        /**
+         * OrderLineSchema
+         * @description One order as a person sees it. An order sent in parts is one line.
+         */
+        OrderLineSchema: {
+            /** Id */
+            id: string;
+            /** Press */
+            press: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Replayed At */
+            replayed_at?: string | null;
+            /**
+             * Money
+             * @enum {string}
+             */
+            money: "real" | "paper" | "sandbox" | "practice";
+            /** Group Id */
+            group_id: string;
+            /** Group Name */
+            group_name: string;
+            /** Step */
+            step?: ("OPENED" | "ADJUSTED" | "PART_CLOSED" | "CLOSED") | null;
+            /** Reason */
+            reason?: string | null;
+            /** Contract Id */
+            contract_id: string;
+            /** Side */
+            side: string;
+            /** Lots */
+            lots?: number | null;
+            /** Quantity */
+            quantity: number;
+            /** Filled */
+            filled: number;
+            /** Price */
+            price?: string | null;
+            /** Limit Price */
+            limit_price?: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Parts
+             * @default 1
+             */
+            parts: number;
+            /** Broker Order Id */
+            broker_order_id?: string | null;
+            /** Problem */
+            problem?: string | null;
+            /** Account Name */
+            account_name?: string | null;
+        };
+        /** OrderTotalsSchema */
+        OrderTotalsSchema: {
+            /**
+             * Money
+             * @enum {string}
+             */
+            money: "real" | "paper" | "sandbox" | "practice";
+            /**
+             * Orders
+             * @default 0
+             */
+            orders: number;
+            /**
+             * Filled
+             * @default 0
+             */
+            filled: number;
+            /**
+             * Not Filled
+             * @default 0
+             */
+            not_filled: number;
+            /**
+             * Bought
+             * @default 0
+             */
+            bought: string;
+            /**
+             * Sold
+             * @default 0
+             */
+            sold: string;
         };
         /** PaperCheckDay */
         PaperCheckDay: {
@@ -7296,6 +7430,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExecutionResultSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_order_history_api_v1_orders_history_get: {
+        parameters: {
+            query?: {
+                /** @description First day, Indian time */
+                since?: string | null;
+                /** @description Last day, Indian time */
+                until?: string | null;
+                money?: "all" | "real" | "paper" | "sandbox" | "practice";
+                strategy?: string | ("intraday" | "dhan" | "none") | null;
+                /** @description Only strategies and trades that still hold something */
+                open_only?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderHistoryResponse"];
                 };
             };
             /** @description Validation Error */

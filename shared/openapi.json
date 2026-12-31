@@ -2065,6 +2065,143 @@
         }
       }
     },
+    "/api/v1/orders/history": {
+      "get": {
+        "tags": [
+          "orders"
+        ],
+        "summary": "Get Order History",
+        "operationId": "get_order_history_api_v1_orders_history_get",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day, Indian time",
+              "title": "Since"
+            },
+            "description": "First day, Indian time"
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day, Indian time",
+              "title": "Until"
+            },
+            "description": "Last day, Indian time"
+          },
+          {
+            "name": "money",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "real",
+                "paper",
+                "sandbox",
+                "practice"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Money"
+            }
+          },
+          {
+            "name": "strategy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "enum": [
+                    "intraday",
+                    "dhan",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Strategy"
+            }
+          },
+          {
+            "name": "open_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Only strategies and trades that still hold something",
+              "default": false,
+              "title": "Open Only"
+            },
+            "description": "Only strategies and trades that still hold something"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderHistoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orders": {
       "get": {
         "tags": [
@@ -11614,6 +11751,82 @@
         ],
         "title": "OrderFillSchema"
       },
+      "OrderGroupSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "open": {
+            "type": "boolean",
+            "title": "Open",
+            "default": false
+          },
+          "earned": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earned"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "orders"
+        ],
+        "title": "OrderGroupSchema"
+      },
+      "OrderHistoryResponse": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "totals": {
+            "items": {
+              "$ref": "#/components/schemas/OrderTotalsSchema"
+            },
+            "type": "array",
+            "title": "Totals"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/OrderGroupSchema"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/OrderLineSchema"
+            },
+            "type": "array",
+            "title": "Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "totals",
+          "groups",
+          "orders"
+        ],
+        "title": "OrderHistoryResponse"
+      },
       "OrderLegInstruction": {
         "properties": {
           "leg_id": {
@@ -11767,6 +11980,232 @@
           "lots"
         ],
         "title": "OrderLegInstruction"
+      },
+      "OrderLineSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "press": {
+            "type": "string",
+            "title": "Press"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          },
+          "money": {
+            "type": "string",
+            "enum": [
+              "real",
+              "paper",
+              "sandbox",
+              "practice"
+            ],
+            "title": "Money"
+          },
+          "group_id": {
+            "type": "string",
+            "title": "Group Id"
+          },
+          "group_name": {
+            "type": "string",
+            "title": "Group Name"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "OPENED",
+                  "ADJUSTED",
+                  "PART_CLOSED",
+                  "CLOSED"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "contract_id": {
+            "type": "string",
+            "title": "Contract Id"
+          },
+          "side": {
+            "type": "string",
+            "title": "Side"
+          },
+          "lots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lots"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "filled": {
+            "type": "integer",
+            "title": "Filled"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "limit_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Price"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "parts": {
+            "type": "integer",
+            "title": "Parts",
+            "default": 1
+          },
+          "broker_order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker Order Id"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "press",
+          "at",
+          "money",
+          "group_id",
+          "group_name",
+          "contract_id",
+          "side",
+          "quantity",
+          "filled",
+          "status"
+        ],
+        "title": "OrderLineSchema",
+        "description": "One order as a person sees it. An order sent in parts is one line."
+      },
+      "OrderTotalsSchema": {
+        "properties": {
+          "money": {
+            "type": "string",
+            "enum": [
+              "real",
+              "paper",
+              "sandbox",
+              "practice"
+            ],
+            "title": "Money"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders",
+            "default": 0
+          },
+          "filled": {
+            "type": "integer",
+            "title": "Filled",
+            "default": 0
+          },
+          "not_filled": {
+            "type": "integer",
+            "title": "Not Filled",
+            "default": 0
+          },
+          "bought": {
+            "type": "string",
+            "title": "Bought",
+            "default": "0"
+          },
+          "sold": {
+            "type": "string",
+            "title": "Sold",
+            "default": "0"
+          }
+        },
+        "type": "object",
+        "required": [
+          "money"
+        ],
+        "title": "OrderTotalsSchema"
       },
       "PaperCheckDay": {
         "properties": {

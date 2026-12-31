@@ -16,10 +16,10 @@ import { AlertsModal } from "@/components/modals/AlertsModal";
 import { DhanConnectModal } from "@/components/modals/DhanConnectModal";
 import { IngestHistoryModal } from "@/components/modals/IngestHistoryModal";
 import { LiveConfirmModal } from "@/components/modals/LiveConfirmModal";
-import { OrdersDrawer } from "@/components/modals/OrdersDrawer";
+import { OrdersPanel } from "@/components/orders/OrdersPanel";
 import { PartialExitDialog } from "@/components/modals/PartialExitDialog";
 import { SafetyGuardModals } from "@/components/modals/SafetyGuardModals";
-import { StrategiesDrawer } from "@/components/modals/StrategiesDrawer";
+import { StrategiesPanel } from "@/components/strategies/StrategiesPanel";
 import { TerminalAuthGate } from "@/components/modals/TerminalAuthGate";
 import { ToastViewport } from "@/components/modals/ToastViewport";
 import { OptionChainFullPanel } from "@/components/option-chain/OptionChainFullPanel";
@@ -388,6 +388,18 @@ export function TerminalWorkspace() {
           </div>
         )}
 
+        {navMode === "strategies" && (
+          <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
+            {backendPhase === "ready" && <StrategiesPanel />}
+          </div>
+        )}
+
+        {navMode === "orders" && (
+          <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
+            {backendPhase === "ready" && <OrdersPanel />}
+          </div>
+        )}
+
         {navMode === "stocks" && (
           <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
             {backendPhase === "ready" && <StocksPanel />}
@@ -501,8 +513,6 @@ export function TerminalWorkspace() {
 
       {/* Dialogs & Drawers */}
       <PartialExitDialog />
-      <StrategiesDrawer />
-      <OrdersDrawer />
       <DhanConnectModal />
       <AdminMarketModal />
       <AlertsModal />

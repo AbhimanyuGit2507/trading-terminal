@@ -6,8 +6,8 @@ export type ThemeMode = "dark";
 export type PnlUnit = "INR" | "POINTS";
 export type DisplayQtyMode = "lots" | "qty";
 export type StrikeWindow = 15 | 25 | 999;
-export type ActiveDrawer = null | "strategies" | "orders" | "dhan" | "ingest" | "admin" | "alerts";
-export type NavMode = "home" | "intraday" | "stocks" | "backtest" | "simulator" | "builder" | "portfolio" | "option_chain" | "charts" | "automation" | "journal" | "accounts";
+export type ActiveDrawer = null | "dhan" | "ingest" | "admin" | "alerts";
+export type NavMode = "home" | "intraday" | "strategies" | "orders" | "stocks" | "backtest" | "simulator" | "builder" | "portfolio" | "option_chain" | "charts" | "automation" | "journal" | "accounts";
 export type PayoffRightTab =
   | "graph"
   | "strategy"
@@ -17,6 +17,13 @@ export type PayoffRightTab =
   | "greeks"
   | "drill";
 export type ChartsSubTab = "rolling_straddle" | "oi_profile" | "iv_skew";
+
+/** What the Orders page shows. Other pages set it before they open it. */
+export interface OrdersView {
+  tab: "orders" | "dhan";
+  /** A saved strategy, or "intraday", "dhan" or "none". */
+  strategy: string | null;
+}
 
 export interface IngestPromptContext {
   symbol: MarketSymbol;
@@ -56,6 +63,7 @@ export function applyThemeToDocument(): void {
 export interface UiState {
   theme: ThemeMode;
   navMode: NavMode;
+  ordersView: OrdersView;
   chartsSubTab: ChartsSubTab;
   atmBasis: AtmBasis;
   optionChainHidden: boolean;
@@ -79,6 +87,7 @@ export interface UiState {
 
   hydrateThemeFromStorage: () => void;
   setNavMode: (mode: NavMode) => void;
+  setOrdersView: (view: Partial<OrdersView>) => void;
   setChartsSubTab: (tab: ChartsSubTab) => void;
   setAtmBasis: (basis: AtmBasis) => void;
   setOptionChainHidden: (hidden: boolean) => void;
@@ -105,6 +114,7 @@ export interface UiState {
 export const useUiStore = create<UiState>((set) => ({
   theme: "dark",
   navMode: "builder",
+  ordersView: { tab: "orders", strategy: null },
   chartsSubTab: "rolling_straddle",
   atmBasis: "spot",
   optionChainHidden: false,
@@ -142,6 +152,7 @@ export const useUiStore = create<UiState>((set) => ({
   },
 
   setNavMode: (navMode) => set({ navMode }),
+  setOrdersView: (view) => set((s) => ({ ordersView: { ...s.ordersView, ...view } })),
   setChartsSubTab: (chartsSubTab) => set({ chartsSubTab }),
   setAtmBasis: (atmBasis) => set({ atmBasis }),
   setOptionChainHidden: (optionChainHidden) => set({ optionChainHidden }),

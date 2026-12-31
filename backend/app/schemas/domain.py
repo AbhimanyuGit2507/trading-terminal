@@ -385,6 +385,60 @@ class OrderAuditLogSchema(BaseModel):
     account_name: str | None = None
 
 
+OrderStep = Literal["OPENED", "ADJUSTED", "PART_CLOSED", "CLOSED"]
+MoneyKind = Literal["real", "paper", "sandbox", "practice"]
+
+
+class OrderLineSchema(BaseModel):
+    """One order as a person sees it. An order sent in parts is one line."""
+
+    id: str
+    press: str  # orders sent together share it
+    at: datetime  # when it was sent
+    replayed_at: datetime | None = None  # the past moment it was filled at, in the Simulator
+    money: MoneyKind
+    group_id: str  # a saved strategy, or "intraday", "dhan" or "none"
+    group_name: str
+    step: OrderStep | None = None  # what it did to its strategy; empty when that is not known
+    reason: str | None = None  # why an Intraday trade was closed
+    contract_id: str
+    side: str
+    lots: int | None = None
+    quantity: int
+    filled: int
+    price: Decimal | None = None  # average, of what was filled
+    limit_price: Decimal | None = None
+    status: str
+    parts: int = 1
+    broker_order_id: str | None = None
+    problem: str | None = None
+    account_name: str | None = None  # empty for the main account
+
+
+class OrderTotalsSchema(BaseModel):
+    money: MoneyKind
+    orders: int = 0
+    filled: int = 0
+    not_filled: int = 0  # refused, cancelled or expired
+    bought: Decimal = Decimal(0)  # rupees
+    sold: Decimal = Decimal(0)
+
+
+class OrderGroupSchema(BaseModel):
+    id: str
+    name: str
+    open: bool = False
+    earned: Decimal | None = None  # from what was closed, for a saved strategy
+    orders: int
+
+
+class OrderHistoryResponse(BaseModel):
+    total: int  # with these filters, not only the ones sent back
+    totals: list[OrderTotalsSchema]
+    groups: list[OrderGroupSchema]  # what the other filters leave to choose from
+    orders: list[OrderLineSchema]
+
+
 class StrategyCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     symbol: Symbol
