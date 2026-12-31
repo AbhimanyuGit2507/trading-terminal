@@ -602,7 +602,8 @@ class RiskStateResponse(BaseModel):
     net_mtm_inr: float = 0.0
     live_protection_armed: bool = False  # the loss limit is watching the real Dhan account
     breaker_error: str | None = None
-    exit_incomplete: bool = False
+    exit_incomplete: bool = False  # of the real account, never of Dhan's practice system
+    exit_message: str | None = None
 
 
 class RiskConfigUpdateRequest(BaseModel):
@@ -1504,7 +1505,8 @@ class BrokerAccountSchema(BaseModel):
     max_open_lots: int
     stopped: bool
     stop_reason: str | None = None
-    exit_incomplete: bool = False
+    exit_incomplete: bool = False  # of the real account, never of Dhan's practice system
+    exit_message: str | None = None
     loss_limit_on: bool = False  # this app has placed real orders here, so it watches the loss
     net_mtm_inr: float | None = None  # today, in the whole Dhan account
     warning: str | None = None

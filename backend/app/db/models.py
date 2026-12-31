@@ -304,6 +304,7 @@ class RiskConfigModel(Base):
     exit_incomplete: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    exit_env: Mapped[str | None] = mapped_column(String(8), nullable=True)  # LIVE or SANDBOX
     daily_max_loss_inr: Mapped[Decimal] = mapped_column(
         Numeric(14, 2), nullable=False, default=Decimal("25000.00")
     )

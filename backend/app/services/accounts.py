@@ -478,7 +478,8 @@ class AccountHub:
             max_open_lots=guard.max_open_lots,
             stopped=guard.daily_kill_switch_active,
             stop_reason=guard.kill_switch_reason,
-            exit_incomplete=guard.exit_incomplete,
+            exit_incomplete=guard.real_exit_unfinished,
+            exit_message=guard.exit_message(),
             loss_limit_on=guard.live_armed,
             net_mtm_inr=round(guard.last_net_mtm_inr, 2) if guard.live_armed else None,
             warning=guard.breaker_error or account.left_open,
@@ -1275,6 +1276,7 @@ class AccountHub:
         except Exception as exc:
             logger.exception("Stopping an account failed")
             account.guard.exit_incomplete = account.guard.live_armed  # its watcher tries again
+            account.guard.exit_env = "LIVE"
             return account.says("PROBLEM", _reason(exc))
         if not result.environments:
             return account.says("DONE", "New orders are blocked. There were no real trades to close.")

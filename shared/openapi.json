@@ -6098,6 +6098,17 @@
             "title": "Exit Incomplete",
             "default": false
           },
+          "exit_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Message"
+          },
           "loss_limit_on": {
             "type": "boolean",
             "title": "Loss Limit On",
@@ -12670,6 +12681,17 @@
             "type": "boolean",
             "title": "Exit Incomplete",
             "default": false
+          },
+          "exit_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Message"
           }
         },
         "type": "object",

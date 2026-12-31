@@ -441,13 +441,13 @@ export function TopBar() {
         </div>
       </div>
 
-      {(riskState?.exit_incomplete || riskState?.breaker_error) && (
+      {(riskState?.exit_message || riskState?.breaker_error) && (
         <div
           role="alert"
           className="border-t border-rose-500 bg-rose-700 px-4 py-1.5 text-xs font-semibold text-white"
         >
-          {riskState.exit_incomplete
-            ? "The emergency exit has not finished. Some positions may still be open. The server keeps retrying; check the Dhan app now."
+          {riskState.exit_message
+            ? `${riskState.exit_message} If nothing is open there, press UNLOCK KILL SWITCH above.`
             : `Loss protection can't check your Dhan account right now: ${riskState.breaker_error}`}
         </div>
       )}

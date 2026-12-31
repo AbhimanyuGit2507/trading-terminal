@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, Self
 
@@ -50,7 +51,12 @@ async def _loop_fires(d: Desk, monkeypatch: pytest.MonkeyPatch, session: Any = N
     """Run the real loss-limit loop with a huge loss; True once it presses the kill switch."""
     for p in d.dhan.positions:
         p["unrealizedProfit"] = -9e6
+    return await _loop_until(d, monkeypatch, lambda: d.guard.daily_kill_switch_active, session)
 
+
+async def _loop_until(
+    d: Desk, monkeypatch: pytest.MonkeyPatch, done: Callable[[], bool], session: Any = None
+) -> bool:
     class Session:
         async def __aenter__(self) -> Any:
             return d.session
@@ -69,7 +75,7 @@ async def _loop_fires(d: Desk, monkeypatch: pytest.MonkeyPatch, session: Any = N
     try:
         for _ in range(60):
             await _sleep(0.01)
-            if d.guard.daily_kill_switch_active:
+            if done():
                 return True
         return False
     finally:
@@ -153,6 +159,86 @@ async def test_unfinished_exit_survives_a_restart(desk: Desk) -> None:  # noqa: 
     fresh = RiskGuardService(old._tokens, old._market, old._margin)
     await fresh.load_or_init(desk.session)
     assert fresh.daily_kill_switch_active and fresh.exit_incomplete
+
+
+async def test_a_practice_exit_never_warns_about_real_money(desk: Desk) -> None:  # noqa: F811
+    """Dhan's practice system did not answer, and the warning about real positions stayed for days."""
+    desk.guard.active_execution_mode = "DHAN_SANDBOX"
+    asked: list[str] = []
+
+    def silent(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        return httpx.Response(500, json={})
+
+    _wire(desk, silent)
+    res = await desk.guard.trigger_kill_switch(desk.session, "kill")
+    assert res.flat is False and res.environments == ["SANDBOX"]
+    for mode in ("DHAN_SANDBOX", "PAPER_LIVE"):
+        desk.guard.active_execution_mode = mode  # type: ignore[assignment]
+        state = await desk.guard.get_state(desk.session)
+        assert (state.daily_kill_switch_active, state.exit_incomplete, state.exit_message) == (True, False, None)
+    fresh = RiskGuardService(desk.guard._tokens, desk.guard._market, desk.guard._margin)
+    await fresh.load_or_init(desk.session)
+    assert fresh.daily_kill_switch_active and not fresh.real_exit_unfinished
+
+    # Trying again stays with the practice system, whatever else changed.
+    asked.clear()
+    desk.guard.live_armed = True
+    await desk.guard.retry_incomplete_exit(desk.session)
+    assert set(asked) == {"sandbox.dhan.co"}
+
+
+async def test_an_unfinished_exit_saved_without_its_account(desk: Desk) -> None:  # noqa: F811
+    """As earlier versions saved it. Without real orders it was practice, and nothing at Dhan is touched."""
+    guard = desk.guard
+    guard.daily_kill_switch_active = guard.exit_incomplete = True
+    row = await guard._sync_row(desk.session)
+    for real in (False, True):
+        if real:
+            guard.daily_kill_switch_active = False
+            await desk.send([leg(CE, "SELL")])
+        row.daily_kill_switch_active, row.exit_incomplete, row.exit_env = True, True, None
+        row.active_execution_mode = "PAPER_LIVE"
+        await desk.session.commit()
+        fresh = RiskGuardService(guard._tokens, guard._market, guard._margin)
+        await fresh.load_or_init(desk.session)
+        assert fresh.daily_kill_switch_active and fresh.real_exit_unfinished is real
+
+
+async def test_a_real_exit_carries_on_in_paper_until_dhan_is_flat(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    """Pressed in live mode without an order from this app, then the screen went to paper."""
+    desk.dhan.hold(CE, -LOT)
+    desk.dhan.on_exit_all = lambda: None
+    normal, desk.dhan.fill = desk.dhan.fill, lambda b: {"orderStatus": "REJECTED", "filledQty": 0}
+    assert (await desk.guard.trigger_kill_switch(desk.session, "kill")).flat is False
+    desk.guard.active_execution_mode = "PAPER_LIVE"
+    assert await desk.guard.refresh_live_armed(desk.session) is False
+    state = await desk.guard.get_state(desk.session)
+    assert state.exit_incomplete and "Still open: " in (state.exit_message or "")
+    # Pressing again in another mode does not forget it.
+    desk.guard.active_execution_mode = "DHAN_SANDBOX"
+    assert "LIVE" in (await desk.guard.trigger_kill_switch(desk.session, "again")).environments
+    desk.guard.active_execution_mode = "PAPER_LIVE"
+    desk.dhan.fill = normal
+    desk.dhan.on_exit_all = desk.dhan.positions.clear
+    assert await _loop_until(desk, monkeypatch, lambda: not desk.guard.exit_incomplete)
+    assert desk.dhan.positions == [] and desk.guard.daily_kill_switch_active
+    assert (await desk.guard.get_state(desk.session)).exit_message is None
+
+
+def test_what_the_warning_says(desk: Desk) -> None:  # noqa: F811
+    guard = desk.guard
+    assert guard.exit_message() is None
+    guard.daily_kill_switch_active = guard.exit_incomplete = True
+    guard.kill_switch_engaged_at = datetime(2026, 12, 27, 16, 27, tzinfo=UTC)
+    said = guard.exit_message(market_open=True) or ""
+    assert "27 Dec, 9:57 PM" in said and "real Dhan account" in said and "keeps trying" in said
+    assert "when it opens" in (guard.exit_message(market_open=False) or "")
+    guard._tokens = SimpleNamespace(client_id="1", access_token="x", token_expired=True)  # type: ignore[assignment]
+    said = guard.exit_message(market_open=True) or ""
+    assert "not connected" in said and "keeps trying" not in said
 
 
 # --- Loss limit ----------------------------------------------------------------------------------

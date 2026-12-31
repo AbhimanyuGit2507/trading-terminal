@@ -369,8 +369,7 @@ function AccountCard({ account }: { account: BrokerAccount }) {
         <div role="alert" className="space-y-2 rounded-lg border border-rose-500/50 bg-rose-950/50 p-2.5 text-xs text-rose-100">
           <p>
             <strong>New trades are blocked.</strong> {account.stop_reason}. Your trades are not copied here.
-            {account.exit_incomplete &&
-              " Some positions may still be open. The server keeps trying to close them; check their Dhan app now."}
+            {account.exit_message && ` ${account.exit_message.replace("your real", "their real")}`}
           </p>
           <button
             type="button"

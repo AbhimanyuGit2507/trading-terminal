@@ -125,7 +125,7 @@ async def _watch_losses(
                     # The loss limit needs only Dhan. Keep the last known answer and carry on.
                     logger.error("Order history unavailable: %s", redact_secrets(str(exc)))
             sandbox = risk_guard.active_execution_mode == "DHAN_SANDBOX"
-            if not (risk_guard.live_armed or sandbox):
+            if not (risk_guard.live_armed or sandbox or risk_guard.real_exit_unfinished):
                 continue
             if not tokens.client_id or not tokens.access_token or tokens.token_expired:
                 if risk_guard.live_armed:
@@ -133,7 +133,9 @@ async def _watch_losses(
                         "Loss limit is NOT being watched: the Dhan token is missing or expired."
                     )
                 continue
-            if risk_guard.exit_incomplete and risk_guard.daily_kill_switch_active:
+            if risk_guard.real_exit_unfinished or (
+                sandbox and risk_guard.exit_incomplete and risk_guard.daily_kill_switch_active
+            ):
                 async with AsyncSessionLocal() as session:
                     await risk_guard.retry_incomplete_exit(session)
                 continue
@@ -144,7 +146,7 @@ async def _watch_losses(
             delay = 1.0 if any(p.net_qty for p in positions) else 5.0
             failures = 0
             risk_guard.breaker_error = None
-            risk_guard.note_open_after_kill(any(p.net_qty for p in positions))
+            risk_guard.note_open_after_kill(any(p.net_qty for p in positions), env)
             async with AsyncSessionLocal() as session:
                 await risk_guard.evaluate_mtm_and_enforce(session, net_mtm, env=env)
             if now >= next_reconcile:

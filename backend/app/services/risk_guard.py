@@ -175,6 +175,8 @@ class RiskGuardService:
         self.live_armed: bool = False
         self.breaker_error: str | None = None
         self.exit_incomplete: bool = False
+        self.exit_env: Literal["SANDBOX", "LIVE"] = "LIVE"  # where the unfinished exit is
+        self._exit_left: list[str] = []  # what was still open at the last try
         self.loaded = False  # the saved limits have been read
         self.db_wait_s: float = 3.0  # an emergency never waits longer for the database
         self.exit_wait_s: float = 6.0
@@ -192,6 +194,27 @@ class RiskGuardService:
     @property
     def exit_running(self) -> bool:
         return self._kill_lock.locked()
+
+    @property
+    def real_exit_unfinished(self) -> bool:
+        return self.daily_kill_switch_active and self.exit_incomplete and self.exit_env == "LIVE"
+
+    def exit_message(self, market_open: bool | None = None) -> str | None:
+        """What the user should know about an unfinished exit of the real account."""
+        if not self.real_exit_unfinished:
+            return None
+        pressed = ""
+        if self.kill_switch_engaged_at is not None:
+            at = to_ist(self.kill_switch_engaged_at)
+            pressed = f" of {at.day} {at:%b}, {at.hour % 12 or 12}:{at:%M %p}"
+        left = f"Still open: {', '.join(self._exit_left)}." if self._exit_left else "Some positions may still be open."
+        if not self._tokens.client_id or not self._tokens.access_token or self._tokens.token_expired:
+            now = "The app can't try again, because Dhan is not connected."
+        elif not (is_market_hours_ist() if market_open is None else market_open):
+            now = "The market is closed. The app tries to close them when it opens."
+        else:
+            now = "The app keeps trying."
+        return f"The emergency exit{pressed} in your real Dhan account has not finished. {left} {now} Check the Dhan app now."
 
     async def load_or_init(self, session: AsyncSession) -> RiskConfigModel:
         row = await session.get(RiskConfigModel, self._row_id)
@@ -217,12 +240,16 @@ class RiskGuardService:
                 await session.commit()
             # Pressed, or the loss limit reached, before the saved state could be read: that still counts.
             meant = not self.loaded and self.kill_switch_engaged_at is not None and self.daily_kill_switch_active
-            stop = (self.kill_switch_reason, self.kill_switch_engaged_at, self.exit_incomplete)
+            stop = (self.kill_switch_reason, self.kill_switch_engaged_at, self.exit_incomplete, self.exit_env)
             self.active_execution_mode = row.active_execution_mode  # type: ignore[assignment]
             self.daily_kill_switch_active = bool(row.daily_kill_switch_active)
             self.kill_switch_reason = row.kill_switch_reason
             self.kill_switch_engaged_at = row.kill_switch_engaged_at
             self.exit_incomplete = bool(row.daily_kill_switch_active and row.exit_incomplete)
+            if self.exit_incomplete:
+                # Saved by an earlier version without the account: only real orders make it the real one.
+                real = row.exit_env == "LIVE" if row.exit_env else await self.refresh_live_armed(session)
+                self.exit_env = "LIVE" if real else "SANDBOX"
             self.daily_max_loss_inr = float(row.daily_max_loss_inr)
             self.max_lots_per_order = int(row.max_lots_per_order)
             self.max_open_lots = int(row.max_open_lots)
@@ -232,7 +259,7 @@ class RiskGuardService:
             self.loaded = True
             if meant:
                 self.daily_kill_switch_active = True
-                self.kill_switch_reason, self.kill_switch_engaged_at, self.exit_incomplete = stop
+                self.kill_switch_reason, self.kill_switch_engaged_at, self.exit_incomplete, self.exit_env = stop
                 row = await self._sync_row(session)
         self.loaded = True
         return row
@@ -241,7 +268,7 @@ class RiskGuardService:
         if not self.loaded:  # never write the built-in limits over the user's own
             now = (
                 self.active_execution_mode, self.daily_kill_switch_active, self.kill_switch_reason,
-                self.kill_switch_engaged_at, self.exit_incomplete,
+                self.kill_switch_engaged_at, self.exit_incomplete, self.exit_env,
             )
             await self.load_or_init(session)
             if now[2] == NOT_LOADED:  # that is over now, and nobody pressed anything
@@ -249,7 +276,7 @@ class RiskGuardService:
             else:
                 (
                     self.active_execution_mode, self.daily_kill_switch_active, self.kill_switch_reason,
-                    self.kill_switch_engaged_at, self.exit_incomplete,
+                    self.kill_switch_engaged_at, self.exit_incomplete, self.exit_env,
                 ) = now
         row = await session.get(RiskConfigModel, self._row_id)
         if row is None:
@@ -259,6 +286,7 @@ class RiskGuardService:
         row.kill_switch_reason = self.kill_switch_reason
         row.kill_switch_engaged_at = self.kill_switch_engaged_at
         row.exit_incomplete = self.exit_incomplete if unfinished is None else unfinished
+        row.exit_env = self.exit_env if row.exit_incomplete else None
         row.daily_max_loss_inr = Decimal(f"{self.daily_max_loss_inr:.2f}")
         row.max_lots_per_order = self.max_lots_per_order
         row.max_open_lots = self.max_open_lots
@@ -324,7 +352,8 @@ class RiskGuardService:
             net_mtm_inr=round(self.last_net_mtm_inr, 2),
             live_protection_armed=self.live_armed or self.active_execution_mode == "DHAN_LIVE",
             breaker_error=warning,
-            exit_incomplete=self.exit_incomplete,
+            exit_incomplete=self.real_exit_unfinished,
+            exit_message=self.exit_message(),
         )
 
     async def update_config(
@@ -615,12 +644,15 @@ class RiskGuardService:
         if env is not None:
             envs = [env]
         else:
-            if self.live_armed:
+            if self.live_armed or (self.exit_incomplete and self.exit_env == "LIVE"):
                 envs.append("LIVE")
             if self.active_execution_mode == "DHAN_SANDBOX":
                 envs.append("SANDBOX")
 
         summary = _ExitSummary()
+        unfinished = envs[:1]  # the real account comes first
+        if envs:
+            self.exit_env = envs[0]
         if not envs:
             summary.flat = False  # unknown: the account was not looked at
             errors.append(
@@ -637,8 +669,13 @@ class RiskGuardService:
             # A restart in the middle of this must carry on closing, so it is written down meanwhile.
             note = asyncio.create_task(self._sync_row(session, unfinished=True)) if first_at is None else None
             async with self._kill_lock:
+                unfinished = []
                 for item in envs:
+                    summary.flat = True
                     await self._flatten(item, summary, epoch, again=first_at is not None)
+                    if not summary.flat:
+                        unfinished.append(item)
+                summary.flat = not unfinished
             if note is not None:
                 await asyncio.wait({note}, timeout=self.db_wait_s)
                 if not note.done():
@@ -647,7 +684,9 @@ class RiskGuardService:
                     await note
         errors += summary.errors
         if self._exit_epoch == epoch:  # otherwise the user unlocked while this was running
-            self.exit_incomplete = bool(envs) and not summary.flat
+            self.exit_incomplete = bool(unfinished)
+            self.exit_env = unfinished[0] if unfinished else self.exit_env
+            self._exit_left = summary.remaining
 
         try:  # money first, bookkeeping second
             async with asyncio.timeout(self.db_wait_s):
@@ -928,14 +967,14 @@ class RiskGuardService:
         out.fallback += sent
         return sent
 
-    def note_open_after_kill(self, position_open: bool) -> None:
+    def note_open_after_kill(self, position_open: bool, env: Literal["SANDBOX", "LIVE"] = "LIVE") -> None:
         """Something filled right after an emergency exit finished: start closing again."""
         if (
             position_open
             and self.daily_kill_switch_active
             and time.monotonic() < self._watch_until
         ):
-            self.exit_incomplete = True
+            self.exit_incomplete, self.exit_env, self._exit_left = True, env, []
 
     async def retry_incomplete_exit(self, session: AsyncSession) -> KillSwitchTriggerResponse | None:
         """Keep trying to get flat while the kill switch is on and positions remain."""
@@ -944,6 +983,7 @@ class RiskGuardService:
         return await self.trigger_kill_switch(
             session,
             reason=self.kill_switch_reason or "Kill switch",
+            env=self.exit_env,
             first_at=self.kill_switch_engaged_at,
         )
 

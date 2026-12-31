@@ -2363,6 +2363,8 @@ export interface components {
              * @default false
              */
             exit_incomplete: boolean;
+            /** Exit Message */
+            exit_message?: string | null;
             /**
              * Loss Limit On
              * @default false
@@ -4901,6 +4903,8 @@ export interface components {
              * @default false
              */
             exit_incomplete: boolean;
+            /** Exit Message */
+            exit_message?: string | null;
         };
         /** RollingStraddlePoint */
         RollingStraddlePoint: {
