@@ -16,7 +16,7 @@ import { AlertsModal } from "@/components/modals/AlertsModal";
 import { DhanConnectModal } from "@/components/modals/DhanConnectModal";
 import { IngestHistoryModal } from "@/components/modals/IngestHistoryModal";
 import { LiveConfirmModal } from "@/components/modals/LiveConfirmModal";
-import { OrdersPanel } from "@/components/orders/OrdersPanel";
+import { GuardAlarm } from "@/components/portfolio/GuardAlarm";
 import { PartialExitDialog } from "@/components/modals/PartialExitDialog";
 import { SafetyGuardModals } from "@/components/modals/SafetyGuardModals";
 import { StrategiesPanel } from "@/components/strategies/StrategiesPanel";
@@ -394,12 +394,6 @@ export function TerminalWorkspace() {
           </div>
         )}
 
-        {navMode === "orders" && (
-          <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
-            {backendPhase === "ready" && <OrdersPanel />}
-          </div>
-        )}
-
         {navMode === "stocks" && (
           <div className="terminal-scroll p-2 lg:min-h-0 lg:flex-1 lg:overflow-auto">
             {backendPhase === "ready" && <StocksPanel />}
@@ -521,6 +515,7 @@ export function TerminalWorkspace() {
       <SafetyGuardModals />
       <ToastViewport />
       <LevelAlarm />
+      <GuardAlarm />
       <TerminalAuthGate />
     </div>
   );

@@ -309,6 +309,7 @@ export function applyResult(book: Book, key: string, result: ExecutionResult): B
         closed_at: outcome.time,
         entry_time: leg.entry_time ?? null,
         placed_mode: leg.placed_mode ?? null,
+        exit_key: key,
       });
     }
     if (leg.lots > filled) legs.push({ ...base, lots: leg.lots - filled });
@@ -318,6 +319,42 @@ export function applyResult(book: Book, key: string, result: ExecutionResult): B
     change.book = {
       legs,
       closedLegs: [...closed, ...book.closedLegs],
+      realizedPnl: round2(book.realizedPnl + change.realized),
+    };
+  }
+  return change;
+}
+
+/**
+ * The server closes legs by itself at their stop loss or target. Take over what it closed, and mark what it
+ * is closing now, so that nothing is closed twice from this screen.
+ */
+export function absorbExits(book: Book, saved: { legs: StrategyLeg[]; closed_legs: ClosedLegRecord[] }): BookChange {
+  const known = new Set(book.closedLegs.map((c) => `${c.exit_key}|${c.leg_id}`));
+  const news = saved.closed_legs.filter((c) => c.exit_key && !known.has(`${c.exit_key}|${c.leg_id}`));
+  const change: BookChange = { book, changed: false, filledLots: 0, realized: 0, problems: [] };
+  let legs = book.legs;
+  for (const record of news) {
+    change.filledLots += record.lots_closed;
+    change.realized = round2(change.realized + record.realized_pnl);
+    legs = legs.flatMap((l) => {
+      if (l.leg_id !== record.leg_id) return [l];
+      const rest = l.pending_key === record.exit_key ? settle(l) : l;
+      return l.lots > record.lots_closed ? [{ ...rest, lots: l.lots - record.lots_closed }] : [];
+    });
+  }
+  const closing = new Map(saved.legs.filter((l) => l.pending_action === "EXIT" && l.pending_key).map((l) => [l.leg_id, l]));
+  const booked = new Set([...news, ...book.closedLegs].map((c) => `${c.exit_key}|${c.leg_id}`));
+  const marked = legs.map((l) => {
+    const there = closing.get(l.leg_id);
+    if (!there || l.pending_action || booked.has(`${there.pending_key}|${l.leg_id}`)) return l;
+    return { ...l, pending_action: "EXIT" as const, pending_key: there.pending_key, pending_lots: there.pending_lots };
+  });
+  change.changed = news.length > 0 || marked.some((l, i) => l !== legs[i]);
+  if (change.changed) {
+    change.book = {
+      legs: marked,
+      closedLegs: [...news, ...book.closedLegs],
       realizedPnl: round2(book.realizedPnl + change.realized),
     };
   }

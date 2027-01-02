@@ -16,6 +16,7 @@ from typing import Any
 
 from sqlalchemy import (
     ColumnElement,
+    Float,
     Numeric,
     String,
     and_,
@@ -30,6 +31,7 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.calendar import IST
 from app.core.contracts import parse_contract_id
@@ -47,6 +49,8 @@ from app.schemas.domain import (
     OrderStep,
     OrderTotalsSchema,
 )
+from app.schemas.guards import LegSlippageSchema, StrategySlippageSchema
+from app.services.slippage import slip_pct
 
 INTRADAY, DHAN_APP, LOOSE = "intraday", "dhan", "none"
 _NAMES = {INTRADAY: "Intraday page", DHAN_APP: "Dhan app", LOOSE: "Not saved as a strategy"}
@@ -60,6 +64,7 @@ _KIND = {mode: kind for kind, modes in _MODES.items() for mode in modes}
 _FILLED = ("FILLED", "TRADED")
 _REFUSED = ("REJECTED", "CANCELLED", "EXPIRED")
 _INTRADAY_DONE = ("CLOSED", "FAILED")
+_SLIP = ("price", "spot", "spot_done", "delta")  # see slippage.py
 _COPY_EXITS = 3  # exits sent only to copied accounts; more than one or two never happens
 
 
@@ -133,6 +138,16 @@ def _all_orders() -> Any:
     """The three tables under the same column names."""
 
     def own(model: Any, filled: ColumnElement[Any], *more: ColumnElement[Any]) -> Any:
+        # A cut-up order is filled in its parts, so only they know where the index was when it was done.
+        part = aliased(model)
+        in_parts = (
+            select(func.max(part.metadata_json["slip", "spot_done"].as_float()))
+            .where(part.parent_order_id == model.id)
+            .correlate(model)
+            .scalar_subquery()
+        )
+        slip = {name: model.metadata_json["slip", name].as_float() for name in _SLIP}
+        slip["spot_done"] = func.coalesce(slip["spot_done"], case((model.total_slices > 1, in_parts)))
         return select(
             cast(model.id, String).label("id"),
             model.account_id.label("account_id"),
@@ -151,6 +166,7 @@ def _all_orders() -> Any:
             model.total_slices.label("parts"),
             model.broker_order_id.label("broker_order_id"),
             *more,
+            *(column.label(f"slip_{name}") for name, column in slip.items()),
             model.created_at.label("at"),
             model.executed_at.label("executed_at"),
         ).where(model.slice_index == 0)
@@ -183,6 +199,7 @@ def _all_orders() -> Any:
             literal(1).label("parts"),
             t.order_id.label("broker_order_id"),
             cast(null(), String).label("problem"),
+            *(cast(null(), Float).label(f"slip_{name}") for name in _SLIP),
             func.min(t.traded_at).label("at"),
             func.min(t.traded_at).label("executed_at"),
         )
@@ -221,9 +238,47 @@ def _conditions(o: Any, want: _Filter, known: _Known) -> list[ColumnElement[bool
     return where
 
 
+def _slippage(o: Any) -> tuple[ColumnElement[Any], ColumnElement[Any]]:
+    """Money lost between command and fill, and the money it is measured against. The sums of both give the per cent."""
+    known = and_(o.c.slip_price > 0, o.c.filled > 0, o.c.price > 0)
+    moved = func.coalesce(o.c.slip_delta * (o.c.slip_spot_done - o.c.slip_spot), 0.0)
+    worse = cast(o.c.price, Float) - o.c.slip_price - moved
+    lost = case((o.c.side == "BUY", worse), else_=-worse) * o.c.filled
+    return func.sum(case((known, lost))), func.sum(case((known, o.c.slip_price * o.c.filled)))
+
+
+def _pct(lost: float | None, worth: float | None) -> float | None:
+    return round(lost / worth * 100, 2) if worth and lost is not None else None
+
+
+async def strategy_slippage(session: AsyncSession) -> list[StrategySlippageSchema]:
+    """Of every saved strategy, and of every option in it, from all its orders in the main account."""
+    o = _all_orders()
+    lost, worth = _slippage(o)
+    rows = await session.execute(
+        select(o.c.strategy_id, o.c.contract_id, lost, worth)
+        .where(o.c.strategy_id.is_not(None), o.c.account_id.is_(None), o.c.slip_price > 0)
+        .group_by(o.c.strategy_id, o.c.contract_id)
+        .order_by(o.c.contract_id)
+    )
+    found: dict[uuid.UUID, list[tuple[str, float, float]]] = defaultdict(list)
+    for strategy_id, contract_id, lost_here, worth_here in rows:
+        if worth_here:
+            found[strategy_id].append((contract_id, lost_here, worth_here))
+    return [
+        StrategySlippageSchema(
+            strategy_id=strategy_id,
+            slippage_pct=_pct(sum(x[1] for x in legs), sum(x[2] for x in legs)) or 0.0,
+            legs=[LegSlippageSchema(contract_id=c, slippage_pct=_pct(a, b) or 0.0) for c, a, b in legs],
+        )
+        for strategy_id, legs in found.items()
+    ]
+
+
 async def _totals(session: AsyncSession, o: Any, where: list[ColumnElement[bool]]) -> list[OrderTotalsSchema]:
     """Real, paper and practice money are never added together."""
     worth = o.c.filled * o.c.price
+    lost, measured = _slippage(o)
     rows = await session.execute(
         select(
             o.c.mode,
@@ -232,18 +287,23 @@ async def _totals(session: AsyncSession, o: Any, where: list[ColumnElement[bool]
             func.sum(case((and_(o.c.status.in_(_REFUSED), o.c.filled == 0), 1), else_=0)),
             func.sum(case((o.c.side == "BUY", worth), else_=0)),
             func.sum(case((o.c.side == "SELL", worth), else_=0)),
+            lost,
+            measured,
         )
         .where(*where)
         .group_by(o.c.mode)
     )
     found = {kind: OrderTotalsSchema(money=kind) for kind in _MODES}  # type: ignore[arg-type]
-    for mode, orders, filled, refused, bought, sold in rows:
+    slips: dict[str, tuple[float, float]] = defaultdict(lambda: (0.0, 0.0))
+    for mode, orders, filled, refused, bought, sold, lost_here, measured_here in rows:
         t = found[_KIND.get(mode, "practice")]
         t.orders += orders
         t.filled += filled or 0
         t.not_filled += refused or 0
         t.bought += Decimal(str(bought or 0)).quantize(Decimal("0.01"))
         t.sold += Decimal(str(sold or 0)).quantize(Decimal("0.01"))
+        slips[t.money] = (slips[t.money][0] + (lost_here or 0), slips[t.money][1] + (measured_here or 0))
+        t.slippage_pct = _pct(*slips[t.money])
     return [t for t in found.values() if t.orders]
 
 
@@ -251,17 +311,24 @@ async def _groups(session: AsyncSession, o: Any, want: _Filter, known: _Known) -
     """What the strategy list offers: everything with an order in the other filters."""
     where = _conditions(o, _Filter(want.since, want.until, want.money, None, want.open_only), known)
     rows = await session.execute(
-        select(o.c.origin, o.c.strategy_id, o.c.batch, func.count()).where(*where).group_by(o.c.origin, o.c.strategy_id, o.c.batch)
+        select(o.c.origin, o.c.strategy_id, o.c.batch, func.count(), *_slippage(o))
+        .where(*where)
+        .group_by(o.c.origin, o.c.strategy_id, o.c.batch)
     )
     count: dict[str, int] = defaultdict(int)
-    for origin, strategy_id, batch, orders in rows:
-        count[_group_of(origin, strategy_id, batch, known)] += orders
+    slips: dict[str, tuple[float, float]] = defaultdict(lambda: (0.0, 0.0))
+    for origin, strategy_id, batch, orders, lost, worth in rows:
+        gid = _group_of(origin, strategy_id, batch, known)
+        count[gid] += orders
+        slips[gid] = (slips[gid][0] + (lost or 0), slips[gid][1] + (worth or 0))
     groups = []
     for gid, orders in count.items():
         if gid in _NAMES:
-            groups.append(OrderGroupSchema(id=gid, name=_NAMES[gid], orders=orders))
+            groups.append(OrderGroupSchema(id=gid, name=_NAMES[gid], orders=orders, slippage_pct=_pct(*slips[gid])))
         elif s := known.strategies.get(uuid.UUID(gid)):
-            groups.append(OrderGroupSchema(id=gid, name=s.name, open=s.open, earned=s.earned, orders=orders))
+            groups.append(OrderGroupSchema(
+                id=gid, name=s.name, open=s.open, earned=s.earned, orders=orders, slippage_pct=_pct(*slips[gid])
+            ))
     return sorted(groups, key=lambda g: (g.id in _NAMES, not g.open, g.name.lower()))
 
 
@@ -362,6 +429,9 @@ async def order_history(
                 broker_order_id=r.broker_order_id,
                 problem=r.problem,
                 account_name=names.get(r.account_id, "Removed account") if r.account_id else None,
+                slippage_pct=slip_pct(
+                    {"slip": {name: getattr(r, f"slip_{name}") for name in _SLIP}}, r.side, r.price if r.filled else None
+                ),
             )
         )
     totals = await _totals(session, o, where)

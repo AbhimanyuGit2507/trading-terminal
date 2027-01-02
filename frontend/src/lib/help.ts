@@ -66,13 +66,6 @@ export const PAGE_HELP: Record<NavMode, PageHelp> = {
     "Open one in the Builder to trade it, put it on the buttons of the Intraday page, or test it on past prices.",
     "Opening one never places an order.",
   ], ["Leg", "Hedge", "ATM", "Breakevens"]),
-  orders: page("Every order in one list: real, paper and practice, and what it did to its strategy.", [
-    "Choose today, this week, this month, or your own dates.",
-    "Tick “Open strategies only” to see just the orders of what is still running, or choose one strategy.",
-    "Orders you sent together stand together. The label says whether they opened, adjusted or closed the strategy.",
-    "Dhan account shows the positions and orders at Dhan right now. There you can cancel a waiting order or change its price.",
-    "Trades made in the Dhan app itself show up after the Journal has fetched them.",
-  ], ["Leg", "Sq Off"]),
   builder: page("Build a strategy from options, see what it can win or lose, then place it.", [
     "Press B (buy) or S (sell) beside a strike, or choose a ready-made one under Presets.",
     "Look at the payoff chart: Max Profit, Max Loss and the breakevens.",
@@ -85,11 +78,15 @@ export const PAGE_HELP: Record<NavMode, PageHelp> = {
     "Build a trade as in the Builder. It is filled at the price of that minute.",
     "Move the time forward with the step buttons or AutoPlay and watch the result.",
   ], ["ATM", "LTP", "OI", "IV", "MTM", "POP", "DTE", "Sq Off"]),
-  portfolio: page("All your saved strategies, open and closed, with their profit or loss now.", [
-    "Choose Real, Paper or All money at the top.",
-    "Open a strategy to see each option in it.",
-    "Load one into the Builder to change it, or square it off here.",
-  ], ["MTM", "Δ Delta", "θ Theta", "Γ Gamma", "ν Vega"]),
+  portfolio: page("All your saved strategies with their profit or loss now, and every order you gave.", [
+    "Strategies and Orders, at the top, show the same trades by strategy or by time.",
+    "Open a strategy to see each option in it. Click SL or Target to set a level for one option or for all of it. The level of the whole strategy comes first.",
+    "Manual only shows that a level is reached. Assisted rings on every page and closes with one click. Automatic closes at the market price without asking.",
+    "Automatic orders with real money must also be allowed in Admin. The levels are watched by the app, not by Dhan: while the server is off, nothing is watched.",
+    "Real trades show whether Dhan holds the same quantity. A mismatch is only shown, never corrected.",
+    "Slippage is how much worse an order was done than the price when you gave it.",
+    "In Orders, “Dhan account now” shows the positions and orders at Dhan. There you can cancel a waiting order or change its price.",
+  ], ["Leg", "Sq Off", "MTM", "Δ Delta", "θ Theta", "Γ Gamma", "ν Vega"]),
   option_chain: page("All strikes of one expiry with prices, open interest and IV, calls on the left and puts on the right.", [
     "Choose the index or stock and then the expiry.",
     "The highlighted row is the ATM strike.",

@@ -3556,6 +3556,7 @@
           "strategies"
         ],
         "summary": "Update Strategy",
+        "description": "The answer can hold fewer open legs than were sent: what the app closed meanwhile stays closed.",
         "operationId": "update_strategy_api_v1_strategies__strategy_id__put",
         "parameters": [
           {
@@ -3623,6 +3624,296 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/guards": {
+      "get": {
+        "tags": [
+          "guards"
+        ],
+        "summary": "Get Guards",
+        "operationId": "get_guards_api_v1_guards_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardsStateSchema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/guards/automatic-real": {
+      "get": {
+        "tags": [
+          "guards"
+        ],
+        "summary": "Get Automatic Real",
+        "operationId": "get_automatic_real_api_v1_guards_automatic_real_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomaticRealSchema"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "guards"
+        ],
+        "summary": "Put Automatic Real",
+        "description": "Whether the app may close trades with real money by itself.",
+        "operationId": "put_automatic_real_api_v1_guards_automatic_real_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomaticRealSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomaticRealSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/guards/slippage": {
+      "get": {
+        "tags": [
+          "guards"
+        ],
+        "summary": "Get Slippage",
+        "description": "Of every saved strategy whose orders have it.",
+        "operationId": "get_slippage_api_v1_guards_slippage_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StrategySlippageSchema"
+                  },
+                  "type": "array",
+                  "title": "Response Get Slippage Api V1 Guards Slippage Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/guards/dhan-sync": {
+      "get": {
+        "tags": [
+          "guards"
+        ],
+        "summary": "Get Dhan State",
+        "description": "Every real position and order of today, compared with Dhan. Sends nothing.",
+        "operationId": "get_dhan_state_api_v1_guards_dhan_sync_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DhanSyncSchema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/guards/{strategy_id}": {
+      "put": {
+        "tags": [
+          "guards"
+        ],
+        "summary": "Put Guard",
+        "operationId": "put_guard_api_v1_guards__strategy_id__put",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Strategy Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardsStateSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/guards/{strategy_id}/exit": {
+      "post": {
+        "tags": [
+          "guards"
+        ],
+        "summary": "Post Guard Exit",
+        "description": "The \"Exit now\" button: closes what belongs to this level, and nothing else.",
+        "operationId": "post_guard_exit_api_v1_guards__strategy_id__exit_post",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Strategy Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardAnswer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardsStateSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/guards/{strategy_id}/keep": {
+      "post": {
+        "tags": [
+          "guards"
+        ],
+        "summary": "Post Guard Keep",
+        "operationId": "post_guard_keep_api_v1_guards__strategy_id__keep_post",
+        "parameters": [
+          {
+            "name": "strategy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Strategy Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardAnswer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardsStateSchema"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -5235,6 +5526,19 @@
           "authenticated"
         ],
         "title": "AuthVerifyResponse"
+      },
+      "AutomaticRealSchema": {
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "title": "On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "title": "AutomaticRealSchema"
       },
       "AvailableDatesResponse": {
         "properties": {
@@ -6865,6 +7169,18 @@
               }
             ],
             "title": "Placed Mode"
+          },
+          "exit_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Key"
           }
         },
         "type": "object",
@@ -7910,6 +8226,58 @@
         ],
         "title": "DhanStatusResponse"
       },
+      "DhanSyncSchema": {
+        "properties": {
+          "connected": {
+            "type": "boolean",
+            "title": "Connected"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "contracts": {
+            "items": {
+              "$ref": "#/components/schemas/SyncContractSchema"
+            },
+            "type": "array",
+            "title": "Contracts"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/SyncOrderSchema"
+            },
+            "type": "array",
+            "title": "Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connected",
+          "contracts",
+          "orders"
+        ],
+        "title": "DhanSyncSchema"
+      },
       "DhanTokenSaveRequest": {
         "properties": {
           "client_id": {
@@ -8473,6 +8841,281 @@
           "available_balance"
         ],
         "title": "FundLimitResponse"
+      },
+      "GuardAlertSchema": {
+        "properties": {
+          "level": {
+            "type": "string",
+            "title": "Level"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "stop",
+              "target"
+            ],
+            "title": "Kind"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "RINGING",
+              "KEPT",
+              "REACHED",
+              "EXITING"
+            ],
+            "title": "State"
+          },
+          "leg_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leg Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "level",
+          "kind",
+          "state",
+          "name",
+          "text",
+          "at"
+        ],
+        "title": "GuardAlertSchema"
+      },
+      "GuardAnswer": {
+        "properties": {
+          "level": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Level"
+          }
+        },
+        "type": "object",
+        "required": [
+          "level"
+        ],
+        "title": "GuardAnswer"
+      },
+      "GuardLegSchema": {
+        "properties": {
+          "leg_id": {
+            "type": "string",
+            "title": "Leg Id"
+          },
+          "contract_id": {
+            "type": "string",
+            "title": "Contract Id"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side"
+          },
+          "lots": {
+            "type": "integer",
+            "title": "Lots"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "at_dhan": {
+            "type": "boolean",
+            "title": "At Dhan",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "leg_id",
+          "contract_id",
+          "side",
+          "lots"
+        ],
+        "title": "GuardLegSchema"
+      },
+      "GuardLevel": {
+        "properties": {
+          "value": {
+            "type": "number",
+            "maximum": 1000000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Value"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "INR",
+              "PCT"
+            ],
+            "title": "Unit",
+            "default": "INR"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "title": "GuardLevel",
+        "description": "A loss or a profit of the whole strategy, always written as a positive number."
+      },
+      "GuardLevelSchema": {
+        "properties": {
+          "value": {
+            "type": "number",
+            "maximum": 1000000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Value"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "INR",
+              "PCT"
+            ],
+            "title": "Unit",
+            "default": "INR"
+          },
+          "rupees": {
+            "type": "number",
+            "title": "Rupees"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "rupees"
+        ],
+        "title": "GuardLevelSchema"
+      },
+      "GuardUpdate": {
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "MANUAL",
+                  "ASSISTED",
+                  "AUTOMATIC"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GuardLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GuardLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "legs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LegLevels"
+            },
+            "type": "object",
+            "maxProperties": 100,
+            "title": "Legs"
+          }
+        },
+        "type": "object",
+        "title": "GuardUpdate",
+        "description": "Only what is sent is changed. An empty value takes the level away."
+      },
+      "GuardsStateSchema": {
+        "properties": {
+          "automatic_real": {
+            "type": "boolean",
+            "title": "Automatic Real"
+          },
+          "guards": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyGuardSchema"
+            },
+            "type": "array",
+            "title": "Guards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "automatic_real",
+          "guards"
+        ],
+        "title": "GuardsStateSchema"
       },
       "HTTPValidationError": {
         "properties": {
@@ -10707,6 +11350,39 @@
         ],
         "title": "KillSwitchUnlockRequest"
       },
+      "LegLevels": {
+        "properties": {
+          "stop": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "type": "object",
+        "title": "LegLevels",
+        "description": "Prices of one option."
+      },
       "LegQuoteSchema": {
         "properties": {
           "contract_id": {
@@ -10803,6 +11479,24 @@
         ],
         "title": "LegQuoteSchema",
         "description": "Live/simulated quote for any active leg contract (supports multi-expiry activeLegQuotes)."
+      },
+      "LegSlippageSchema": {
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "title": "Contract Id"
+          },
+          "slippage_pct": {
+            "type": "number",
+            "title": "Slippage Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contract_id",
+          "slippage_pct"
+        ],
+        "title": "LegSlippageSchema"
       },
       "MarginBreakdownSchema": {
         "properties": {
@@ -11780,6 +12474,17 @@
           "orders": {
             "type": "integer",
             "title": "Orders"
+          },
+          "slippage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slippage Pct"
           }
         },
         "type": "object",
@@ -12144,6 +12849,17 @@
               }
             ],
             "title": "Account Name"
+          },
+          "slippage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slippage Pct"
           }
         },
         "type": "object",
@@ -12199,6 +12915,17 @@
             "type": "string",
             "title": "Sold",
             "default": "0"
+          },
+          "slippage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slippage Pct"
           }
         },
         "type": "object",
@@ -14577,6 +15304,108 @@
         ],
         "title": "StrategyCreateRequest"
       },
+      "StrategyGuardSchema": {
+        "properties": {
+          "strategy_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Strategy Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "real": {
+            "type": "boolean",
+            "title": "Real"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "ASSISTED",
+              "AUTOMATIC"
+            ],
+            "title": "Mode"
+          },
+          "asks_first": {
+            "type": "boolean",
+            "title": "Asks First"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GuardLevelSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GuardLevelSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/GuardLegSchema"
+            },
+            "type": "array",
+            "title": "Legs"
+          },
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/GuardAlertSchema"
+            },
+            "type": "array",
+            "title": "Alerts"
+          },
+          "blind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blind"
+          },
+          "exits": {
+            "type": "integer",
+            "title": "Exits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategy_id",
+          "name",
+          "real",
+          "mode",
+          "asks_first",
+          "legs",
+          "alerts",
+          "exits"
+        ],
+        "title": "StrategyGuardSchema"
+      },
       "StrategyLegSchema": {
         "properties": {
           "leg_id": {
@@ -15112,6 +15941,33 @@
         "type": "object",
         "title": "StrategyRuleUpdate"
       },
+      "StrategySlippageSchema": {
+        "properties": {
+          "strategy_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Strategy Id"
+          },
+          "slippage_pct": {
+            "type": "number",
+            "title": "Slippage Pct"
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/LegSlippageSchema"
+            },
+            "type": "array",
+            "title": "Legs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategy_id",
+          "slippage_pct",
+          "legs"
+        ],
+        "title": "StrategySlippageSchema"
+      },
       "StrategyUpdateRequest": {
         "properties": {
           "name": {
@@ -15224,6 +16080,153 @@
         },
         "type": "object",
         "title": "StrategyUpdateRequest"
+      },
+      "SyncContractSchema": {
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "title": "Contract Id"
+          },
+          "app_quantity": {
+            "type": "integer",
+            "title": "App Quantity"
+          },
+          "dhan_quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dhan Quantity"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "SENDING",
+              "WAITING",
+              "FILLED",
+              "IN_SYNC",
+              "FAILED",
+              "MISMATCH",
+              "UNKNOWN"
+            ],
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "contract_id",
+          "app_quantity",
+          "status"
+        ],
+        "title": "SyncContractSchema",
+        "description": "One contract: Dhan gives a single quantity for it, so it is compared with everything the app holds."
+      },
+      "SyncOrderSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "press": {
+            "type": "string",
+            "title": "Press"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "leg_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leg Id"
+          },
+          "contract_id": {
+            "type": "string",
+            "title": "Contract Id"
+          },
+          "side": {
+            "type": "string",
+            "title": "Side"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "filled": {
+            "type": "integer",
+            "title": "Filled"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "SENDING",
+              "WAITING",
+              "FILLED",
+              "IN_SYNC",
+              "FAILED",
+              "MISMATCH",
+              "UNKNOWN"
+            ],
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": ""
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "press",
+          "contract_id",
+          "side",
+          "quantity",
+          "filled",
+          "status",
+          "at"
+        ],
+        "title": "SyncOrderSchema",
+        "description": "One real order of today in the main account. An order sent in parts is one."
       },
       "TelegramTokenRequest": {
         "properties": {

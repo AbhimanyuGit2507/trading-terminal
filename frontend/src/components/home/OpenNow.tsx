@@ -6,11 +6,10 @@ import { getDhanPositions } from "@/lib/api/client";
 import type { BrokerPositionRecord } from "@/lib/api/types";
 import { getIstDateStr } from "@/lib/format";
 import { exitsText, isOpenTrade, statusText } from "@/lib/intraday";
-import { goTo } from "@/lib/navigation";
+import { goTo, showPortfolio } from "@/lib/navigation";
 import { sharesAhead } from "@/lib/stocks";
 import { useIntradayStore } from "@/stores/intradayStore";
 import { useMarketStore } from "@/stores/marketStore";
-import { useUiStore } from "@/stores/uiStore";
 
 const REFRESH_MS = 10_000;
 
@@ -18,7 +17,6 @@ const REFRESH_MS = 10_000;
 export function OpenNow() {
   const ready = useMarketStore((s) => Boolean(s.dhanStatus?.trading_ready));
   const { data, load } = useIntradayStore();
-  const setOrdersView = useUiStore((s) => s.setOrdersView);
   const [positions, setPositions] = useState<BrokerPositionRecord[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -79,10 +77,7 @@ export function OpenNow() {
           )}
           <Problem text={ready ? problem : null} />
           {ready && (
-            <button type="button" className={`${QUIET_BUTTON} mt-2`} onClick={() => {
-                setOrdersView({ tab: "dhan" });
-                void goTo("orders");
-              }}>
+            <button type="button" className={`${QUIET_BUTTON} mt-2`} onClick={() => void showPortfolio("orders", { tab: "dhan" })}>
               Orders and positions
             </button>
           )}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, ClassVar
 
 from sqlalchemy import (
     JSON,
@@ -409,7 +409,7 @@ class StrategyRuleModel(Base):
         DateTime(timezone=True), nullable=False, default=utc_now
     )
 
-    __mapper_args__ = {"version_id_col": version}  # noqa: RUF012 - read once by SQLAlchemy
+    __mapper_args__: ClassVar[dict[str, Any]] = {"version_id_col": version}
 
 
 class StrategyRuleTradeModel(Base):
@@ -509,3 +509,30 @@ class PriceAlertModel(Base):
     )
     last_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class StrategyGuardModel(Base):
+    """Stop losses, targets and the mode of one saved strategy, watched on the server."""
+
+    __tablename__ = "strategy_guards"
+
+    strategy_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("strategies.id", ondelete="CASCADE"), primary_key=True
+    )
+    mode: Mapped[str] = mapped_column(String(12), nullable=False, default="ASSISTED")
+    stop_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    stop_unit: Mapped[str] = mapped_column(String(4), nullable=False, default="INR")
+    target_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_unit: Mapped[str] = mapped_column(String(4), nullable=False, default="INR")
+    margin: Mapped[float | None] = mapped_column(Float, nullable=True)  # when a level in % was set
+    legs_json: Mapped[dict] = mapped_column(JSON_VARIANT, nullable=False, default=dict)
+    alerts_json: Mapped[dict] = mapped_column(JSON_VARIANT, nullable=False, default=dict)
+    exits_json: Mapped[list[dict]] = mapped_column(JSON_VARIANT, nullable=False, default=list)
+    exits_done: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Goes up with every change. Two copies of the server can't both act on the same state.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+    __mapper_args__: ClassVar[dict[str, Any]] = {"version_id_col": version}

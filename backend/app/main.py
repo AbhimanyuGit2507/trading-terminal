@@ -29,6 +29,7 @@ from app.api.deps import (
     get_risk_guard,
     get_scrip_master,
     get_stock_data,
+    get_strategy_guards,
     get_strategy_runner,
     get_token_manager,
     get_watcher,
@@ -42,6 +43,7 @@ from app.api.v1 import (
     broker,
     charts,
     dhan_login,
+    guards,
     intraday,
     journal,
     market,
@@ -259,6 +261,19 @@ async def _timed_exit_loop() -> None:
             logger.error("Timed exits failed: %s", redact_secrets(str(exc)))
 
 
+async def _guard_loop() -> None:
+    """Stop losses and targets of saved strategies, in the mode the user chose for each."""
+    watch = get_strategy_guards()
+    while True:
+        await watch.pause()
+        try:
+            await watch.look_round()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - this loop must keep running
+            logger.error("Strategy levels could not be checked: %s", redact_secrets(str(exc)))
+
+
 async def _nse_daily_prices_loop() -> None:
     """Keep NSE's daily closing prices current, once the user has downloaded them."""
     history = get_eod_history()
@@ -360,6 +375,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             asyncio.create_task(_paper_trading_loop()),
             asyncio.create_task(_strategy_loop()),
             asyncio.create_task(_timed_exit_loop()),
+            asyncio.create_task(_guard_loop()),
             asyncio.create_task(get_notifier().run()),
             asyncio.create_task(_watch_loop()),
             asyncio.create_task(stay_connected_loop(get_token_manager(), get_account_hub(), get_notifier())),
@@ -600,6 +616,7 @@ app.include_router(intraday.router, prefix=settings.api_v1_prefix)
 app.include_router(accounts.router, prefix=settings.api_v1_prefix)
 app.include_router(dhan_login.router, prefix=settings.api_v1_prefix)
 app.include_router(strategies.router, prefix=settings.api_v1_prefix)
+app.include_router(guards.router, prefix=settings.api_v1_prefix)
 app.include_router(simulator.router, prefix=settings.api_v1_prefix)
 app.include_router(broker.router, prefix=settings.api_v1_prefix)
 app.include_router(risk.router, prefix=settings.api_v1_prefix)

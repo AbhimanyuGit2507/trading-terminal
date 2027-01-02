@@ -219,6 +219,7 @@ class ClosedLegRecordSchema(BaseModel):
     closed_at: datetime
     entry_time: datetime | None = None
     placed_mode: TradingMode | None = None  # where it was traded; empty on older records
+    exit_key: UUID | None = None  # the order that closed it; empty on older records
 
 
 class WhatIfParamsSchema(BaseModel):
@@ -413,6 +414,7 @@ class OrderLineSchema(BaseModel):
     broker_order_id: str | None = None
     problem: str | None = None
     account_name: str | None = None  # empty for the main account
+    slippage_pct: float | None = None  # above 0: lost; empty where it was not recorded
 
 
 class OrderTotalsSchema(BaseModel):
@@ -422,6 +424,7 @@ class OrderTotalsSchema(BaseModel):
     not_filled: int = 0  # refused, cancelled or expired
     bought: Decimal = Decimal(0)  # rupees
     sold: Decimal = Decimal(0)
+    slippage_pct: float | None = None
 
 
 class OrderGroupSchema(BaseModel):
@@ -430,6 +433,7 @@ class OrderGroupSchema(BaseModel):
     open: bool = False
     earned: Decimal | None = None  # from what was closed, for a saved strategy
     orders: int
+    slippage_pct: float | None = None
 
 
 class OrderHistoryResponse(BaseModel):

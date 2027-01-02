@@ -27,6 +27,7 @@ import type {
 import {
   type Book,
   type BookChange,
+  absorbExits,
   applyResult,
   bookPnl,
   legLabel,
@@ -291,6 +292,31 @@ function changeBook(key: string, fn: (book: Book) => Book): "builder" | "simulat
   return null;
 }
 
+/** A stored copy may know of an exit that the server made by itself. Take it over where it is open. */
+export function absorbSaved(saved: StrategyResponse): void {
+  for (const mode of ["builder", "simulator"] as const) {
+    const s = useStrategyStore.getState();
+    const ws = currentWorkspaces()[mode];
+    if (ws.strategyId !== saved.id) continue;
+    const change = absorbExits(ws, saved);
+    if (!change.changed) continue;
+    if (mode !== s.workspaceMode) {
+      useStrategyStore.setState({ workspacesByMode: { ...s.workspacesByMode, [mode]: { ...ws, ...change.book } } });
+      continue;
+    }
+    useStrategyStore.setState(change.book);
+    if (change.filledLots > 0) {
+      s.setLastExecutionNotice(`The app closed ${change.filledLots} lot(s) of this strategy at its stop loss or target.`, "info");
+    }
+  }
+}
+
+/** After the server closed something: bring an open copy of that strategy in line. */
+export async function followExits(strategyId: string): Promise<void> {
+  if (!Object.values(currentWorkspaces()).some((ws) => ws.strategyId === strategyId)) return;
+  absorbSaved(await getStrategy(strategyId));
+}
+
 const unstored = new Set<"builder" | "simulator">();
 
 /** Keep the stored copy in step with executed trades. Real Dhan trades are always stored. */
@@ -303,7 +329,7 @@ async function storeBook(mode: "builder" | "simulator"): Promise<void> {
   try {
     if (ws.strategyId) {
       try {
-        await updateStrategy(ws.strategyId, payload);
+        absorbSaved(await updateStrategy(ws.strategyId, payload));
         return;
       } catch (err) {
         // Deleted elsewhere: store it again as a new one instead of losing the trade.

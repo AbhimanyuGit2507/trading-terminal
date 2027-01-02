@@ -1,6 +1,8 @@
 import type { MarketScheduleResponse } from "@/lib/api/types";
+import { needsWatching } from "@/lib/guards";
 import { isWaiting } from "@/lib/intradayLevels";
 import { useBackendStore } from "@/stores/backendStore";
+import { useGuardStore } from "@/stores/guardStore";
 import { useIntradayStore } from "@/stores/intradayStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
@@ -52,6 +54,7 @@ export function isSessionTime(now: Date, schedule: Pick<MarketScheduleResponse, 
 
 function holdsOrders(): boolean {
   if (useIntradayStore.getState().data?.levels.some(isWaiting)) return true;
+  if (needsWatching(useGuardStore.getState().state)) return true;
   const s = useStrategyStore.getState();
   const legs = s.workspaceMode === "builder" ? s.legs : s.workspacesByMode.builder.legs;
   return legs.some((l) => Boolean(l.pending_action) || (Boolean(l.placed_mode) && l.status === "OPEN"));

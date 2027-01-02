@@ -15,21 +15,28 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import { OrdersPanel } from "@/components/orders/OrdersPanel";
+import { StrategyLevels } from "@/components/portfolio/GuardControls";
 import { IntradayToo } from "@/components/portfolio/IntradayToo";
+import { OpenLegs, contractLabel } from "@/components/portfolio/OpenLegs";
+import { Slippage } from "@/components/ui/Slippage";
+import { SyncTag } from "@/components/ui/SyncTag";
+import { Choice } from "@/components/ui/panel";
 import {
   createStrategy,
   deleteStrategy,
   getBatchQuotes,
   listStrategies,
 } from "@/lib/api/client";
-import { goTo } from "@/lib/navigation";
+import { goTo, showPortfolio } from "@/lib/navigation";
 import type {
   MarketSymbol,
   LegQuote,
   StrategyResponse,
 } from "@/lib/api/types";
+import { contractSync, worstSync } from "@/lib/dhanSync";
 import { formatIstDateTime, formatSignedInr, pnlColor } from "@/lib/format";
-import { asPlan, getEffectiveLegs, holdsDhanWork } from "@/lib/orders/book";
+import { asPlan, getEffectiveLegs, holdsDhanWork, isRealMoney } from "@/lib/orders/book";
 import { squareOffSaved } from "@/lib/orders/portfolioExit";
 import {
   evaluateStrategyPortfolio,
@@ -37,13 +44,16 @@ import {
   moneyKind,
   summarizePortfolio,
 } from "@/lib/portfolio/portfolioCalc";
-import { NO_PRICE, showWith } from "@/lib/prices";
+import { NO_PRICE } from "@/lib/prices";
 import { inUse } from "@/lib/rest";
 import { isIndex } from "@/lib/stocks";
+import { useBackendStore } from "@/stores/backendStore";
+import { useGuardStore } from "@/stores/guardStore";
 import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { useSimulatorStore } from "@/stores/simulatorStore";
 import { useStrategyStore } from "@/stores/strategyStore";
+import { useDhanSync } from "@/stores/syncStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const KINDS: Array<{ kind: MoneyKind; label: string }> = [
@@ -61,19 +71,31 @@ const SYMBOL_FILTERS = [
   "STOCKS",
 ] as const;
 
-function formatContractLabel(
-  optionType: "CE" | "PE" | "FUT",
-  strike: number | null | undefined,
-  expiry: string
-): string {
-  const expShort = expiry.slice(5);
-  if (optionType === "FUT" || strike == null) {
-    return `${expShort} FUT`;
-  }
-  return `${strike} ${optionType} (${expShort})`;
+/** Saved strategies, or all orders by time. */
+export function PortfolioPanel() {
+  const view = useUiStore((s) => s.portfolioView);
+  const ready = useBackendStore((s) => s.phase === "ready");
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-[#0b0f17] text-slate-100">
+      <div className="flex shrink-0 items-center gap-3 border-b border-slate-800 bg-[#0e1523] px-4 py-2">
+        <h1 className="text-sm font-bold text-white">Portfolio</h1>
+        <Choice
+          label="Show"
+          options={[{ value: "strategies", label: "Strategies" }, { value: "orders", label: "Orders" }] as const}
+          value={view}
+          onChange={(next) => void showPortfolio(next)}
+        />
+      </div>
+      {view === "orders" ? (
+        <div className="terminal-scroll min-h-0 flex-1 overflow-auto p-2">{ready && <OrdersPanel />}</div>
+      ) : (
+        <StrategyList />
+      )}
+    </div>
+  );
 }
 
-export function PortfolioPanel() {
+function StrategyList() {
   const activeLegQuotes = useMarketStore((s) => s.activeLegQuotes);
   const replaceLegQuotes = useMarketStore((s) => s.replaceLegQuotes);
   const currentSymbol = useMarketStore((s) => s.symbol);
@@ -101,6 +123,11 @@ export function PortfolioPanel() {
   const [confirmSquareOffId, setConfirmSquareOffId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const isFetchingQuotesRef = useRef(false);
+
+  const guards = useGuardStore((s) => s.state?.guards);
+  const slippage = useGuardStore((s) => s.slippage);
+  const exitsSeen = useGuardStore((s) => s.exitsSeen);
+  const sync = useDhanSync(strategies.some((s) => s.legs.some((l) => isRealMoney(l.placed_mode))));
 
   const fetchQuotesForStrategies = useCallback(
     async (items: StrategyResponse[]) => {
@@ -169,6 +196,15 @@ export function PortfolioPanel() {
   useEffect(() => {
     void loadPortfolio();
   }, [loadPortfolio]);
+
+  // The server closes strategies by itself, and the status of an order changes there too.
+  useEffect(() => {
+    void useGuardStore.getState().loadSlippage();
+    if (exitsSeen > 0) void listStrategies().then(setStrategies).catch(() => undefined); // the next look brings it
+  }, [exitsSeen]);
+
+  // What is open decides which strategies can have levels.
+  useEffect(() => void useGuardStore.getState().load(), [strategies]);
 
   // Keep live quotes fresh every 3 seconds when viewing Portfolio during active sessions
   useEffect(() => {
@@ -325,6 +361,7 @@ export function PortfolioPanel() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to square off strategy");
     } finally {
+      void useGuardStore.getState().loadSlippage();
       setBusyId(null);
     }
   };
@@ -350,7 +387,7 @@ export function PortfolioPanel() {
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[#0b0f17] text-slate-100">
+    <div className="terminal-scroll flex min-h-0 flex-1 flex-col overflow-auto lg:overflow-hidden">
       {/* Portfolio KPI Summary Header */}
       <div className="shrink-0 border-b border-slate-800 bg-[#0e1523] px-4 py-3">
         <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3">
@@ -360,9 +397,9 @@ export function PortfolioPanel() {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-sm font-bold tracking-tight text-white">
+                <h2 className="text-sm font-bold tracking-tight text-white">
                   Strategy Portfolio
-                </h1>
+                </h2>
                 <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] font-medium text-slate-300">
                   {summary.includedStrategies}/{summary.totalStrategies} selected
                 </span>
@@ -556,7 +593,7 @@ export function PortfolioPanel() {
       </div>
 
       {/* Main Scrollable Strategy List */}
-      <div className="terminal-scroll min-h-0 flex-1 overflow-auto px-4 py-3">
+      <div className="terminal-scroll px-4 py-3 lg:min-h-0 lg:flex-1 lg:overflow-auto">
         <div className="mx-auto max-w-[1680px] space-y-2.5">
           {error && (
             <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-300">
@@ -598,6 +635,11 @@ export function PortfolioPanel() {
             const isExpanded = expandedIds.has(strategy.id);
             const isIncluded = !excludedIds.has(strategy.id);
             const isBusy = busyId === strategy.id;
+            const guard = guards?.find((g) => g.strategy_id === strategy.id && g.legs.length > 0);
+            const slip = slippage[strategy.id];
+            const dhan = worstSync(
+              row.openLegs.filter((l) => isRealMoney(l.leg.placed_mode)).map((l) => contractSync(sync, l.leg.contract_id))
+            );
 
             return (
               <div
@@ -658,6 +700,7 @@ export function PortfolioPanel() {
                         >
                           {KINDS.find((k) => k.kind === moneyKind(strategy))?.label}
                         </span>
+                        {dhan && <SyncTag {...dhan} brief />}
                         {row.isActive ? (
                           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-300">
                             {row.openLegs.length} Open
@@ -718,6 +761,12 @@ export function PortfolioPanel() {
                           className={`text-sm font-bold ${pnlColor(row.totalPnl)}`}
                         >
                           {formatSignedInr(row.totalPnl, 0)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Slippage</div>
+                        <div className="text-xs font-semibold">
+                          <Slippage pct={slip?.slippage_pct} />
                         </div>
                       </div>
                       <div className="hidden sm:block">
@@ -801,91 +850,17 @@ export function PortfolioPanel() {
                   </div>
                 </div>
 
+                {guard && (
+                  <div className="border-t border-slate-800/80 px-3.5 py-2">
+                    <StrategyLevels guard={guard} />
+                  </div>
+                )}
+
                 {/* Expanded Leg-Level Table */}
                 {isExpanded && (
                   <div className="border-t border-slate-800/80 bg-[#090d15] px-3.5 py-2.5">
                     {row.openLegs.length > 0 && (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-[11px] tabular-nums">
-                          <thead>
-                            <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-500">
-                              <th className="py-1.5 pr-2">Side</th>
-                              <th className="py-1.5 pr-2">Lots (Qty)</th>
-                              <th className="py-1.5 pr-2">Contract</th>
-                              <th className="py-1.5 pr-2 text-right">Entry</th>
-                              <th className="py-1.5 pr-2 text-right">LTP</th>
-                              <th className="py-1.5 pr-2 text-right">Chg %</th>
-                              <th className="py-1.5 pr-2 text-right">IV %</th>
-                              <th className="py-1.5 pr-2 text-right">MTM P&amp;L</th>
-                              <th className="py-1.5 pr-2 text-right">Δ</th>
-                              <th className="py-1.5 text-right">θ/day</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-800/50">
-                            {row.openLegs.map((lm) => (
-                              <tr key={lm.leg.leg_id} className="hover:bg-slate-900/40">
-                                <td className="py-1.5 pr-2">
-                                  <span
-                                    className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-bold ${
-                                      lm.leg.side === "BUY"
-                                        ? "bg-emerald-500/15 text-emerald-300"
-                                        : "bg-rose-500/15 text-rose-300"
-                                    }`}
-                                  >
-                                    {lm.leg.side}
-                                  </span>
-                                </td>
-                                <td className="py-1.5 pr-2 text-slate-300">
-                                  {lm.leg.lots}L ({Math.abs(lm.signedQty)})
-                                </td>
-                                <td className="py-1.5 pr-2 font-medium text-slate-100">
-                                  {formatContractLabel(
-                                    lm.leg.option_type,
-                                    lm.leg.strike,
-                                    lm.leg.expiry
-                                  )}
-                                </td>
-                                <td className="py-1.5 pr-2 text-right text-slate-300">
-                                  ₹{lm.leg.entry_price.toFixed(2)}
-                                </td>
-                                <td className="py-1.5 pr-2 text-right font-medium text-white">
-                                  <span title={lm.hasPrice ? undefined : "No price is available right now"}>
-                                    {lm.hasPrice ? `₹${lm.ltp.toFixed(2)}` : NO_PRICE}
-                                  </span>
-                                </td>
-                                <td
-                                  className={`py-1.5 pr-2 text-right ${pnlColor(lm.priceChangePct)}`}
-                                >
-                                  {lm.hasPrice
-                                    ? `${lm.priceChangePct >= 0 ? "+" : ""}${lm.priceChangePct.toFixed(1)}%`
-                                    : NO_PRICE}
-                                </td>
-                                <td className="py-1.5 pr-2 text-right text-slate-400">
-                                  {lm.leg.option_type === "FUT"
-                                    ? "—"
-                                    : lm.ivPct > 0
-                                      ? `${lm.ivPct.toFixed(1)}%`
-                                      : NO_PRICE}
-                                </td>
-                                <td
-                                  className={`py-1.5 pr-2 text-right font-semibold ${pnlColor(lm.unrealizedPnl)}`}
-                                >
-                                  {lm.hasPrice ? formatSignedInr(lm.unrealizedPnl, 0) : NO_PRICE}
-                                </td>
-                                <td className="py-1.5 pr-2 text-right text-slate-300">
-                                  {showWith(lm.ltp, lm.delta, 1)}
-                                </td>
-                                <td
-                                  className={`py-1.5 text-right ${pnlColor(lm.theta)}`}
-                                >
-                                  {lm.hasPrice && lm.theta >= 0 ? "+" : ""}
-                                  {showWith(lm.ltp, lm.theta, 0)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                      <OpenLegs legs={row.openLegs} guard={guard} slippage={slip} sync={sync} />
                     )}
 
                     {strategy.closed_legs.length > 0 && (
@@ -908,7 +883,7 @@ export function PortfolioPanel() {
                                   {cl.side}
                                 </strong>{" "}
                                 {cl.lots_closed}L{" "}
-                                {formatContractLabel(cl.option_type, cl.strike, cl.expiry)}
+                                {contractLabel(cl.option_type, cl.strike, cl.expiry)}
                               </span>
                               <span
                                 className={`font-semibold ${pnlColor(cl.realized_pnl)}`}
