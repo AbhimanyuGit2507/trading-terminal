@@ -509,3 +509,13 @@ class PriceAlertModel(Base):
     )
     last_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SecondCandlesModel(Base):
+    """One minute of 5-second candles of an index or share, built from Dhan's live prices."""
+
+    __tablename__ = "second_candles"
+
+    symbol: Mapped[str] = mapped_column(String(20), primary_key=True)
+    minute: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False, index=True)  # unix seconds
+    bars: Mapped[list[list[float]]] = mapped_column(JSON, nullable=False)  # [second, open, high, low, close]

@@ -19,6 +19,7 @@ from app.services import stock_days
 from app.services.accounts import AccountHub
 from app.services.app_settings import read_setting, write_setting
 from app.services.approvals import Approvals
+from app.services.candles import CandleService
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_login import DhanQrLogins
 from app.services.dhan_scrip_master import DhanScripMaster
@@ -68,6 +69,12 @@ def get_market_provider() -> DhanLiveMarketProvider:
         parquet_provider=get_historical_provider(),
         closing_chain=get_stock_data().closing_chain,
     )
+
+
+@lru_cache
+def get_candles() -> CandleService:
+    provider = get_market_provider()
+    return CandleService(AsyncSessionLocal, provider.seconds, provider.minute_bars)
 
 
 @lru_cache

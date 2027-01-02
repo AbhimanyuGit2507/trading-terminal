@@ -63,6 +63,7 @@ from app.schemas.domain import (
     Symbol,
     WsTickFrameSchema,
 )
+from app.services.candles import Bar, SecondBars, spot_symbol
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_errors import DATA_PLAN_MESSAGE, parse_dhan_error
 from app.services.dhan_scrip_master import BINARY_SEG_CODE_TO_NAME, DhanScripMaster
@@ -92,6 +93,7 @@ _STOCK_CHAIN_SEGMENTS = ("NSE_EQ", "NSE_FNO")
 
 _SCREEN_GONE_AFTER_S = 5.0  # an open screen asks several times a second
 _LAST_CLOSE_KEPT_S = 60.0
+_CHARTS_KEPT = 10
 _LIVE_CHAIN_KEPT_S = 0.45  # working out every strike's Greeks is most of what an open screen costs
 
 
@@ -310,11 +312,13 @@ class DhanLiveMarketProvider:
 
         self.ticks: dict[str, LiveQuoteCacheEntry] = {}
         self.candles: dict[str, MinuteCandle] = {}
+        self.seconds = SecondBars()
         self._subscribed_keys: set[tuple[str, str]] = set()
         self._desired_contracts: set[str] = set()
         # What each open screen looks at, and when it last asked. They must not take the feed from each other.
         self._screens: dict[tuple[str, date, tuple[str, ...]], tuple[float, set[str]]] = {}
         self._pinned: set[str] = set()  # streamed whatever is on screen
+        self._charted: list[str] = []  # the same for the last few live charts, so their candles have no holes
         self._ws: Any = None
         self._ws_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
@@ -508,6 +512,9 @@ class DhanLiveMarketProvider:
         no_volume = pkt.exchange_segment == "IDX_I"
         if pkt.ltp is not None and ltp > 0 and (prev is None or pkt.volume is None or no_volume or vol != prev.volume):
             self._add_to_candle(cid, ltp, now, watched=prev is not None)
+            # The first price after subscribing may be an old one.
+            if prev is not None and (symbol := spot_symbol(cid)) and sched.is_market_open_at(now)[0]:
+                self.seconds.add(symbol, ltp, now)
         self.ticks[cid] = LiveQuoteCacheEntry(
             ltp=ltp,
             bid=bid,
@@ -609,7 +616,7 @@ class DhanLiveMarketProvider:
         now = time.monotonic()
         self._screens[symbol, expiry, tuple(sorted(active_contracts))] = (now, desired)
         self._screens = {k: v for k, v in self._screens.items() if now - v[0] < _SCREEN_GONE_AFTER_S}
-        self._stream(self._pinned.union(*(contracts for _, contracts in self._screens.values())))
+        self._stream(self._pinned.union(self._charted, *(contracts for _, contracts in self._screens.values())))
 
     def keep_streaming(self, contract_ids: set[str]) -> None:
         """Contracts whose price is watched on the server, also when no screen is open."""
@@ -617,6 +624,12 @@ class DhanLiveMarketProvider:
         if pinned != self._pinned:
             self._pinned = pinned
             self._stream(self._desired_contracts | pinned)
+
+    def stream_for_chart(self, symbol: str) -> None:
+        spot = build_spot_contract_id(symbol)
+        if spot not in self._charted:
+            self._charted = [*self._charted[1 - _CHARTS_KEPT :], spot]
+            self._stream(self._desired_contracts | {spot})
 
     def is_streamed(self, contract_ids: list[str]) -> bool:
         """Whether Dhan's feed has sent a price for each of these since they were asked for."""
@@ -634,33 +647,50 @@ class DhanLiveMarketProvider:
         now_mono = time.monotonic()
         if cached and now_mono - cached[0] < 60.0:
             return cached[1]
+        with suppress(httpx.HTTPError, ValueError):
+            opens = (await self._spot_minutes(symbol, today, today)).get("open") or []
+            if isinstance(opens, list) and opens and float(opens[0]) > 0:
+                val = round(float(opens[0]), 2)
+                self._day_open_cache[(symbol, today)] = (now_mono, val)
+                return val
+        return 0.0
+
+    async def _spot_minutes(self, symbol: str, first: date, last: date) -> dict[str, Any]:
+        """Dhan's answer with the 1-minute candles of the index or share, or nothing."""
         headers = self._dhan_headers()
         scrip_id = underlying_scrip_id(symbol)
         if not headers or not scrip_id:
-            return 0.0
+            return {}
+        resp = await self._post_dhan(
+            DHAN_INTRADAY_CHART_URL,
+            headers,
+            {
+                "securityId": str(scrip_id),
+                "exchangeSegment": "IDX_I" if is_index(symbol) else "NSE_EQ",
+                "instrument": "INDEX" if is_index(symbol) else "EQUITY",
+                "interval": "1",
+                "oi": False,
+                "fromDate": f"{first.isoformat()} 09:15:00",
+                "toDate": f"{last.isoformat()} 15:45:00",
+            },
+        )
+        answer = resp.json() if resp.status_code < 400 else {}
+        return answer if isinstance(answer, dict) else {}
+
+    async def minute_bars(self, symbol: str, first: date, last: date) -> list[Bar] | None:
+        """Dhan's 1-minute candles of the index or share, or None when it gave none."""
         try:
-            resp = await self._post_dhan(
-                DHAN_INTRADAY_CHART_URL,
-                headers,
-                {
-                    "securityId": str(scrip_id),
-                    "exchangeSegment": "IDX_I" if is_index(symbol) else "NSE_EQ",
-                    "instrument": "INDEX" if is_index(symbol) else "EQUITY",
-                    "interval": "1",
-                    "oi": False,
-                    "fromDate": f"{today.isoformat()} 09:15:00",
-                    "toDate": f"{today.isoformat()} 15:45:00",
-                },
-            )
-            if resp.status_code < 400:
-                opens = resp.json().get("open") or []
-                if isinstance(opens, list) and opens and float(opens[0]) > 0:
-                    val = round(float(opens[0]), 2)
-                    self._day_open_cache[(symbol, today)] = (now_mono, val)
-                    return val
-        except (httpx.HTTPError, ValueError):
-            pass
-        return 0.0
+            got = await self._spot_minutes(symbol, first, last)
+            columns = [got.get(name) or [] for name in ("timestamp", "open", "high", "low", "close")]
+            bars = {
+                int(float(row[0])): [round(float(p), 2) for p in row[1:]]
+                for row in zip(*columns, strict=False)
+                if all(p is not None and math.isfinite(float(p)) and float(p) > 0 for p in row)
+            }
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            logger.warning("Dhan sent no 1-minute candles for %s (%s)", symbol, type(exc).__name__)
+            return None
+        return [[t, *bars[t]] for t in sorted(bars)] or None
 
     async def _ask_for_chain(
         self, sym: str, scrip_id: int, expiry: date, headers: dict[str, str]
