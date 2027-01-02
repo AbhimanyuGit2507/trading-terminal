@@ -59,7 +59,7 @@ import {
   legsToSquareOff,
 } from "@/lib/orders/book";
 import { NO_PRICE, isPriced, noPriceText, showPrice } from "@/lib/prices";
-import { getEffectiveLegs, paperModeFor, useStrategyStore } from "@/stores/strategyStore";
+import { absorbSaved, getEffectiveLegs, paperModeFor, useStrategyStore } from "@/stores/strategyStore";
 import { useUiStore } from "@/stores/uiStore";
 
 interface LegContextMenuState {
@@ -281,6 +281,7 @@ export function StrategyBuilderPanel() {
         ? await updateStrategy(strategyId, payload)
         : await createStrategy(payload);
       useStrategyStore.setState({ strategyId: saved.id, savedOriginName: saved.name });
+      absorbSaved(saved);
       setSavedStrategies((prev) => [saved, ...prev.filter((s) => s.id !== saved.id)]);
       setLastExecutionNotice(`Saved "${saved.name}" — load anytime from Presets`, "ok");
     } catch (err) {

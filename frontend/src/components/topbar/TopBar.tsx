@@ -35,7 +35,6 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string }> = [
   { key: "backtest", label: "Backtest" },
   { key: "simulator", label: "Simulator" },
   { key: "portfolio", label: "Portfolio" },
-  { key: "orders", label: "Orders" },
   { key: "option_chain", label: "Option Chain" },
   { key: "stocks", label: "Stocks" },
   { key: "charts", label: "Charts" },
@@ -45,7 +44,7 @@ const NAV_ITEMS: Array<{ key: NavMode; label: string }> = [
 ];
 
 /** Pages that choose their own index or stock, or need none. */
-const OWN_INDEX: NavMode[] = ["home", "intraday", "orders", "stocks", "backtest", "automation", "journal", "accounts"];
+const OWN_INDEX: NavMode[] = ["home", "intraday", "stocks", "backtest", "automation", "journal", "accounts"];
 
 const TOOLS = [
   { drawer: "alerts", label: "Alerts", hint: "Alerts", Icon: Bell, tone: "text-amber-300" },

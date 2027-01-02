@@ -9,7 +9,7 @@ import type { IntradayPlan, StrategyResponse, StrategyRule } from "@/lib/api/typ
 import { applyPreset } from "@/lib/applyPreset";
 import { formatIstShort, getIstDateStr } from "@/lib/format";
 import { READY_PLANS, planFromStrategy } from "@/lib/intradayPlan";
-import { goTo } from "@/lib/navigation";
+import { goTo, showPortfolio } from "@/lib/navigation";
 import { dropWarning, holdsDhanWork, isPlan, isRealMoney } from "@/lib/orders/book";
 import { PRESET_LEGS, STRATEGY_PRESETS } from "@/lib/presets";
 import { READY_STRATEGIES, applyReady, describeStrategy } from "@/lib/strategies";
@@ -266,8 +266,7 @@ export function StrategiesPanel() {
               type="button"
               className={QUIET_BUTTON}
               onClick={() => {
-                useUiStore.getState().setOrdersView({ tab: "orders", strategy: s.id });
-                void goTo("orders");
+                void showPortfolio("orders", { tab: "orders", strategy: s.id });
               }}
             >
               <ListOrdered className="h-3.5 w-3.5" />

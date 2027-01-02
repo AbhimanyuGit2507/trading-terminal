@@ -20,7 +20,7 @@ from app.db.models import (
     StrategyModel,
     VirtualOrderModel,
 )
-from app.services.order_history import order_history
+from app.services.order_history import order_history, strategy_slippage
 
 JAN = "2027-01-05"
 CE, PE = f"NSE_FNO:NIFTY:{JAN}:26000:CE", f"NSE_FNO:NIFTY:{JAN}:26000:PE"
@@ -165,3 +165,33 @@ async def test_trades_from_the_dhan_app_are_there_once(db: AsyncSession) -> None
     ]
     assert (await see(db, strategy="dhan")).total == 1
     assert found.totals[0].bought == Decimal("36400.00")
+
+
+def _slip(batch: uuid.UUID, price: float, spot: float | None = 26000, done: float | None = 26000) -> dict[str, Any]:
+    slip = {"price": price, "spot": spot, "spot_done": done, "delta": 0.5}
+    return {"batch_idempotency_key": str(batch), "slip": slip}
+
+
+async def test_slippage_of_orders_strategies_and_options(db: AsyncSession) -> None:
+    sid = await saved(db, "Spread", holds=True)
+    a, b, old = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    cut = order(LiveOrderModel, at(31, 11), CE, "BUY", b, 104, strategy_id=sid, lots=2, total_slices=2,
+                metadata_json=_slip(b, 100, done=None))
+    db.add_all([
+        order(LiveOrderModel, at(31, 10), CE, "BUY", a, 102, strategy_id=sid, metadata_json=_slip(a, 100)),
+        order(LiveOrderModel, at(31, 10), PE, "SELL", a, 101, strategy_id=sid, metadata_json=_slip(a, 100)),
+        order(LiveOrderModel, at(30, 10), PE, "BUY", old, 50, strategy_id=sid),  # from before it was recorded
+        cut,
+    ])
+    await db.flush()
+    db.add(order(LiveOrderModel, at(31, 11), CE, "BUY", b, 104, parent_order_id=cut.id, slice_index=1,
+                 total_slices=2, strategy_id=sid, lots=2, metadata_json=_slip(b, 100, done=26006)))
+    seen = await see(db)
+    # The cut-up order paid 4 more, 3 of them because Nifty moved meanwhile.
+    assert {(x.contract_id[-2:], x.side, x.slippage_pct) for x in seen.orders} == {
+        ("CE", "BUY", 1.0), ("PE", "SELL", -1.0), ("CE", "BUY", 2.0), ("PE", "BUY", None)
+    }
+    assert seen.groups[0].slippage_pct == seen.totals[0].slippage_pct == 0.75  # (2 x 1 + 2 - 1) of 4 lots
+    (of_strategy,) = await strategy_slippage(db)
+    assert of_strategy.slippage_pct == 0.75
+    assert {x.contract_id[-2:]: x.slippage_pct for x in of_strategy.legs} == {"CE": 1.33, "PE": -1.0}

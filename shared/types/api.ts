@@ -1294,11 +1294,146 @@ export interface paths {
         };
         /** Get Strategy */
         get: operations["get_strategy_api_v1_strategies__strategy_id__get"];
-        /** Update Strategy */
+        /**
+         * Update Strategy
+         * @description The answer can hold fewer open legs than were sent: what the app closed meanwhile stays closed.
+         */
         put: operations["update_strategy_api_v1_strategies__strategy_id__put"];
         post?: never;
         /** Delete Strategy */
         delete: operations["delete_strategy_api_v1_strategies__strategy_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Guards */
+        get: operations["get_guards_api_v1_guards_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guards/automatic-real": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Automatic Real */
+        get: operations["get_automatic_real_api_v1_guards_automatic_real_get"];
+        /**
+         * Put Automatic Real
+         * @description Whether the app may close trades with real money by itself.
+         */
+        put: operations["put_automatic_real_api_v1_guards_automatic_real_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guards/slippage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Slippage
+         * @description Of every saved strategy whose orders have it.
+         */
+        get: operations["get_slippage_api_v1_guards_slippage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guards/dhan-sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dhan State
+         * @description Every real position and order of today, compared with Dhan. Sends nothing.
+         */
+        get: operations["get_dhan_state_api_v1_guards_dhan_sync_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guards/{strategy_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Guard */
+        put: operations["put_guard_api_v1_guards__strategy_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guards/{strategy_id}/exit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Guard Exit
+         * @description The "Exit now" button: closes what belongs to this level, and nothing else.
+         */
+        post: operations["post_guard_exit_api_v1_guards__strategy_id__exit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guards/{strategy_id}/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Guard Keep */
+        post: operations["post_guard_keep_api_v1_guards__strategy_id__keep_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1975,6 +2110,11 @@ export interface components {
             /** Authenticated */
             authenticated: boolean;
         };
+        /** AutomaticRealSchema */
+        AutomaticRealSchema: {
+            /** On */
+            on: boolean;
+        };
         /** AvailableDatesResponse */
         AvailableDatesResponse: {
             /** Symbol */
@@ -2610,6 +2750,8 @@ export interface components {
             entry_time?: string | null;
             /** Placed Mode */
             placed_mode?: ("SIMULATOR" | "PAPER" | "PAPER_LIVE" | "SANDBOX" | "DHAN_SANDBOX" | "LIVE" | "DHAN_LIVE") | null;
+            /** Exit Key */
+            exit_key?: string | null;
         };
         /** CompareRequest */
         CompareRequest: {
@@ -2982,6 +3124,19 @@ export interface components {
              */
             data_ready: boolean;
         };
+        /** DhanSyncSchema */
+        DhanSyncSchema: {
+            /** Connected */
+            connected: boolean;
+            /** Problem */
+            problem?: string | null;
+            /** Checked At */
+            checked_at?: string | null;
+            /** Contracts */
+            contracts: components["schemas"]["SyncContractSchema"][];
+            /** Orders */
+            orders: components["schemas"]["SyncOrderSchema"][];
+        };
         /** DhanTokenSaveRequest */
         DhanTokenSaveRequest: {
             /** Client Id */
@@ -3204,6 +3359,115 @@ export interface components {
              * @default dhan_api
              */
             source: string;
+        };
+        /** GuardAlertSchema */
+        GuardAlertSchema: {
+            /** Level */
+            level: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "stop" | "target";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "RINGING" | "KEPT" | "REACHED" | "EXITING";
+            /** Leg Id */
+            leg_id?: string | null;
+            /** Name */
+            name: string;
+            /** Text */
+            text: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Message */
+            message?: string | null;
+        };
+        /** GuardAnswer */
+        GuardAnswer: {
+            /** Level */
+            level: string;
+        };
+        /** GuardLegSchema */
+        GuardLegSchema: {
+            /** Leg Id */
+            leg_id: string;
+            /** Contract Id */
+            contract_id: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Lots */
+            lots: number;
+            /** Stop */
+            stop?: number | null;
+            /** Target */
+            target?: number | null;
+            /**
+             * At Dhan
+             * @default false
+             */
+            at_dhan: boolean;
+        };
+        /**
+         * GuardLevel
+         * @description A loss or a profit of the whole strategy, always written as a positive number.
+         */
+        GuardLevel: {
+            /** Value */
+            value: number;
+            /**
+             * Unit
+             * @default INR
+             * @enum {string}
+             */
+            unit: "INR" | "PCT";
+        };
+        /** GuardLevelSchema */
+        GuardLevelSchema: {
+            /** Value */
+            value: number;
+            /**
+             * Unit
+             * @default INR
+             * @enum {string}
+             */
+            unit: "INR" | "PCT";
+            /** Rupees */
+            rupees: number;
+        };
+        /**
+         * GuardUpdate
+         * @description Only what is sent is changed. An empty value takes the level away.
+         */
+        GuardUpdate: {
+            /** Mode */
+            mode?: ("MANUAL" | "ASSISTED" | "AUTOMATIC") | null;
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+            stop?: components["schemas"]["GuardLevel"] | null;
+            target?: components["schemas"]["GuardLevel"] | null;
+            /** Legs */
+            legs?: {
+                [key: string]: components["schemas"]["LegLevels"];
+            };
+        };
+        /** GuardsStateSchema */
+        GuardsStateSchema: {
+            /** Automatic Real */
+            automatic_real: boolean;
+            /** Guards */
+            guards: components["schemas"]["StrategyGuardSchema"][];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -4086,6 +4350,16 @@ export interface components {
             confirmation_text: string;
         };
         /**
+         * LegLevels
+         * @description Prices of one option.
+         */
+        LegLevels: {
+            /** Stop */
+            stop?: number | null;
+            /** Target */
+            target?: number | null;
+        };
+        /**
          * LegQuoteSchema
          * @description Live/simulated quote for any active leg contract (supports multi-expiry activeLegQuotes).
          */
@@ -4132,6 +4406,13 @@ export interface components {
              * @default false
              */
             is_live: boolean;
+        };
+        /** LegSlippageSchema */
+        LegSlippageSchema: {
+            /** Contract Id */
+            contract_id: string;
+            /** Slippage Pct */
+            slippage_pct: number;
         };
         /** MarginBreakdownSchema */
         MarginBreakdownSchema: {
@@ -4543,6 +4824,8 @@ export interface components {
             earned?: string | null;
             /** Orders */
             orders: number;
+            /** Slippage Pct */
+            slippage_pct?: number | null;
         };
         /** OrderHistoryResponse */
         OrderHistoryResponse: {
@@ -4641,6 +4924,8 @@ export interface components {
             problem?: string | null;
             /** Account Name */
             account_name?: string | null;
+            /** Slippage Pct */
+            slippage_pct?: number | null;
         };
         /** OrderTotalsSchema */
         OrderTotalsSchema: {
@@ -4674,6 +4959,8 @@ export interface components {
              * @default 0
              */
             sold: string;
+            /** Slippage Pct */
+            slippage_pct?: number | null;
         };
         /** PaperCheckDay */
         PaperCheckDay: {
@@ -5523,6 +5810,37 @@ export interface components {
             /** Notes */
             notes?: string | null;
         };
+        /** StrategyGuardSchema */
+        StrategyGuardSchema: {
+            /**
+             * Strategy Id
+             * Format: uuid
+             */
+            strategy_id: string;
+            /** Name */
+            name: string;
+            /** Real */
+            real: boolean;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "MANUAL" | "ASSISTED" | "AUTOMATIC";
+            /** Asks First */
+            asks_first: boolean;
+            stop?: components["schemas"]["GuardLevelSchema"] | null;
+            target?: components["schemas"]["GuardLevelSchema"] | null;
+            /** Margin */
+            margin?: number | null;
+            /** Legs */
+            legs: components["schemas"]["GuardLegSchema"][];
+            /** Alerts */
+            alerts: components["schemas"]["GuardAlertSchema"][];
+            /** Blind */
+            blind?: string | null;
+            /** Exits */
+            exits: number;
+        };
         /** StrategyLegSchema */
         StrategyLegSchema: {
             /** Leg Id */
@@ -5711,6 +6029,18 @@ export interface components {
             /** Paper */
             paper?: boolean | null;
         };
+        /** StrategySlippageSchema */
+        StrategySlippageSchema: {
+            /**
+             * Strategy Id
+             * Format: uuid
+             */
+            strategy_id: string;
+            /** Slippage Pct */
+            slippage_pct: number;
+            /** Legs */
+            legs: components["schemas"]["LegSlippageSchema"][];
+        };
         /** StrategyUpdateRequest */
         StrategyUpdateRequest: {
             /** Name */
@@ -5731,6 +6061,67 @@ export interface components {
             } | null;
             /** Notes */
             notes?: string | null;
+        };
+        /**
+         * SyncContractSchema
+         * @description One contract: Dhan gives a single quantity for it, so it is compared with everything the app holds.
+         */
+        SyncContractSchema: {
+            /** Contract Id */
+            contract_id: string;
+            /** App Quantity */
+            app_quantity: number;
+            /** Dhan Quantity */
+            dhan_quantity?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "SENDING" | "WAITING" | "FILLED" | "IN_SYNC" | "FAILED" | "MISMATCH" | "UNKNOWN";
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+        };
+        /**
+         * SyncOrderSchema
+         * @description One real order of today in the main account. An order sent in parts is one.
+         */
+        SyncOrderSchema: {
+            /** Id */
+            id: string;
+            /** Press */
+            press: string;
+            /** Strategy Id */
+            strategy_id?: string | null;
+            /** Leg Id */
+            leg_id?: string | null;
+            /** Contract Id */
+            contract_id: string;
+            /** Side */
+            side: string;
+            /** Quantity */
+            quantity: number;
+            /** Filled */
+            filled: number;
+            /** Price */
+            price?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "SENDING" | "WAITING" | "FILLED" | "IN_SYNC" | "FAILED" | "MISMATCH" | "UNKNOWN";
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
         };
         /** TelegramTokenRequest */
         TelegramTokenRequest: {
@@ -8502,6 +8893,224 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_guards_api_v1_guards_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardsStateSchema"];
+                };
+            };
+        };
+    };
+    get_automatic_real_api_v1_guards_automatic_real_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomaticRealSchema"];
+                };
+            };
+        };
+    };
+    put_automatic_real_api_v1_guards_automatic_real_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutomaticRealSchema"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomaticRealSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_slippage_api_v1_guards_slippage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategySlippageSchema"][];
+                };
+            };
+        };
+    };
+    get_dhan_state_api_v1_guards_dhan_sync_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DhanSyncSchema"];
+                };
+            };
+        };
+    };
+    put_guard_api_v1_guards__strategy_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardsStateSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_guard_exit_api_v1_guards__strategy_id__exit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardAnswer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardsStateSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_guard_keep_api_v1_guards__strategy_id__keep_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardAnswer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardsStateSchema"];
+                };
             };
             /** @description Validation Error */
             422: {

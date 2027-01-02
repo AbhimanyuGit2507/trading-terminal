@@ -23,8 +23,10 @@ from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_login import DhanQrLogins
 from app.services.dhan_scrip_master import DhanScripMaster
 from app.services.dhan_stock_day import OpenBefore, fetch_closes_before, fetch_from_dhan
+from app.services.dhan_sync import DhanSync
 from app.services.discipline_guard import DisciplineGuard
 from app.services.eod_history import EOD_SYMBOL, EodHistoryService
+from app.services.guards import StrategyGuards
 from app.services.intraday import IntradayDesk
 from app.services.live_strategies import StrategyRunner
 from app.services.notifier import Notifier
@@ -33,6 +35,7 @@ from app.services.parquet_persistence import save_parquet_dir_to_db
 from app.services.risk_guard import RiskGuardService
 from app.services.screener import Screener
 from app.services.stock_days import Contract, StockData
+from app.services.streams import StreamOwners
 from app.services.trade_book import TradeBook
 from app.services.watcher import Watcher
 
@@ -196,16 +199,40 @@ def get_account_hub() -> AccountHub:
 
 
 @lru_cache
+def get_stream_owners() -> StreamOwners:
+    """The feed has one list of contracts to keep streamed. Whoever watches prices takes its own view of it."""
+    return StreamOwners(get_market_provider())
+
+
+@lru_cache
 def get_intraday_desk() -> IntradayDesk:
     return IntradayDesk(
         AsyncSessionLocal,
         get_account_hub(),
         get_execution_provider(),
         get_dhan_broker(),
-        get_market_provider(),
+        get_stream_owners().view("intraday"),
         get_token_manager(),
         tell=lambda kind, message, key: get_notifier().notify(kind, message, key=key),
     )
+
+
+@lru_cache
+def get_strategy_guards() -> StrategyGuards:
+    return StrategyGuards(
+        AsyncSessionLocal,
+        get_account_hub(),
+        get_execution_provider(),
+        get_dhan_broker(),
+        get_stream_owners().view("guards"),
+        get_margin_provider(),
+        tell=lambda kind, message, key: get_notifier().notify(kind, message, key=key),  # type: ignore[arg-type]
+    )
+
+
+@lru_cache
+def get_dhan_sync() -> DhanSync:
+    return DhanSync(AsyncSessionLocal, get_dhan_broker(), get_token_manager(), get_scrip_master())
 
 
 @lru_cache

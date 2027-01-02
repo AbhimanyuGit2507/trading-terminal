@@ -60,6 +60,10 @@ import type {
   OptionChainSnapshot,
   MoneyKind,
   OrderHistory,
+  DhanSync,
+  GuardsState,
+  GuardUpdate,
+  StrategySlippage,
   PaperCheck,
   PaperRule,
   PayoffEvaluateRequest,
@@ -301,6 +305,35 @@ export function getOrderHistory(q: {
   if (q.until) params.set("until", q.until);
   if (q.strategy) params.set("strategy", q.strategy);
   return apiFetch(`/api/v1/orders/history?${params.toString()}`);
+}
+
+export function getGuards(): Promise<GuardsState> {
+  return apiFetch("/api/v1/guards");
+}
+
+export function saveGuard(strategyId: string, req: GuardUpdate): Promise<GuardsState> {
+  return apiFetch(`/api/v1/guards/${strategyId}`, { method: "PUT", body: JSON.stringify(req) });
+}
+
+/** "exit" closes what belongs to the level at once. "keep" silences it until the price was back. */
+export function answerGuard(strategyId: string, level: string, answer: "exit" | "keep"): Promise<GuardsState> {
+  return apiFetch(`/api/v1/guards/${strategyId}/${answer}`, { method: "POST", body: JSON.stringify({ level }) });
+}
+
+export function getSlippage(): Promise<StrategySlippage[]> {
+  return apiFetch("/api/v1/guards/slippage");
+}
+
+export function getDhanSync(): Promise<DhanSync> {
+  return apiFetch("/api/v1/guards/dhan-sync");
+}
+
+export function getAutomaticReal(): Promise<{ on: boolean }> {
+  return apiFetch("/api/v1/guards/automatic-real");
+}
+
+export function saveAutomaticReal(on: boolean): Promise<{ on: boolean }> {
+  return apiFetch("/api/v1/guards/automatic-real", { method: "PUT", body: JSON.stringify({ on }) });
 }
 
 export function listStrategies(): Promise<StrategyResponse[]> {

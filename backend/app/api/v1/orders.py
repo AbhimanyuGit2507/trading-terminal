@@ -11,7 +11,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_account_hub, get_dhan_broker, get_execution_provider, get_notifier
+from app.api.deps import (
+    get_account_hub,
+    get_dhan_broker,
+    get_execution_provider,
+    get_notifier,
+    get_strategy_guards,
+)
 from app.core.bad_input import BAD_INPUT, is_bad_input
 from app.core.contracts import contract_name
 from app.db.models import LiveOrderModel, VirtualOrderModel
@@ -28,6 +34,7 @@ from app.schemas.domain import (
 from app.services.accounts import AccountHub
 from app.services.dhan_auth import DhanAuthError
 from app.services.discipline_guard import DisciplineError
+from app.services.guards import StrategyGuards
 from app.services.notifier import Notifier
 from app.services.order_history import order_history
 from app.services.risk_guard import RiskLimitError
@@ -54,6 +61,7 @@ async def execute_orders(
     broker: ExecutionProvider = Depends(get_execution_provider),
     notifier: Notifier = Depends(get_notifier),
     hub: AccountHub = Depends(get_account_hub),
+    guards: StrategyGuards = Depends(get_strategy_guards),
 ) -> ExecutionResultSchema:
     if req.idempotency_key is not None and req.idempotency_key != x_idempotency_key:
         raise HTTPException(
@@ -61,7 +69,9 @@ async def execute_orders(
             detail="Mismatched idempotency key between X-Idempotency-Key header and request body.",
         )
 
+    claimed = False
     try:
+        claimed = await guards.claim(req, x_idempotency_key)
         result = await hub.execute(session, req, x_idempotency_key, broker)
         _tell_problems(notifier, result)
         return result
@@ -70,6 +80,8 @@ async def execute_orders(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (KillSwitchEngagedError, TradingModeMismatchError, RiskLimitError) as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (DhanBrokerError, DhanAuthError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except IntegrityError as exc:
@@ -78,6 +90,9 @@ async def execute_orders(
         if is_bad_input(exc):
             raise HTTPException(status_code=422, detail=BAD_INPUT) from exc
         raise HTTPException(status_code=503, detail="The order database is not available right now.") from exc
+    finally:
+        if claimed and req.strategy_id is not None:
+            await guards.settle(req.strategy_id, x_idempotency_key)
 
 
 @router.get("/batch/{idempotency_key}", response_model=ExecutionResultSchema)

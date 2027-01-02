@@ -1,16 +1,23 @@
 "use client";
 
-import { RefreshCw } from "lucide-react";
+import { Bell, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { DhanAccount } from "@/components/orders/DhanAccount";
+import { GuardBox } from "@/components/portfolio/GuardControls";
 import { DatePicker } from "@/components/ui/DatePicker";
+import { Slippage } from "@/components/ui/Slippage";
+import { SyncTag } from "@/components/ui/SyncTag";
 import { CARD, Choice, FIELD, Problem, QUIET_BUTTON, errorText, money } from "@/components/ui/panel";
 import { getOrderHistory } from "@/lib/api/client";
-import type { MoneyKind, OrderHistory, OrderLine } from "@/lib/api/types";
+import type { DhanSync, MoneyKind, OrderHistory, OrderLine, StrategyGuard } from "@/lib/api/types";
 import { longDay } from "@/lib/calendar";
+import { orderSync } from "@/lib/dhanSync";
 import { contractName, formatInr, formatIstDateTime, getIstDateStr } from "@/lib/format";
+import { modeName } from "@/lib/guards";
 import { MONEY_NAME, type Period, STEP_NAME, byPress, daysOf, statusText } from "@/lib/orderHistory";
 import { inUse } from "@/lib/rest";
+import { useGuardStore } from "@/stores/guardStore";
+import { useDhanSync } from "@/stores/syncStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const PAGE = 50;
@@ -42,8 +49,7 @@ export function OrdersPanel() {
   const setView = useUiStore((s) => s.setOrdersView);
   return (
     <div className="mx-auto max-w-5xl space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-base font-bold text-slate-100">Orders</h1>
+      <div className="flex">
         <Choice
           label="Which list"
           options={[{ value: "orders", label: "All orders" }, { value: "dhan", label: "Dhan account now" }] as const}
@@ -77,6 +83,9 @@ function AllOrders() {
   const [loading, setLoading] = useState(false);
   const [again, setAgain] = useState(0);
   const asked = useRef(0);
+  const guards = useGuardStore((s) => s.state?.guards);
+  const sync = useDhanSync(data?.orders.some((o) => o.money === "real") ?? false);
+  useEffect(() => void useGuardStore.getState().load(), []);
 
   const { since, until } = daysOf(period, today, dates);
   useEffect(() => {
@@ -107,6 +116,8 @@ function AllOrders() {
   };
   const group = data?.groups.find((g) => g.id === strategy);
   const filtered = period !== "all" || kind !== "all" || strategy !== null || openOnly;
+  const openGuard = (id: string | null) => guards?.find((g) => g.strategy_id === id && g.legs.length > 0);
+  const chosen = openGuard(strategy);
   const presses = byPress(data?.orders ?? []);
   const days = [...new Set(presses.map((p) => getIstDateStr(p[0]!.at)))];
 
@@ -165,15 +176,19 @@ function AllOrders() {
                 {t.not_filled > 0 && <span className="text-amber-300">{t.not_filled} not filled</span>}
                 <span>Bought for {formatInr(Number(t.bought))}</span>
                 <span>Sold for {formatInr(Number(t.sold))}</span>
+                <span>
+                  Slippage <Slippage pct={t.slippage_pct} />
+                </span>
               </li>
             ))}
           </ul>
         )}
         {group?.earned != null && (
           <p className="text-xs text-slate-300">
-            {group.name} has booked {money(Number(group.earned))} so far, from what is closed.
+            {group.name} has booked {money(Number(group.earned))} so far, from what is closed. Slippage <Slippage pct={group.slippage_pct} />
           </p>
         )}
+        {chosen && <GuardBox guard={chosen} />}
         <Problem text={problem} />
       </section>
 
@@ -195,7 +210,7 @@ function AllOrders() {
             {presses
               .filter((p) => getIstDateStr(p[0]!.at) === day)
               .map((legs) => (
-                <Press key={legs[0]!.id} legs={legs} onPick={(id) => change(() => setView({ strategy: id }))} />
+                <Press key={legs[0]!.id} legs={legs} sync={sync} guard={strategy ? undefined : openGuard(legs[0]!.group_id)} onPick={(id) => change(() => setView({ strategy: id }))} />
               ))}
           </ul>
         </section>
@@ -220,7 +235,8 @@ function Tag({ money: kind }: { money: MoneyKind }) {
 }
 
 /** Everything sent with one press. */
-function Press({ legs, onPick }: { legs: OrderLine[]; onPick: (strategy: string) => void }) {
+function Press({ legs, sync, guard, onPick }: { legs: OrderLine[]; sync: DhanSync | null; guard?: StrategyGuard; onPick: (strategy: string) => void }) {
+  const [levels, setLevels] = useState(false);
   const first = legs[0]!;
   const step = legs.find((l) => l.step)?.step;
   return (
@@ -237,21 +253,36 @@ function Press({ legs, onPick }: { legs: OrderLine[]; onPick: (strategy: string)
         {first.account_name && <span className="text-blue-300">Account {first.account_name}</span>}
         {first.reason && <span className="text-slate-400">{first.reason}</span>}
         {first.replayed_at && <span className="text-slate-400">at the prices of {formatIstDateTime(first.replayed_at)}</span>}
+        {guard && (
+          <button
+            type="button"
+            aria-expanded={levels}
+            title="Stop loss, target and mode of this open strategy"
+            onClick={() => setLevels(!levels)}
+            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-slate-500"
+          >
+            <Bell className={`h-3 w-3 ${guard.alerts.length > 0 ? "text-amber-300" : ""}`} aria-hidden />
+            SL, target, {modeName(guard.mode)}
+          </button>
+        )}
       </div>
+      {levels && guard && <GuardBox guard={guard} />}
       <ul className="mt-1.5 space-y-1.5">
         {legs.map((o) => (
-          <Line key={o.id} order={o} />
+          <Line key={o.id} order={o} sync={sync} />
         ))}
       </ul>
     </li>
   );
 }
 
-function Line({ order: o }: { order: OrderLine }) {
-  const status = statusText(o);
+function Line({ order: o, sync }: { order: OrderLine; sync: DhanSync | null }) {
+  const label = orderSync(sync, o);
+  // The label of a real order says the same, unless Dhan is not known.
+  const status = label && label.status !== "UNKNOWN" ? null : statusText(o);
   const price = o.price == null ? null : Number(o.price);
   return (
-    <li className="grid grid-cols-[2.75rem_1fr_auto] items-baseline gap-x-2 text-xs sm:grid-cols-[2.75rem_24rem_6rem]">
+    <li className="grid grid-cols-[2.75rem_1fr_auto] items-baseline gap-x-2 text-xs sm:grid-cols-[2.75rem_26rem_6rem_7rem]">
       <b className={o.side === "BUY" ? "text-emerald-400" : "text-rose-400"}>{o.side === "BUY" ? "Buy" : "Sell"}</b>
       <span className="min-w-0 text-slate-200">
         <span className="break-words">{contractName(o.contract_id)}</span>{" "}
@@ -259,6 +290,11 @@ function Line({ order: o }: { order: OrderLine }) {
           {o.quantity}
           {o.lots ? ` (${o.lots} lot${o.lots === 1 ? "" : "s"})` : ""}
         </span>
+        {label && (
+          <span className="mt-0.5 block">
+            <SyncTag {...label} />
+          </span>
+        )}
         {status && (
           <span className="block text-amber-300">
             {status}
@@ -282,6 +318,9 @@ function Line({ order: o }: { order: OrderLine }) {
         ) : (
           "--"
         )}
+      </span>
+      <span className="col-start-2 text-[11px] text-slate-400 sm:col-start-auto sm:text-right">
+        Slippage <Slippage pct={o.slippage_pct} />
       </span>
     </li>
   );

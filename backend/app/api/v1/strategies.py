@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_strategy_guards
 from app.db.models import StrategyModel
 from app.db.session import get_db_session
 from app.schemas.domain import (
@@ -17,6 +18,8 @@ from app.schemas.domain import (
     StrategyResponse,
     StrategyUpdateRequest,
 )
+from app.services.guards import StrategyGuards
+from app.services.strategy_book import Book
 
 router = APIRouter(prefix="/strategies", tags=["strategies"])
 
@@ -85,29 +88,37 @@ async def update_strategy(
     strategy_id: UUID,
     req: StrategyUpdateRequest,
     session: AsyncSession = Depends(get_db_session),
+    guards: StrategyGuards = Depends(get_strategy_guards),
 ) -> StrategyResponse:
-    model = await session.get(StrategyModel, strategy_id)
-    if model is None:
-        raise HTTPException(status_code=404, detail="Strategy not found")
+    """The answer can hold fewer open legs than were sent: what the app closed meanwhile stays closed."""
+    async with guards.saving(strategy_id):
+        model = await session.get(StrategyModel, strategy_id, with_for_update=True)
+        if model is None:
+            raise HTTPException(status_code=404, detail="Strategy not found")
 
-    if req.name is not None:
-        model.name = req.name
-    if req.symbol is not None:
-        model.symbol = req.symbol
-    if req.mode is not None:
-        model.mode = req.mode
-    if req.legs is not None:
-        model.legs_json = [leg.model_dump(mode="json") for leg in req.legs]
-    if req.closed_legs is not None:
-        model.closed_legs_json = [cl.model_dump(mode="json") for cl in req.closed_legs]
-    if req.realized_pnl is not None:
-        model.realized_pnl = req.realized_pnl
-    if req.metadata is not None:
-        model.metadata_json = req.metadata
-    if req.notes is not None:
-        model.notes = req.notes
+        if req.name is not None:
+            model.name = req.name
+        if req.symbol is not None:
+            model.symbol = req.symbol
+        if req.mode is not None:
+            model.mode = req.mode
+        if req.legs is not None or req.closed_legs is not None or req.realized_pnl is not None:
+            book = Book.of(model)
+            if req.legs is not None:
+                book.legs = [leg.model_copy() for leg in req.legs]
+            if req.closed_legs is not None:
+                book.closed = list(req.closed_legs)
+            if req.realized_pnl is not None:
+                book.realized = float(req.realized_pnl)
+            if req.legs is not None and req.closed_legs is not None:
+                await guards.keep_exits(session, model, book)
+            book.write(model)
+        if req.metadata is not None:
+            model.metadata_json = req.metadata
+        if req.notes is not None:
+            model.notes = req.notes
 
-    await session.commit()
+        await session.commit()
     await session.refresh(model)
     return _to_response(model)
 

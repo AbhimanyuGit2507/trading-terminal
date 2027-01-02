@@ -52,7 +52,7 @@ export function MarketContextStrip() {
 
   // These show positions or charts: a future added there would only appear in the Builder.
   const canAdd = !["intraday", "portfolio", "charts"].includes(navMode);
-  if (["home", "strategies", "orders", "stocks", "backtest", "automation", "journal", "accounts"].includes(navMode)) return null;
+  if (["home", "strategies", "stocks", "backtest", "automation", "journal", "accounts"].includes(navMode)) return null;
 
   // Futures expire monthly, so this is often later than the options on screen.
   const futuresExpiry = futuresContractId.split(":")[2] ?? "";
