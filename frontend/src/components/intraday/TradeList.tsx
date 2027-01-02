@@ -2,13 +2,17 @@
 
 import { useState } from "react";
 import { BUTTON, CARD, FIELD, Problem, QUIET_BUTTON, errorText, money } from "@/components/ui/panel";
+import { Slippage } from "@/components/ui/Slippage";
+import { SyncTag } from "@/components/ui/SyncTag";
 import { copiesText, hasCopyProblem } from "@/lib/accounts";
-import { changeIntradayTrade, closeIntradayTrade, exitAllIntraday } from "@/lib/api/client";
-import type { IntradayTrade, IntradayTradeUpdate } from "@/lib/api/types";
+import { changeIntradayTrade, changeIntradayWorking, closeIntradayTrade, exitAllIntraday, keepIntradayTrade } from "@/lib/api/client";
+import type { IntradayRun, IntradayTrade, IntradayTradeUpdate } from "@/lib/api/types";
+import { contractSync } from "@/lib/dhanSync";
 import { getIstDateStr } from "@/lib/format";
 import { type TradeSet, exitRange, exitsText, inSets, isOpenTrade, istClock, resultAt, statusText, totalPnl } from "@/lib/intraday";
 import { showPrice } from "@/lib/prices";
 import { useIntradayStore } from "@/stores/intradayStore";
+import { useDhanSync } from "@/stores/syncStore";
 import { PriceExits } from "./PriceExits";
 
 type Run = (work: () => Promise<IntradayTrade>) => Promise<boolean>;
@@ -89,13 +93,48 @@ function ExitsForm({ trade, busy, run, onDone }: { trade: IntradayTrade; busy: b
   );
 }
 
+/** An order that is still changing its price, with the two things one can do about it. */
+function Working({ trade }: { trade: IntradayTrade }) {
+  const { took, load } = useIntradayStore();
+  const [asked, setAsked] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const work = trade.working!;
+  const act = async (what: "FILL" | "CANCEL") => {
+    setAsked(true);
+    setProblem(null);
+    try {
+      took(await changeIntradayWorking(trade.id, what));
+    } catch (err) {
+      setProblem(errorText(err));
+      setAsked(false);
+      void load();
+    }
+  };
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-950/40 px-2.5 py-2 text-xs text-sky-100">
+      <span className="min-w-0 flex-1 basis-44">
+        {asked ? "Doing it…" : work.waiting ? "Waiting a few seconds: the gap is wide" : `Working: ₹${work.price.toFixed(2)}, step ${work.step} of ${work.steps}`}
+      </span>
+      <button type="button" disabled={asked} className={QUIET_BUTTON} onClick={() => void act("FILL")} title="Take the market price at once">
+        Fill now
+      </button>
+      <button type="button" disabled={asked} className={QUIET_BUTTON} onClick={() => void act("CANCEL")}>
+        Cancel
+      </button>
+      <Problem text={problem} />
+    </div>
+  );
+}
+
 function OpenTrade({ trade }: { trade: IntradayTrade }) {
   const put = useIntradayStore((s) => s.put);
-  const load = useIntradayStore((s) => s.load);
+  const { load, took } = useIntradayStore();
+  const sync = useDhanSync(trade.trading_mode === "DHAN_LIVE");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const real = trade.trading_mode === "DHAN_LIVE";
+  const label = real && trade.status !== "FAILED" ? (trade.status === "OPENING" ? { status: "SENDING" as const, detail: "" } : contractSync(sync, trade.contract_id)) : null;
   const copies = copiesText(trade.accounts);
   const exits = exitsText(trade);
   const lots = trade.open_lots || trade.lots;
@@ -136,6 +175,7 @@ function OpenTrade({ trade }: { trade: IntradayTrade }) {
             >
               {real ? "Real" : "Paper"}
             </span>
+            {label && <SyncTag {...label} />}
           </div>
           <div className="mt-0.5 text-xs text-slate-300">
             {lots} lot{lots === 1 ? "" : "s"} at {showPrice(trade.entry_price)}, now {showPrice(trade.last_price)}.{" "}
@@ -143,10 +183,24 @@ function OpenTrade({ trade }: { trade: IntradayTrade }) {
           </div>
           {exits && <div className="mt-0.5 text-xs text-slate-300">{exits}.</div>}
         </div>
-        <div className="text-right text-lg font-bold tabular-nums">
-          {trade.pnl != null ? money(trade.pnl) : <span className="text-slate-400">--</span>}
+        <div className="text-right">
+          <span className="block text-lg font-bold tabular-nums">{trade.pnl != null ? money(trade.pnl) : <span className="text-slate-400">--</span>}</span>
+          <span className="block text-[11px] text-slate-400">
+            Slippage <Slippage pct={trade.slippage_pct} />
+          </span>
         </div>
       </div>
+      {trade.alert && (
+        <div role="status" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-950/40 px-2.5 py-2 text-xs text-amber-100">
+          <span className="min-w-0 flex-1 basis-44 font-semibold">{trade.alert.text}</span>
+          {trade.alert.state === "ASKING" && (
+            <button type="button" className={QUIET_BUTTON} disabled={busy} onClick={() => void keepIntradayTrade(trade.id).then(took, (err) => setProblem(errorText(err)))}>
+              Keep it
+            </button>
+          )}
+        </div>
+      )}
+      {trade.working && <Working trade={trade} />}
       {editing ? (
         <ExitsForm trade={trade} busy={busy} run={run} onDone={() => setEditing(false)} />
       ) : (
@@ -198,7 +252,7 @@ function OpenTrade({ trade }: { trade: IntradayTrade }) {
   );
 }
 
-/** What one press of UP, DOWN or SIDEWAYS opened: closed together, or leg by leg. */
+/** The options of one strategy, closed leg by leg here. Its own Exit button is in the list of running strategies. */
 function OpenSet({ set }: { set: TradeSet }) {
   const { put, load } = useIntradayStore();
   const [busy, setBusy] = useState(false);
@@ -211,7 +265,7 @@ function OpenSet({ set }: { set: TradeSet }) {
     setBusy(true);
     setProblem(null);
     try {
-      const done = await exitAllIntraday(first.trading_mode, set.id);
+      const done = await exitAllIntraday(first.trading_mode, { set_id: set.id });
       put(...done.trades);
       setProblem(done.problem ?? null);
     } catch (err) {
@@ -232,7 +286,7 @@ function OpenSet({ set }: { set: TradeSet }) {
         </div>
         <span className="text-lg font-bold tabular-nums">{set.pnl != null ? money(set.pnl) : <span className="text-slate-400">--</span>}</span>
       </div>
-      {set.trades.some(isOpenTrade) && set.trades.length > 1 && (
+      {!set.run && set.trades.some(isOpenTrade) && set.trades.length > 1 && (
         <button type="button" disabled={busy} onClick={() => void close()} className={`${BUTTON} mt-2 w-full bg-rose-600 hover:bg-rose-500`}>
           {busy ? "Closing…" : asking ? `Yes, close the real ${set.name}` : `Close all of ${set.name}`}
         </button>
@@ -246,6 +300,11 @@ function OpenSet({ set }: { set: TradeSet }) {
             <li key={t.id} className="flex justify-between gap-3 py-2 text-xs text-slate-300">
               <span>
                 {t.side === "BUY" ? "Bought" : "Sold"} {t.name} · {statusText(t)}
+                {t.slippage_pct != null && (
+                  <>
+                    , slippage <Slippage pct={t.slippage_pct} />
+                  </>
+                )}
                 {t.message ? `: ${t.message}` : ""}
               </span>
               {t.pnl != null && <span className="font-bold tabular-nums">{money(t.pnl)}</span>}
@@ -267,6 +326,11 @@ function DoneTrade({ trade: t }: { trade: IntradayTrade }) {
           {" "}
           · {statusText(t)}
           {t.message ? `: ${t.message}` : ""}
+          {t.slippage_pct != null && (
+            <>
+              , slippage <Slippage pct={t.slippage_pct} />
+            </>
+          )}
           {t.exit_price != null && `, ${showPrice(t.entry_price)} to ${showPrice(t.exit_price)}`}
         </span>
         {copiesText(t.accounts) && (
@@ -312,13 +376,13 @@ function DoneSet({ set }: { set: TradeSet }) {
   );
 }
 
-export function TradeList({ trades, mode }: { trades: IntradayTrade[]; mode: string }) {
-  const sets = inSets(trades);
+export function TradeList({ trades, runs, mode }: { trades: IntradayTrade[]; runs: IntradayRun[]; mode: string }) {
+  const sets = inSets(trades, runs);
   const open = sets.filter((s) => s.trades.some(isOpenTrade));
   const done = sets.filter((s) => !s.trades.some(isOpenTrade));
   const today = totalPnl(trades.filter((t) => t.trading_mode === mode));
   return (
-    <section className={CARD} aria-label="My intraday trades">
+    <section className={CARD} aria-label="My trades from this page">
       <div className="flex items-baseline justify-between">
         <h2 className="text-sm font-bold text-slate-100">Open now</h2>
         {today !== null && (

@@ -43,7 +43,7 @@ export function GuardAlarm() {
 
   if (!ready || news.length === 0) return null;
   return (
-    <div role="alertdialog" aria-label="Stop loss or target reached" className="fixed inset-x-2 bottom-3 z-[61] mx-auto max-w-lg rounded-xl border-2 border-amber-400 bg-[#111827] p-3 shadow-2xl">
+    <div role="alertdialog" aria-label="Stop loss or target reached" className="pointer-events-auto rounded-xl border-2 border-amber-400 bg-[#111827] p-3 shadow-2xl">
       <ul className="max-h-[50dvh] space-y-3 overflow-y-auto">
         {news.map(({ guard, alert }) => (
           <li key={`${guard.strategy_id}|${alert.level}`} className="space-y-2">

@@ -707,6 +707,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/candles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Live Candles
+         * @description Today's candles and those of the day before. With `since`, from the candle that holds it on.
+         */
+        get: operations["get_live_candles_api_v1_candles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/candles/lines/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Chart Lines */
+        get: operations["get_chart_lines_api_v1_candles_lines__symbol__get"];
+        /** Save Chart Lines */
+        put: operations["save_chart_lines_api_v1_candles_lines__symbol__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/charts/rolling-straddle": {
         parameters: {
             query?: never;
@@ -943,7 +981,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/intraday/sets": {
+    "/api/v1/intraday/press": {
         parameters: {
             query?: never;
             header?: never;
@@ -953,10 +991,195 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Open Intraday Set
-         * @description UP, DOWN or SIDEWAYS: bought options first, and nothing at all if the margin is not enough.
+         * Press Intraday Button
+         * @description UP, DOWN or SIDEWAYS, for every strategy that follows the buttons. The other direction is closed first.
          */
-        post: operations["open_intraday_set_api_v1_intraday_sets_post"];
+        post: operations["press_intraday_button_api_v1_intraday_press_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What The Buttons Would Do
+         * @description What each button would trade right now. Places nothing.
+         */
+        post: operations["what_the_buttons_would_do_api_v1_intraday_ready_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/practice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What Was Learned */
+        get: operations["what_was_learned_api_v1_intraday_practice_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Intraday Mode */
+        put: operations["set_intraday_mode_api_v1_intraday_mode_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Running Strategy */
+        patch: operations["change_running_strategy_api_v1_intraday_runs__run_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/intraday/runs/{run_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Open Legs
+         * @description Open options become part of another strategy. Places nothing.
+         */
+        post: operations["move_open_legs_api_v1_intraday_runs__run_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/markers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Intraday Marker
+         * @description An entry, target, stop or trailing stop of one strategy. Takes the place of the one it had.
+         */
+        post: operations["set_intraday_marker_api_v1_intraday_markers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/levels/{level_id}/act": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Do What The Level Asks */
+        post: operations["do_what_the_level_asks_api_v1_intraday_levels__level_id__act_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/levels/{level_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Do Nothing At The Level */
+        post: operations["do_nothing_at_the_level_api_v1_intraday_levels__level_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/trades/{trade_id}/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep Trade Open
+         * @description The stop or target was reached, and the user wants to stay in.
+         */
+        post: operations["keep_trade_open_api_v1_intraday_trades__trade_id__keep_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intraday/trades/{trade_id}/working": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Working Order
+         * @description Fill the waiting order now at the market price, or cancel it.
+         */
+        post: operations["change_working_order_api_v1_intraday_trades__trade_id__working_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2425,6 +2648,7 @@ export interface components {
             limit_buffer_ticks?: number | null;
             /** Limit Buffer Pct */
             limit_buffer_pct?: number | null;
+            smart?: components["schemas"]["SmartRule"] | null;
             /**
              * Slice If Frozen
              * @default true
@@ -2677,6 +2901,68 @@ export interface components {
             orders: components["schemas"]["BrokerOrderRecordSchema"][];
             /** Positions */
             positions: components["schemas"]["BrokerPositionRecordSchema"][];
+        };
+        /** CandlesResponse */
+        CandlesResponse: {
+            /** Symbol */
+            symbol: string;
+            /** Live */
+            live: boolean;
+            /** S5 */
+            s5: [
+                number,
+                number,
+                number,
+                number,
+                number
+            ][];
+            /** M1 */
+            m1: [
+                number,
+                number,
+                number,
+                number,
+                number
+            ][];
+            /** M5 */
+            m5: [
+                number,
+                number,
+                number,
+                number,
+                number
+            ][];
+        };
+        /**
+         * ChartLineSchema
+         * @description A ray runs from its point to the right. A trend line goes through two points.
+         */
+        ChartLineSchema: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "RAY" | "TREND";
+            /** T1 */
+            t1: number;
+            /** P1 */
+            p1: number;
+            /** T2 */
+            t2?: number | null;
+            /** P2 */
+            p2?: number | null;
+        };
+        /** ChartLinesSchema */
+        ChartLinesSchema: {
+            /** Lines */
+            lines?: components["schemas"]["ChartLineSchema"][];
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
         };
         /** ClientLogEventRequest */
         ClientLogEventRequest: {
@@ -3600,6 +3886,24 @@ export interface components {
             effective_from: string;
         };
         /**
+         * IntradayAlert
+         * @description Its own stop or target was reached, and the app does not close it by itself.
+         */
+        IntradayAlert: {
+            /** Text */
+            text: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ASKING" | "SEEN";
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+        };
+        /**
          * IntradayButtonsSchema
          * @description What UP, DOWN and SIDEWAYS do.
          */
@@ -3609,10 +3913,11 @@ export interface components {
             /** Plans */
             plans?: components["schemas"]["IntradayPlan"][];
             /**
-             * Boost
-             * @default 2
+             * Mode
+             * @default ASSISTED
+             * @enum {string}
              */
-            boost: number;
+            mode: "MANUAL" | "ASSISTED" | "AUTOMATIC";
             /**
              * Product Type
              * @default MARGIN
@@ -3646,6 +3951,8 @@ export interface components {
             trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
             /** Set Id */
             set_id?: string | null;
+            /** Run Id */
+            run_id?: string | null;
         };
         /**
          * IntradayLevelCreate
@@ -3725,16 +4032,18 @@ export interface components {
              * @enum {string}
              */
             trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /** Run Id */
+            run_id?: string | null;
             /**
              * Button
              * @enum {string}
              */
-            button: "UP" | "DOWN" | "SIDEWAYS" | "ALL";
+            button: "UP" | "DOWN" | "SIDEWAYS" | "ALL" | "RUN";
             /**
              * Kind
              * @enum {string}
              */
-            kind: "ENTRY" | "TARGET" | "STOP";
+            kind: "ENTRY" | "TARGET" | "STOP" | "TRAIL";
             /** Symbol */
             symbol: string | null;
             /** Above */
@@ -3759,11 +4068,107 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "WAITING" | "BUSY" | "CLOSING" | "REACHED" | "DONE" | "FAILED" | "OFF";
+            status: "WAITING" | "ASKING" | "BUSY" | "CLOSING" | "REACHED" | "DONE" | "FAILED" | "OFF";
             /** Message */
             message: string | null;
             /** Acted At */
             acted_at: string | null;
+        };
+        /**
+         * IntradayMarker
+         * @description A marker on the slider. It belongs to one strategy and does what that strategy's mode says.
+         */
+        IntradayMarker: {
+            /**
+             * Trading Mode
+             * @enum {string}
+             */
+            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /** Symbol */
+            symbol: string;
+            /**
+             * Expiry
+             * Format: date
+             */
+            expiry: string;
+            /**
+             * Atm Basis
+             * @default spot
+             * @enum {string}
+             */
+            atm_basis: "spot" | "fut" | "synth";
+            /** Account Ids */
+            account_ids?: string[];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ENTRY" | "TARGET" | "STOP" | "TRAIL";
+            /** Button */
+            button?: ("UP" | "DOWN") | null;
+            /**
+             * Unit
+             * @default INDEX
+             * @enum {string}
+             */
+            unit: "INDEX" | "PCT";
+            /** Level */
+            level: number;
+            /**
+             * Boost
+             * @default false
+             */
+            boost: boolean;
+            /**
+             * Match Premium
+             * @default true
+             */
+            match_premium: boolean;
+        };
+        /** IntradayModeChange */
+        IntradayModeChange: {
+            /**
+             * Trading Mode
+             * @enum {string}
+             */
+            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /** Symbol */
+            symbol: string;
+            /**
+             * Expiry
+             * Format: date
+             */
+            expiry: string;
+            /**
+             * Atm Basis
+             * @default spot
+             * @enum {string}
+             */
+            atm_basis: "spot" | "fut" | "synth";
+            /** Account Ids */
+            account_ids?: string[];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "MANUAL" | "ASSISTED" | "AUTOMATIC";
+        };
+        /** IntradayMoveLeg */
+        IntradayMoveLeg: {
+            /**
+             * Trade Id
+             * Format: uuid
+             */
+            trade_id: string;
+            /** Leg Id */
+            leg_id: string;
         };
         /** IntradayMtmPoint */
         IntradayMtmPoint: {
@@ -3857,8 +4262,6 @@ export interface components {
              * @default 1
              */
             lots: number;
-            /** Premium */
-            premium?: number | null;
             /**
              * Up
              * @default false
@@ -3869,6 +4272,52 @@ export interface components {
              * @default false
              */
             down: boolean;
+        };
+        /**
+         * IntradayPress
+         * @description One of the big buttons. The server chooses the strikes at that moment.
+         */
+        IntradayPress: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Button
+             * @enum {string}
+             */
+            button: "UP" | "DOWN" | "SIDEWAYS";
+            /**
+             * Trading Mode
+             * @enum {string}
+             */
+            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /** Symbol */
+            symbol: string;
+            /**
+             * Expiry
+             * Format: date
+             */
+            expiry: string;
+            /**
+             * Boost
+             * @default false
+             */
+            boost: boolean;
+            /**
+             * Match Premium
+             * @default true
+             */
+            match_premium: boolean;
+            /**
+             * Atm Basis
+             * @default spot
+             * @enum {string}
+             */
+            atm_basis: "spot" | "fut" | "synth";
+            /** Account Ids */
+            account_ids?: string[];
         };
         /**
          * IntradayRule
@@ -3914,47 +4363,116 @@ export interface components {
              */
             real: boolean;
         };
-        /** IntradaySetCreate */
-        IntradaySetCreate: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Name
-             * @enum {string}
-             */
-            name: "UP" | "DOWN" | "SIDEWAYS";
-            /**
-             * Trading Mode
-             * @enum {string}
-             */
-            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
-            /**
-             * Product Type
-             * @default MARGIN
-             * @enum {string}
-             */
-            product_type: "MARGIN" | "INTRADAY";
-            /** Legs */
-            legs: components["schemas"]["IntradaySetLeg"][];
-            /** Account Ids */
-            account_ids?: string[];
+        /**
+         * IntradayRunChange
+         * @description Only what is sent is changed.
+         */
+        IntradayRunChange: {
+            /** Follows */
+            follows?: boolean | null;
+            /** Mode */
+            mode?: ("MANUAL" | "ASSISTED" | "AUTOMATIC") | null;
         };
-        /** IntradaySetLeg */
-        IntradaySetLeg: {
+        /** IntradayRunLeg */
+        IntradayRunLeg: {
             /** Id */
             id: string;
-            /** Contract Id */
-            contract_id: string;
             /**
              * Side
              * @enum {string}
              */
             side: "BUY" | "SELL";
-            /** Lots */
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "CE" | "PE";
+            /**
+             * Offset
+             * @default 0
+             */
+            offset: number;
+            /**
+             * Lots
+             * @default 1
+             */
             lots: number;
+            /**
+             * Up
+             * @default false
+             */
+            up: boolean;
+            /**
+             * Down
+             * @default false
+             */
+            down: boolean;
+            /**
+             * Extra
+             * @default false
+             */
+            extra: boolean;
+        };
+        /**
+         * IntradayRunMove
+         * @description Make open options part of another strategy.
+         */
+        IntradayRunMove: {
+            /** Plan Id */
+            plan_id: string;
+            /** Legs */
+            legs: components["schemas"]["IntradayMoveLeg"][];
+        };
+        /** IntradayRunSchema */
+        IntradayRunSchema: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Plan Id */
+            plan_id: string;
+            /** Name */
+            name: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Expiry
+             * Format: date
+             */
+            expiry: string;
+            /**
+             * Trading Mode
+             * @enum {string}
+             */
+            trading_mode: "PAPER_LIVE" | "DHAN_LIVE";
+            /** Follows */
+            follows: boolean;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "MANUAL" | "ASSISTED" | "AUTOMATIC";
+            /** Asks */
+            asks: boolean;
+            /** Legs */
+            legs: components["schemas"]["IntradayRunLeg"][];
+            /** Running */
+            running: ("UP" | "DOWN")[];
+            /** Open */
+            open: boolean;
+            /** Closed */
+            closed: boolean;
+            /** Current */
+            current: boolean;
+            /** Pnl */
+            pnl: number | null;
+            /** Margin */
+            margin: number | null;
+            /** Pnl Pct */
+            pnl_pct: number | null;
+            /** Slippage Pct */
+            slippage_pct: number | null;
         };
         /** IntradayStateSchema */
         IntradayStateSchema: {
@@ -3966,6 +4484,8 @@ export interface components {
             trades: components["schemas"]["IntradayTradeSchema"][];
             /** Levels */
             levels: components["schemas"]["IntradayLevelSchema"][];
+            /** Runs */
+            runs: components["schemas"]["IntradayRunSchema"][];
         };
         /** IntradayStocksSchema */
         IntradayStocksSchema: {
@@ -4028,6 +4548,12 @@ export interface components {
             set_name?: string | null;
             /** Leg Id */
             leg_id?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+            alert?: components["schemas"]["IntradayAlert"] | null;
+            working?: components["schemas"]["IntradayWorking"] | null;
+            /** Slippage Pct */
+            slippage_pct?: number | null;
             /**
              * Follows Rules
              * @default false
@@ -4118,6 +4644,38 @@ export interface components {
             trail_by?: number | null;
             /** Follows Rules */
             follows_rules?: boolean | null;
+        };
+        /**
+         * IntradayWorking
+         * @description A smart order on its way.
+         */
+        IntradayWorking: {
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Price */
+            price: number;
+            /** Step */
+            step: number;
+            /** Steps */
+            steps: number;
+            /** Waiting */
+            waiting: boolean;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+        };
+        /** IntradayWorkingAction */
+        IntradayWorkingAction: {
+            /**
+             * Do
+             * @enum {string}
+             */
+            do: "FILL" | "CANCEL";
         };
         /** JournalDaySchema */
         JournalDaySchema: {
@@ -4803,6 +5361,8 @@ export interface components {
             product_type?: string | null;
             /** Oms Error */
             oms_error?: string | null;
+            /** Slippage Pct */
+            slippage_pct?: number | null;
             /**
              * Executed At
              * Format: date-time
@@ -5172,6 +5732,47 @@ export interface components {
             /** Max Drawdown */
             max_drawdown: number;
         };
+        /** PracticeGroup */
+        PracticeGroup: {
+            /** Cases */
+            cases: number;
+            /** Fast */
+            fast: number;
+            /** Normal */
+            normal: number;
+            /** Wait */
+            wait: number;
+            /**
+             * Gap
+             * @enum {string}
+             */
+            gap: "narrow" | "middle" | "wide";
+            /**
+             * Move
+             * @enum {string}
+             */
+            move: "against" | "calm" | "with";
+        };
+        /** PracticeSchema */
+        PracticeSchema: {
+            /** Days */
+            days: number;
+            /** First Day */
+            first_day: string | null;
+            /** Last Day */
+            last_day: string | null;
+            total: components["schemas"]["WayCosts"] | null;
+            /** Groups */
+            groups: components["schemas"]["PracticeGroup"][];
+            /** Real Orders */
+            real_orders: number;
+            /** Real Slippage */
+            real_slippage: number | null;
+            /** Paper Orders */
+            paper_orders: number;
+            /** Paper Slippage */
+            paper_slippage: number | null;
+        };
         /** PriceAlertCreate */
         PriceAlertCreate: {
             /** Contract Ids */
@@ -5237,6 +5838,79 @@ export interface components {
             /** Quotes */
             quotes: {
                 [key: string]: components["schemas"]["LegQuoteSchema"];
+            };
+        };
+        /** ReadyLegSchema */
+        ReadyLegSchema: {
+            /** Contract Id */
+            contract_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Lots */
+            lots: number;
+            /** Closes */
+            closes: boolean;
+            /** Bid */
+            bid: number | null;
+            /** Ask */
+            ask: number | null;
+            /** Gap */
+            gap: number | null;
+            /** Fair */
+            fair: number | null;
+            /** First Price */
+            first_price: number | null;
+            /** Limit Price */
+            limit_price: number | null;
+            /** Decision */
+            decision: ("FAST" | "WAIT" | "NORMAL") | null;
+        };
+        /** ReadyPlanSchema */
+        ReadyPlanSchema: {
+            /** Text */
+            text: string;
+            /** Legs */
+            legs: components["schemas"]["ReadyLegSchema"][];
+            /** Decision */
+            decision?: ("FAST" | "WAIT" | "NORMAL") | null;
+            /**
+             * Notes
+             * @default []
+             */
+            notes: string[];
+            /** Margin */
+            margin?: number | null;
+            /** Enough */
+            enough?: boolean | null;
+            /**
+             * Possible
+             * @default true
+             */
+            possible: boolean;
+        };
+        /** ReadySchema */
+        ReadySchema: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Live */
+            live: boolean;
+            /** Spot */
+            spot: number | null;
+            /** Move 5S */
+            move_5s: number | null;
+            /** Move 30S */
+            move_30s: number | null;
+            /** Plans */
+            plans: {
+                [key: string]: components["schemas"]["ReadyPlanSchema"];
             };
         };
         /** RiskConfigUpdateRequest */
@@ -5667,6 +6341,22 @@ export interface components {
              * @default 0.00
              */
             realized_pnl_delta: string;
+        };
+        /**
+         * SmartRule
+         * @description Work the price from the middle of the gap to the other side instead of paying the whole gap at once.
+         */
+        SmartRule: {
+            /**
+             * Patience S
+             * @default 20
+             */
+            patience_s: number;
+            /**
+             * Max Worse Pct
+             * @default 2
+             */
+            max_worse_pct: number;
         };
         /**
          * StockDaySchema
@@ -6203,6 +6893,20 @@ export interface components {
             field: "entry_time" | "exit_time" | "range_until" | "breakout_stop" | "buffer_pct" | "stop_loss_pct" | "target_pct" | "strike_shift" | "days_to_expiry" | "overall_sl_inr" | "overall_target_inr" | "vix_max" | "slippage_pct";
             /** Values */
             values: (number | string | null)[];
+        };
+        /**
+         * WayCosts
+         * @description Average slippage in % of the option's price. Above 0: lost.
+         */
+        WayCosts: {
+            /** Cases */
+            cases: number;
+            /** Fast */
+            fast: number;
+            /** Normal */
+            normal: number;
+            /** Wait */
+            wait: number;
         };
         /** WhatIfParamsSchema */
         WhatIfParamsSchema: {
@@ -7670,6 +8374,104 @@ export interface operations {
             };
         };
     };
+    get_live_candles_api_v1_candles_get: {
+        parameters: {
+            query: {
+                symbol: string;
+                since?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandlesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_chart_lines_api_v1_candles_lines__symbol__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartLinesSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_chart_lines_api_v1_candles_lines__symbol__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChartLinesSchema"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartLinesSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_rolling_straddle_api_v1_charts_rolling_straddle_get: {
         parameters: {
             query?: {
@@ -8090,7 +8892,7 @@ export interface operations {
             };
         };
     };
-    open_intraday_set_api_v1_intraday_sets_post: {
+    press_intraday_button_api_v1_intraday_press_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -8099,7 +8901,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["IntradaySetCreate"];
+                "application/json": components["schemas"]["IntradayPress"];
             };
         };
         responses: {
@@ -8110,6 +8912,323 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IntradayOrdersSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    what_the_buttons_would_do_api_v1_intraday_ready_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayPress"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadySchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    what_was_learned_api_v1_intraday_practice_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeSchema"];
+                };
+            };
+        };
+    };
+    set_intraday_mode_api_v1_intraday_mode_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayModeChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStateSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_running_strategy_api_v1_intraday_runs__run_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayRunChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStateSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_open_legs_api_v1_intraday_runs__run_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayRunMove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStateSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_intraday_marker_api_v1_intraday_markers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayMarker"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStateSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    do_what_the_level_asks_api_v1_intraday_levels__level_id__act_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                level_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayOrdersSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    do_nothing_at_the_level_api_v1_intraday_levels__level_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                level_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStateSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keep_trade_open_api_v1_intraday_trades__trade_id__keep_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trade_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStateSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_working_order_api_v1_intraday_trades__trade_id__working_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trade_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntradayWorkingAction"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntradayStateSchema"];
                 };
             };
             /** @description Validation Error */

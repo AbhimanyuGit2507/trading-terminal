@@ -83,6 +83,7 @@ _EXIT_BUFFER_FRACTION = 0.01
 _MIN_ORDER_GAP_S = 0.11
 # An order that is not in Dhan's order book this long after it was sent never arrived.
 _LOST_AFTER = timedelta(seconds=20)
+_MARKET_FILLS_WITHIN_S = 2.0
 _MOST_CHANGES = 6  # of one smart order's price
 _EXIT_PRICE_WAIT_S = 3.0
 _SPOT_WITHIN = timedelta(minutes=2)  # later the index tells nothing about this fill
@@ -731,10 +732,10 @@ class DhanExecutionProvider:
         return state
 
     async def _wait_for_fills(
-        self, session: AsyncSession, env: DhanEnv, rows: list[LiveOrderModel]
+        self, session: AsyncSession, env: DhanEnv, rows: list[LiveOrderModel], within_s: float | None = None
     ) -> None:
         """Poll Dhan until every order is finished or the time limit passes."""
-        deadline = time.monotonic() + self._poll_timeout_s
+        deadline = time.monotonic() + (self._poll_timeout_s if within_s is None else within_s)
         waiting = [r for r in rows if r.broker_order_id and r.status not in FINAL_STATUSES]
         while waiting and time.monotonic() < deadline:
             await asyncio.sleep(max(self._poll_interval_s, 0.06 * len(waiting)))
@@ -1545,15 +1546,19 @@ class _Smart:
         """Out of time, or the user decided. An exit gets done; a new trade is given up."""
         give_up = [r for r in rows if asked[r.contract_id] == "CANCEL" or (not self._is_exit and asked[r.contract_id] != "FILL")]
         now = [r for r in rows if r not in give_up]
-        for row in now:
-            if not await self._broker.reprice(self._env, row, None):
-                quote = (await self._quotes({row.contract_id})).get(row.contract_id)
-                if quote is not None:  # as good as a market order
-                    far = quote.ask if row.side == "BUY" else quote.bid
-                    await self._broker.reprice(self._env, row, worst(row.side, far or quote.ltp, 5))
+        as_market = [r for r in now if await self._broker.reprice(self._env, r, None)]
+        if as_market:
+            await self._broker._wait_for_fills(self._session, self._env, as_market, min(_MARKET_FILLS_WITHIN_S, self._broker._poll_timeout_s))
+        # Refused as a market order, or accepted and still not done: a limit past the other side does the same.
+        left = [r for r in now if r.status not in FINAL_STATUSES]
+        for row in left:
+            quote = (await self._quotes({row.contract_id})).get(row.contract_id)
+            if quote is not None:
+                far = quote.ask if row.side == "BUY" else quote.bid
+                await self._broker.reprice(self._env, row, worst(row.side, far or quote.ltp, 5))
         await self._session.commit()
-        if now:
-            await self._broker._wait_for_fills(self._session, self._env, now)
+        if left:
+            await self._broker._wait_for_fills(self._session, self._env, left)
         if give_up:
             await self._broker._cancel_unfilled(self._session, self._env, give_up)
             for row in give_up:

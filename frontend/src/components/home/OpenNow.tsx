@@ -83,7 +83,7 @@ export function OpenNow() {
           )}
         </div>
         <div>
-          <h3 className="text-xs font-semibold text-slate-400">From the Intraday page</h3>
+          <h3 className="text-xs font-semibold text-slate-400">From Assisted Execution</h3>
           {data === null ? (
             <p className="mt-1 text-xs text-slate-300">Loading…</p>
           ) : trades.length === 0 ? (
@@ -105,7 +105,7 @@ export function OpenNow() {
             </ul>
           )}
           <button type="button" className={`${QUIET_BUTTON} mt-2`} onClick={() => void goTo("intraday")}>
-            Open Intraday
+            Open Assisted Execution
           </button>
         </div>
       </div>

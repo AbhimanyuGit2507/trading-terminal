@@ -29,6 +29,7 @@ class Market:
         self.changes: list[dict[str, Any]] = []
         self.refuse_changes = False
         self.stuck = False
+        self.ignores_market = False
         self.book.fill = lambda body: {"orderStatus": "PENDING", "filledQty": 0, "averageTradedPrice": 0}
         original = type(self.book).__call__
 
@@ -55,7 +56,7 @@ class Market:
     def match(self) -> None:
         prices, usual = self.desk.room.prices, self.desk.room.price
         for order in self.book.orders.values():
-            if order["orderStatus"] != "PENDING" or self.stuck:
+            if order["orderStatus"] != "PENDING" or self.stuck or (self.ignores_market and order["orderType"] == "MARKET"):
                 continue
             contract = CE if order["securityId"] == dhan_id(CE) else PE
             last, buys = prices.get(contract, usual), order["transactionType"] == "BUY"
@@ -132,6 +133,24 @@ async def test_an_exit_ends_as_a_market_order(desk: Desk) -> None:
     await asyncio.gather(leave_all(desk, LIVE), fall())
     assert desk.dad.net(CE) == 0
     assert market.changes[-1]["orderType"] == "MARKET" and len(market.changes) <= dhan_broker._MOST_CHANGES + 1
+
+
+async def test_a_market_order_that_does_not_fill_becomes_a_limit_past_the_other_side(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dhan_broker, "_MARKET_FILLS_WITHIN_S", 0.05)
+    await desk.push("UP", LIVE)
+    market = Market(desk)
+    market.ignores_market = True
+
+    async def fall() -> None:
+        while not any(c["orderType"] == "MARKET" for c in market.changes):
+            await asyncio.sleep(0.005)
+            desk.room.price -= 0.5
+
+    await asyncio.gather(leave_all(desk, LIVE), fall())
+    assert [c["orderType"] for c in market.changes[-2:]] == ["MARKET", "LIMIT"]
+    assert desk.dad.net(CE) == 0
 
 
 async def test_a_refused_change_still_gets_the_exit_done_or_says_so(desk: Desk) -> None:

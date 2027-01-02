@@ -11,7 +11,7 @@ Scores out of 10, by judgement, against that goal.
 | Strategy builder and simulator | 6 | 8 | Only recorded prices: strikes and expiries without stored history show no price |
 | Backtester | 4 | 8.5 | Only as good as the minute prices downloaded so far |
 | Live Dhan orders | 3 | 7 | Not yet proven on a real account |
-| Intraday page | 0 | 8 | Stops and timed exits run on the server, not yet seen on a live market day |
+| Assisted Execution page | 0 | 8 | Stops and timed exits run on the server, not yet seen on a live market day |
 | Safety (loss limit, kill switch, stops) | 3 | 7.5 | Works only while the server is awake |
 | Status and error messages | 4 | 8.5 | |
 | Phone use | 2 | 7.5 | Works, but the Builder is still dense |
@@ -28,13 +28,13 @@ Every control on every page was pressed on a computer and a phone screen, agains
 | Page | Before | Now | What still holds it back |
 |---|---|---|---|
 | Home | 8 | 8.5 | |
-| Intraday | 8.5 | 9 | UP, DOWN and SIDEWAYS need a strategy under Configure first |
+| Assisted Execution | 8.5 | 9 | UP, DOWN and SIDEWAYS need a strategy under Configure first |
 | Builder | 7 | 8 | Many numbers at once, above all on a phone |
 | Option Chain | 7.5 | 8.5 | A phone shows calls and strikes, puts by swiping |
 | Charts | 7 | 8 | Three charts only |
 | Simulator | 7.5 | 8 | Few stored days on the live server |
 | Backtest | 8 | 8.5 | The same; five years of prices take most of a minute |
-| Portfolio | 6.5 | 7.5 | Intraday trades are shown beside the totals, not in them |
+| Portfolio | 6.5 | 7.5 | Assisted Execution trades are shown beside the totals, not in them |
 | Stocks and screener | 8 | 8.5 | IV rank needs a year of history |
 | Automation | 7.5 | 8 | Paper only, on purpose |
 | Journal | 8 | 8 | Dhan's real history not yet seen |
@@ -72,11 +72,11 @@ First: download real minute history for each index. Then the list in [COMPETITIO
 
 Index options trade until 15:45 since 7 December 2026 (15:40 from 3 August 2026, 15:30 before). A contract stops at 15:30 on the day it expires. The clock, the last candle, settlement, paper trading and exit times all follow this, and the simulator uses the hours of the day it replays. Dhan closes MIS positions itself at 15:25. The hours can be changed under Admin; compare them with the exchange's notice when they change again.
 
-## Intraday page
+## Assisted Execution page
 
-How it works now: [INTRADAY.md](INTRADAY.md). The server watches the trades, so the browser may be closed.
+How it works now: [ASSISTED_EXECUTION.md](ASSISTED_EXECUTION.md). The server watches the trades, so the browser may be closed.
 
-- **Real positions** are closed automatically only on trades where the user switched an exit on: at the trade itself, or for all new ones in Rules. This is the one exception to "automation never sends real orders". It can only close. Opening by itself is possible in one place, an entry level of the Intraday page, and only where the user chose "Trade at once" and confirmed that for the level.
+- **Real positions** are closed automatically only on trades where the user switched an exit on: at the trade itself, or for all new ones in Rules. Since January 2027 a strategy set to **Automatic** also closes and opens real trades by itself, but only while "Automatic orders with real money" is on in Admin. It is off at the start, and then the app asks.
 - **Several accounts:** the copies are closed with the main one, and what did not close is shown and tried again. Only this trade's own copies are closed, also when the Builder holds the same option. A slow account does not hold up the stop.
 - **Limits:** the server looks at the price every second or so and then sends an ordinary order. In a jump the fill can be well past the stop. A stop is not a promise.
 
@@ -89,13 +89,15 @@ How it works now: [INTRADAY.md](INTRADAY.md). The server watches the trades, so 
 
 A token lasts 24 hours. The server extends it by itself every morning and evening, free days included, for every connected account. An expired token can't be extended: then paste a new one. If extending fails, an alert is sent.
 
+Only orders need the fixed IP. When that service does not answer, prices and the login go on without it. Before January 2027 they did not: the service ended on 29 December 2026, prices stopped, the login could not be extended and ran out on 31 December at about 1:15 AM.
+
 ## When the server sleeps
 
 Render's free plan gives 750 hours a month and puts the server to sleep after 15 minutes without a visitor.
 
 - **Every day at 8:00 and 18:30** (up to 15 minutes later) Vercel opens `/api/wake`, which wakes the server for about 15 minutes. It extends the Dhan logins and stores the day's prices. The times are in `frontend/vercel.json`.
 - **A second visitor** comes from GitHub at about 8:07 and 18:37 (`.github/workflows/wake.yml`), but neither can be relied on: on 27 December 2026 Render answered both with `502 no-deploy` for minutes while the server slept. Any visitor can get that answer; asking again gets through in the end. GitHub stops such schedules after 60 days without activity in the repository; switch it on again under Actions.
-- **From 18:00 on the evening before a trading day to 16:05 on the last trading day of the week it stays awake,** nights included, while a Dhan login is live. That is about 510 hours a month. It starts in the evening because the morning visits can fail: on Monday 28 December 2026 both did, and the server came back at 9:16, only when someone opened the app. From Friday 16:05 to Sunday evening it sleeps, so a login can end then: paste a new token before the week's first market open.
+- **From 18:00 on the evening before a trading day to 20 minutes after the closing time in Admin on the last trading day of the week it stays awake,** nights included, while a Dhan login is live. That is about 510 hours a month. It starts in the evening because the morning visits can fail: on Monday 28 December 2026 both did, and the server came back at 9:16, only when someone opened the app. From Friday evening to Sunday evening it sleeps, so a login can end then: paste a new token before the week's first market open.
 - **Extra GitHub visits** on Sunday at 20:52 and 22:52 and on weekday mornings at 6:22 and 7:22 give more chances. GitHub can be hours late.
 - **An open page** keeps the server awake while it is used. After 15 minutes without a touch it pauses if the market is closed, or if it is in the background with no open Builder orders. A touch carries on. A page left open carries on by itself when the market opens.
 - If both visits fail, the server sleeps until someone opens the app.

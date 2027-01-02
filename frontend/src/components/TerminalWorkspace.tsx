@@ -514,8 +514,10 @@ export function TerminalWorkspace() {
       <LiveConfirmModal />
       <SafetyGuardModals />
       <ToastViewport />
-      <LevelAlarm />
-      <GuardAlarm />
+      <div className="pointer-events-none fixed inset-x-2 bottom-3 z-[60] mx-auto flex max-w-lg flex-col gap-2 lg:left-auto lg:right-4 lg:mx-0 lg:w-[28rem]">
+        <LevelAlarm />
+        <GuardAlarm />
+      </div>
       <TerminalAuthGate />
     </div>
   );

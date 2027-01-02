@@ -171,7 +171,14 @@ export type IntradayRules = Required<ApiSchemas["IntradayRulesSchema"]>;
 export type IntradayPlanLeg = Required<ApiSchemas["IntradayPlanLeg"]>;
 export type IntradayPlan = Omit<ApiSchemas["IntradayPlan"], "legs"> & { legs: IntradayPlanLeg[] };
 export type IntradayButtons = Omit<Required<ApiSchemas["IntradayButtonsSchema"]>, "plans"> & { plans: IntradayPlan[] };
-export type IntradaySetCreate = ApiSchemas["IntradaySetCreate"];
+export type IntradayPress = ApiSchemas["IntradayPress"];
+export type IntradayRun = ApiSchemas["IntradayRunSchema"];
+export type IntradayRunKey = Pick<ApiSchemas["IntradayPress"], "trading_mode" | "symbol" | "expiry" | "atm_basis" | "account_ids">;
+export type IntradayMarker = Pick<ApiSchemas["IntradayMarker"], "id" | "kind" | "button" | "unit" | "level" | "run_id" | "boost" | "match_premium">;
+export type RunMode = IntradayRun["mode"];
+export type IntradayReady = ApiSchemas["ReadySchema"];
+export type ReadyPlan = ApiSchemas["ReadyPlanSchema"];
+export type IntradayPractice = ApiSchemas["PracticeSchema"];
 export type IntradayLevel = ApiSchemas["IntradayLevelSchema"];
 export type IntradayLevelCreate = Partial<ApiSchemas["IntradayLevelCreate"]> &
   Pick<ApiSchemas["IntradayLevelCreate"], "id" | "trading_mode" | "button" | "kind" | "level" | "trades">;

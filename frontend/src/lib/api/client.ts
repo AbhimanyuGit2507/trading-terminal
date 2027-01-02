@@ -49,7 +49,12 @@ import type {
   IntradayLevelCreate,
   IntradayOrders,
   IntradayRules,
-  IntradaySetCreate,
+  IntradayMarker,
+  IntradayPractice,
+  IntradayPress,
+  IntradayReady,
+  IntradayRunKey,
+  RunMode,
   IntradayState,
   IntradayTrade,
   IntradayTradeUpdate,
@@ -844,12 +849,63 @@ export function removeIntradayLevel(id: string): Promise<IntradayState> {
   return apiFetch(`/api/v1/intraday/levels/${id}`, { method: "DELETE" });
 }
 
-export function openIntradaySet(req: IntradaySetCreate): Promise<IntradayOrders> {
-  return apiFetch("/api/v1/intraday/sets", { method: "POST", body: JSON.stringify(req) });
+export function pressIntraday(req: IntradayPress): Promise<IntradayOrders> {
+  return apiFetch("/api/v1/intraday/press", { method: "POST", body: JSON.stringify(req) });
 }
 
-export function exitAllIntraday(trading_mode: IntradaySetCreate["trading_mode"], set_id?: string): Promise<IntradayOrders> {
-  return apiFetch("/api/v1/intraday/exit-all", { method: "POST", body: JSON.stringify({ trading_mode, set_id }) });
+/** What each button would trade right now. Places nothing. */
+export function getIntradayReady(req: IntradayPress): Promise<IntradayReady> {
+  return apiFetch("/api/v1/intraday/ready", { method: "POST", body: JSON.stringify(req) });
+}
+
+export function getIntradayPractice(): Promise<IntradayPractice> {
+  return apiFetch("/api/v1/intraday/practice");
+}
+
+/** Close everything from this page, or one strategy, or what one press opened. */
+export function exitAllIntraday(
+  trading_mode: IntradayPress["trading_mode"],
+  only: { run_id?: string; set_id?: string } = {}
+): Promise<IntradayOrders> {
+  return apiFetch("/api/v1/intraday/exit-all", { method: "POST", body: JSON.stringify({ trading_mode, ...only }) });
+}
+
+export function setIntradayMode(key: IntradayRunKey, mode: RunMode): Promise<IntradayState> {
+  return apiFetch("/api/v1/intraday/mode", { method: "PUT", body: JSON.stringify({ ...key, mode }) });
+}
+
+export function changeIntradayRun(id: string, req: { follows?: boolean; mode?: RunMode }): Promise<IntradayState> {
+  return apiFetch(`/api/v1/intraday/runs/${id}`, { method: "PATCH", body: JSON.stringify(req) });
+}
+
+/** Open options become part of another strategy. Places nothing. */
+export function moveIntradayLegs(
+  id: string,
+  req: { plan_id: string; legs: Array<{ trade_id: string; leg_id: string }> }
+): Promise<IntradayState> {
+  return apiFetch(`/api/v1/intraday/runs/${id}/move`, { method: "POST", body: JSON.stringify(req) });
+}
+
+export function setIntradayMarker(req: IntradayRunKey & IntradayMarker): Promise<IntradayState> {
+  return apiFetch("/api/v1/intraday/markers", { method: "POST", body: JSON.stringify(req) });
+}
+
+/** The one click the app asked for at a level. */
+export function actOnIntradayLevel(id: string): Promise<IntradayOrders> {
+  return apiFetch(`/api/v1/intraday/levels/${id}/act`, { method: "POST" });
+}
+
+export function dismissIntradayLevel(id: string): Promise<IntradayState> {
+  return apiFetch(`/api/v1/intraday/levels/${id}/dismiss`, { method: "POST" });
+}
+
+export function keepIntradayTrade(id: string): Promise<IntradayState> {
+  return apiFetch(`/api/v1/intraday/trades/${id}/keep`, { method: "POST" });
+}
+
+/** Fill the waiting order now at the market price, or cancel it. */
+export function changeIntradayWorking(id: string, action: "FILL" | "CANCEL"): Promise<IntradayState> {
+  return apiFetch(`/api/v1/intraday/trades/${id}/working`, { method: "POST", body: JSON.stringify({ do: action }) });
 }
 
 export function changeIntradayTrade(

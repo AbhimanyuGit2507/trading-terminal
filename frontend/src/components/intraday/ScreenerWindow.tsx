@@ -374,7 +374,7 @@ export function ScreenerWindow({ chosen, onClose, onChosen }: { chosen: string[]
                   className="h-4 w-4 align-middle accent-blue-500"
                   checked={allTicked}
                   disabled={found.length === 0 || (!allTicked && ticked.length + missing.length > MOST_STOCKS)}
-                  title={!allTicked && ticked.length + missing.length > MOST_STOCKS ? `At most ${MOST_STOCKS} stocks fit in the Intraday list` : undefined}
+                  title={!allTicked && ticked.length + missing.length > MOST_STOCKS ? `At most ${MOST_STOCKS} stocks fit in the list` : undefined}
                   onChange={() => {
                     const here = new Set(found.map((r) => r.symbol));
                     setTicked(allTicked ? ticked.filter((s) => !here.has(s)) : [...ticked, ...missing.map((r) => r.symbol)]);
@@ -440,7 +440,7 @@ export function ScreenerWindow({ chosen, onClose, onChosen }: { chosen: string[]
       <div className="border-t border-slate-800 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" disabled={busy || (ticked.length === 0 && chosen.length === 0)} onClick={() => void done()} className={`${BUTTON} min-h-10 bg-blue-600 hover:bg-blue-500`}>
-            {ticked.length === 0 ? (chosen.length === 0 ? "Tick the stocks you want" : "Take all stocks off Intraday") : `Show ${ticked.length} stock${ticked.length === 1 ? "" : "s"} on Intraday`}
+            {ticked.length === 0 ? (chosen.length === 0 ? "Tick the stocks you want" : "Take all stocks off the list") : `Show ${ticked.length} stock${ticked.length === 1 ? "" : "s"} on Intraday`}
           </button>
           {ticked.length > 0 && (
             <button type="button" className={QUIET_BUTTON} onClick={() => setTicked([])}>

@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main as app_main
-from app.api.deps import get_intraday_desk
+from app.api.deps import get_intraday_desk, get_ready_plans
 from app.core.calendar import IST, is_trading_day
 from app.db.models import IntradayTradeModel
 from app.db.session import get_db_session
@@ -28,6 +28,8 @@ from app.schemas.domain import (
 from app.services.dhan_auth import DhanTokenManager
 from app.services.dhan_scrip_master import DhanScripMaster
 from app.services.intraday import IntradayDesk, IntradayError
+from app.services.practice import Collector
+from app.services.ready_plans import ReadyPlans
 from tests.test_accounts import DAD, MUM, Family, family  # noqa: F401
 from tests.test_live_order_safety import CE, EXPIRY, LOT, PE
 
@@ -383,6 +385,10 @@ async def test_paper_trade_touches_no_real_account(room: Room) -> None:
     assert room.told[-1][0] == "PAPER"
 
 
+async def _no_funds() -> None:
+    return None
+
+
 def test_api(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:
     app = app_main.app
 
@@ -392,6 +398,7 @@ def test_api(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:
 
     app.dependency_overrides[get_db_session] = session
     app.dependency_overrides[get_intraday_desk] = lambda: room.desk
+    app.dependency_overrides[get_ready_plans] = lambda: ReadyPlans(room.desk, Collector(room.home.sessions), _no_funds)
 
     from tests.test_intraday_levels import Levels
 

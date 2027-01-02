@@ -64,10 +64,10 @@ describe("orders list", () => {
     expect(byPress([o("4", "b"), o("3", "a", "Mum"), o("2", "a"), o("1", "a")]).map((p) => p.map((x) => x.id))).toEqual([["4"], ["3"], ["1", "2"]]);
   });
 
-  it("joins the exits of one Intraday set", () => {
-    const exit = (id: string, at: string, group_name = "Intraday UP") =>
+  it("joins the exits of one Assisted set", () => {
+    const exit = (id: string, at: string, group_name = "Assisted UP") =>
       ({ id, press: id, at, group_name, group_id: "intraday", step: "CLOSED", reason: "Stop loss", money: "paper", account_name: null }) as OrderLine;
-    const found = byPress([exit("4", "2026-12-31T06:00:30Z"), exit("3", "2026-12-31T06:00:02Z"), exit("2", "2026-12-31T06:00:01Z"), exit("1", "2026-12-31T06:00:00Z", "Intraday DOWN")]);
+    const found = byPress([exit("4", "2026-12-31T06:00:30Z"), exit("3", "2026-12-31T06:00:02Z"), exit("2", "2026-12-31T06:00:01Z"), exit("1", "2026-12-31T06:00:00Z", "Assisted DOWN")]);
     expect(found.map((p) => p.map((x) => x.id))).toEqual([["4"], ["2", "3"], ["1"]]);
   });
 

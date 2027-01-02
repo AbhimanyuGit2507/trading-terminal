@@ -29,7 +29,7 @@ import { type ChartsSubTab, type NavMode, useUiStore } from "@/stores/uiStore";
 
 const NAV_ITEMS: Array<{ key: NavMode; label: string }> = [
   { key: "home", label: "Home" },
-  { key: "intraday", label: "Intraday" },
+  { key: "intraday", label: "Assisted Execution" },
   { key: "strategies", label: "Strategies" },
   { key: "builder", label: "Builder" },
   { key: "backtest", label: "Backtest" },

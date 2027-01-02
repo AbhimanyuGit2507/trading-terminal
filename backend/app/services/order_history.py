@@ -53,7 +53,7 @@ from app.schemas.guards import LegSlippageSchema, StrategySlippageSchema
 from app.services.slippage import slip_pct
 
 INTRADAY, DHAN_APP, LOOSE = "intraday", "dhan", "none"
-_NAMES = {INTRADAY: "Intraday page", DHAN_APP: "Dhan app", LOOSE: "Not saved as a strategy"}
+_NAMES = {INTRADAY: "Assisted Execution", DHAN_APP: "Dhan app", LOOSE: "Not saved as a strategy"}
 _MODES = {
     "real": ("DHAN_LIVE", "LIVE"),
     "paper": ("PAPER_LIVE", "PAPER"),
@@ -119,7 +119,7 @@ async def _what_is_known(session: AsyncSession, today: date) -> _Known:
     for sid, name, legs, earned in await session.execute(select(s.id, s.name, s.legs_json, s.realized_pnl)):
         known.strategies[sid] = _Strategy(name, _still_open(legs, today), earned)
     for t in await session.scalars(select(IntradayTradeModel)):
-        label = f"Intraday {t.set_name}" if t.set_name else "Intraday trade"
+        label = f"Assisted {t.set_name}" if t.set_name else "Assisted Execution trade"
         entry = t.set_id or t.id
         exits = [uuid.uuid5(t.id, f"exit:{n}") for n in range(t.exits + 1)]
         is_open = t.status not in _INTRADAY_DONE

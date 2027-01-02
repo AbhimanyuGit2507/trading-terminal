@@ -183,10 +183,7 @@ SOLD = [leg("sc", "SELL", "CE", up=True, lots=2), leg("sp", "BUY", "PE", down=Tr
 
 async def test_choosing_another_strategy_keeps_the_old_one(desk: Desk) -> None:
     await desk.push("UP")
-    old = (await desk.runs())[0]
     await desk.plans(("x", SIMPLE), ("y", SIMPLE), active="y")
-    async with desk.room.home.sessions() as session:
-        await desk.room.desk.runs.change(session, old.id, IntradayRunChange(follows=False))
     await desk.push("DOWN")  # only the new one acts
     runs = {r.plan_id: r for r in await desk.runs()}
     assert (runs["x"].running, runs["x"].current) == (["UP"], False)
@@ -197,7 +194,11 @@ async def test_choosing_another_strategy_keeps_the_old_one(desk: Desk) -> None:
 
 async def test_the_buttons_move_every_ticked_strategy(desk: Desk) -> None:
     await desk.push("UP", LIVE)
+    old = (await desk.runs())[0]
     await desk.plans(("x", SIMPLE), ("y", SIMPLE), active="y")
+    assert not (await desk.runs())[0].follows
+    async with desk.room.home.sessions() as session:
+        await desk.room.desk.runs.change(session, old.id, IntradayRunChange(follows=True))
     await desk.push("DOWN", LIVE)
     assert desk.dad.net(PE) == 2 * LOT and desk.dad.net(CE) == 0
     # Both hold the same option. Closing one leaves the other.

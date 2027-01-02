@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { IntradayPlan, OptionChainRow, StrategyResponse } from "@/lib/api/types";
-import { READY_PLANS, chooseLegs, legsOf, legsText, netPremium, planFromStrategy } from "@/lib/intradayPlan";
+import type { OptionChainRow, StrategyResponse } from "@/lib/api/types";
+import { planFromStrategy, strikeNow } from "@/lib/intradayPlan";
 
 const STRIKES = Array.from({ length: 21 }, (_, i) => 24500 + i * 50); // 24500 to 25500, 25000 in the middle
 const ROWS = Object.fromEntries(
@@ -13,40 +13,18 @@ const ROWS = Object.fromEntries(
   ])
 );
 const CHAIN = { atm: 25000, strikes: STRIKES, rows: ROWS };
-const PLAIN = { boost: 1, matchPremium: false };
-const condor = READY_PLANS[0]! as IntradayPlan;
 
-describe("which options a button trades", () => {
-  it("splits an iron condor into its two spreads, and SIDEWAYS takes all", () => {
-    const strikes = (press: "UP" | "DOWN" | "SIDEWAYS") => legsText(chooseLegs(legsOf(condor, press), CHAIN, PLAIN).legs);
-    expect(strikes("UP")).toBe("Buy 24750 PE, sell 24900 PE");
-    expect(strikes("DOWN")).toBe("Buy 25250 CE, sell 25100 CE");
-    expect(strikes("SIDEWAYS")).toBe("Buy 24750 PE, buy 25250 CE, sell 24900 PE, sell 25100 CE");
+describe("the strike a leg means now", () => {
+  it("counts from the one at the money", () => {
+    expect(strikeNow({ kind: "CE", offset: 2 }, CHAIN)).toEqual({ strike: 25100, price: 125 });
+    expect(strikeNow({ kind: "PE", offset: -2 }, CHAIN)).toEqual({ strike: 24900, price: 125 });
   });
 
-  it("multiplies the lots with boost, and counts the money", () => {
-    const { legs } = chooseLegs(legsOf(condor, "UP"), CHAIN, { boost: 3, matchPremium: false });
-    expect(legs.map((l) => l.lots)).toEqual([3, 3]);
-    expect(netPremium(legs, 65)).toBe((125 - 87.5) * 3 * 65);
-  });
-
-  it("finds the strike by its premium, never the same one twice", () => {
-    const legs = condor.legs.filter((l) => l.kind === "CE").map((l) => ({ ...l, premium: 100 }));
-    const found = chooseLegs(legs, CHAIN, { boost: 1, matchPremium: true });
-    expect(found.legs.map((l) => l.price)).toEqual([100, 112.5]);
-    expect(chooseLegs(legs, CHAIN, PLAIN).legs.map((l) => l.strike)).toEqual([25100, 25250]);
-    const wild = chooseLegs([{ ...legs[0]!, premium: 900 }], CHAIN, { boost: 1, matchPremium: true });
-    expect(wild.problem).toContain("No CE costs about ₹900");
-  });
-
-  it("says why a button can't be pressed", () => {
-    expect(chooseLegs([], CHAIN, PLAIN).problem).toContain("No legs are linked");
-    expect(chooseLegs([{ ...condor.legs[0]!, offset: -40 }], CHAIN, PLAIN).problem).toContain("not in the list");
-    expect(chooseLegs(condor.legs, { ...CHAIN, atm: 0 }, PLAIN).problem).toContain("not known yet");
+  it("is not known outside the list or without the strike at the money", () => {
+    expect(strikeNow({ kind: "PE", offset: -40 }, CHAIN)).toBeNull();
+    expect(strikeNow({ kind: "PE", offset: 0 }, { ...CHAIN, atm: 0 })).toBeNull();
     const dead = { ...CHAIN, rows: { ...ROWS, 24900: { ...ROWS[24900]!, pe_ltp: 0 } } };
-    expect(chooseLegs(condor.legs, dead, PLAIN).problem).toBe("24900 PE has no price right now.");
-    const twice = [condor.legs[0]!, { ...condor.legs[1]!, offset: condor.legs[0]!.offset }];
-    expect(chooseLegs(twice, CHAIN, PLAIN).problem).toContain("same strike");
+    expect(strikeNow({ kind: "PE", offset: -2 }, dead)).toEqual({ strike: 24900, price: 0 });
   });
 });
 
@@ -59,7 +37,7 @@ describe("a strategy saved in the Builder", () => {
 
   it("becomes distances from the money, so an old one still fits today", () => {
     const { plan, note } = make(leg("SELL", "CE", 24200), leg("BUY", "PE", 23800));
-    expect(plan!.legs.map((l) => [l.offset, l.lots, l.premium])).toEqual([[4, 2, 88], [-4, 2, 88]]);
+    expect(plan!.legs.map((l) => [l.offset, l.lots])).toEqual([[4, 2], [-4, 2]]);
     expect(note).toBeNull();
   });
 

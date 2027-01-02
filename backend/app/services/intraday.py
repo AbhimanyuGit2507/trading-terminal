@@ -48,7 +48,12 @@ from app.core.calendar import (
 from app.core.contracts import contract_name, parse_contract_id
 from app.core.money import indian
 from app.core.stocks import listed_stocks
-from app.db.models import IntradayLevelModel, IntradayTradeModel, VirtualOrderModel
+from app.db.models import (
+    IntradayLevelModel,
+    IntradayRunModel,
+    IntradayTradeModel,
+    VirtualOrderModel,
+)
 from app.providers.base import ExecutionProvider, MarginProvider, MarketDataProvider
 from app.providers.dhan_broker import (
     FINAL_STATUSES,
@@ -430,6 +435,13 @@ class IntradayDesk:
     async def save_buttons(self, session: AsyncSession, new: IntradayButtonsSchema) -> IntradayButtonsSchema:
         if new.active is not None and new.active not in {p.id for p in new.plans}:
             raise IntradayError("The chosen strategy is not in the list.")
+        if new.active is not None and new.active != (await self.buttons(session)).active:
+            # The buttons go on with the new one. What runs of the old one stays as it is, until it is ticked again.
+            await session.execute(
+                update(IntradayRunModel)
+                .where(IntradayRunModel.closed_at.is_(None))
+                .values(follows=IntradayRunModel.plan_id == new.active)
+            )
         await write_setting(session, _BUTTONS_KEY, new.model_dump())
         await session.commit()
         return new
@@ -938,7 +950,7 @@ class IntradayDesk:
                 self._tell(
                     "RISK" if _is_live(trade) else "PAPER",
                     f"⚠️ {contract_name(trade.contract_id)}: {what[0].lower()}{what[1:]}, but still open for {names}. "
-                    "Close it on the Intraday page if they should leave too.",
+                    "Close it on the Assisted Execution page if they should leave too.",
                     f"intraday-copies:{trade.id}",
                 )
             trade.status, trade.message = "COPIES", f"{what}, but still open for {names}."

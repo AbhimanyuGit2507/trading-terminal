@@ -593,8 +593,8 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
     # Skip noisy /api/v1/system/client-log echo and healthy rapid /health pings unless verbose
     if path == "/api/v1/system/client-log":
         return response
-    # The same for the live charts, which ask every second.
-    if path in ("/health", f"{settings.api_v1_prefix}/candles") and response.status_code < 400 and not verbose:
+    # The same for the live charts and the big buttons, which ask every second or two.
+    if path in ("/health", f"{settings.api_v1_prefix}/candles", f"{settings.api_v1_prefix}/intraday/ready") and response.status_code < 400 and not verbose:
         return response
 
     line = (

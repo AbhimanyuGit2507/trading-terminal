@@ -1,4 +1,4 @@
-import type { IntradayRule, IntradayRules, IntradayTrade, MinuteCandle, OptionSide } from "@/lib/api/types";
+import type { IntradayRule, IntradayRules, IntradayRun, IntradayTrade, MinuteCandle, OptionSide } from "@/lib/api/types";
 import { formatInr, getIstDateStr } from "@/lib/format";
 
 /** Options trade until 3:45 PM, but one that expires today only until 3:30 PM. The server checks too. */
@@ -72,17 +72,19 @@ export function ruleTime(rules: IntradayRules, kind: "CLOSE_AT" | "LAST_ENTRY", 
 
 export interface TradeSet {
   id: string;
-  name: string | null; // UP, DOWN or SIDEWAYS
+  run: IntradayRun | null; // the strategy they belong to
+  name: string | null;
   trades: IntradayTrade[];
   pnl: number | null;
 }
 
-/** Trades that were opened with one press stay together. */
-export function inSets(trades: IntradayTrade[]): TradeSet[] {
+/** The trades of one strategy stay together, and so do the ones of an older press. */
+export function inSets(trades: IntradayTrade[], runs: IntradayRun[] = []): TradeSet[] {
   const sets = new Map<string, TradeSet>();
   for (const t of trades) {
-    const id = t.set_id ?? t.id;
-    const set = sets.get(id) ?? { id, name: t.set_name ?? null, trades: [], pnl: null };
+    const run = runs.find((r) => r.id === t.run_id) ?? null;
+    const id = run?.id ?? t.set_id ?? t.id;
+    const set = sets.get(id) ?? { id, run, name: run?.name ?? t.set_name ?? null, trades: [], pnl: null };
     set.trades.push(t);
     sets.set(id, set);
   }

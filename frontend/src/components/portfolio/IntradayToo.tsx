@@ -6,7 +6,7 @@ import { isOpenTrade } from "@/lib/intraday";
 import { goTo } from "@/lib/navigation";
 import { useIntradayStore } from "@/stores/intradayStore";
 
-/** This page lists saved strategies only, so it says when trades of the Intraday page are open. */
+/** This page lists saved strategies only, so it says when trades of Assisted Execution are open. */
 export function IntradayToo() {
   const { data, load } = useIntradayStore();
   useEffect(() => {
@@ -23,11 +23,11 @@ export function IntradayToo() {
   ].filter((k) => k.trades.length > 0);
   return (
     <section
-      aria-label="Open on the Intraday page"
+      aria-label="Open in Assisted Execution"
       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0e1523] px-4 py-2.5 text-xs text-slate-200"
     >
       <p>
-        Also open, from the Intraday page:{" "}
+        Also open, from Assisted Execution:{" "}
         {kinds.map(({ label, trades }, i) => (
           <span key={label}>
             {i > 0 && ", "}
@@ -38,7 +38,7 @@ export function IntradayToo() {
         . Not part of the totals above.
       </p>
       <button type="button" className={QUIET_BUTTON} onClick={() => void goTo("intraday")}>
-        Open Intraday
+        Open it
       </button>
     </section>
   );

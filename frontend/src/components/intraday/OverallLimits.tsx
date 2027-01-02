@@ -5,7 +5,7 @@ import { BUTTON, Choice, FIELD, NumberBox, Problem, QUIET_BUTTON, errorText } fr
 import { Window } from "@/components/ui/Window";
 import { removeIntradayLevel, saveIntradayLevel } from "@/lib/api/client";
 import type { IntradayLevel } from "@/lib/api/types";
-import { type Draft, type LevelButton, type LevelRequest, type LevelSlot, buttonName, draftOf, draftProblem, isWaiting, levelIn, realText, sameDraft, slotsOf } from "@/lib/intradayLevels";
+import { ALL_SLOTS, type Draft, type LevelRequest, type LevelSlot, doesText, draftOf, draftProblem, isWaiting, levelIn, levelValue, realText, sameDraft, slotLabel, trailText } from "@/lib/intradayLevels";
 import { showPrice } from "@/lib/prices";
 import { useIntradayStore } from "@/stores/intradayStore";
 
@@ -13,28 +13,21 @@ const LABEL = "text-[11px] font-semibold text-slate-400";
 
 function trailNote(s: LevelSlot, trail: number | null, symbol: string): string {
   const x = trail ? (s.rupees ? `₹${trail}` : `${trail} points`) : s.rupees ? "this many rupees" : "this many points";
-  if (s.kind === "ENTRY") return `Each time ${symbol} moves ${x} away from the level, the level follows by as much.`;
   if (s.kind === "TARGET") return `At the target the trade stays open, and closes once ${x} are given back from the best.`;
   if (s.rupees) return `Each time the profit grows by ${x}, the stop loss moves up by as much.`;
   return `Each time ${symbol} ${s.above ? "falls" : "rises"} ${x}, the level ${s.above ? "falls" : "rises"} by as much. It never goes back.`;
 }
 
-/** The levels of one button: where to enter, take the profit and get out. */
-export function LevelsWindow({ button, symbol, spot, mode, setup, levels, about, onClose }: {
-  button: LevelButton;
+function LimitsWindow({ symbol, spot, mode, levels, onClose }: {
   symbol: string;
   spot: number;
   mode: "PAPER_LIVE" | "DHAN_LIVE";
-  /** How an entry chooses its options: what is ticked on the page now. */
-  setup: Pick<LevelRequest, "expiry" | "boost" | "match_premium" | "atm_basis" | "account_ids">;
   levels: IntradayLevel[];
-  /** What this button would trade now. */
-  about: string | null;
   onClose: () => void;
 }) {
-  const slots = slotsOf(button);
+  const slots = ALL_SLOTS;
   const real = mode === "DHAN_LIVE";
-  const current = (s: LevelSlot) => levelIn(levels, button, s, mode, symbol);
+  const current = (s: LevelSlot) => levelIn(levels, s, mode, symbol);
   // What was there when the window opened: a trailed level may move meanwhile.
   const [before] = useState(() => Object.fromEntries(slots.map((s) => [s.key, draftOf(current(s), s)])) as Record<string, Draft>);
   const [drafts, setDrafts] = useState(before);
@@ -51,11 +44,11 @@ export function LevelsWindow({ button, symbol, spot, mode, setup, levels, about,
     setDrafts((d) => ({ ...d, [key]: { ...d[key]!, ...part } }));
   };
   const changed = slots.map((s) => ({ slot: s, draft: drafts[s.key]! })).filter(({ slot: s, draft }) => !sameDraft(draft, before[s.key]!));
-  const question = real ? realText(button, symbol, changed) : null;
+  const question = real ? realText(symbol, changed) : null;
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const wrong = draftProblem(button, drafts, spot);
+    const wrong = draftProblem(drafts, spot);
     if (wrong) return setProblem(wrong);
     if (question && agreed !== question) return setAgreed(question);
     setBusy(true);
@@ -67,17 +60,15 @@ export function LevelsWindow({ button, symbol, spot, mode, setup, levels, about,
           if (old && isWaiting(old)) took(await removeIntradayLevel(old.id));
           continue;
         }
-        const entry = s.kind === "ENTRY";
         const req: LevelRequest = {
           trading_mode: mode,
-          button,
-          kind: s.kind,
+          button: "ALL",
+          kind: s.kind === "TARGET" ? "TARGET" : "STOP",
           symbol: s.rupees ? null : symbol,
           above: s.above,
           level: draft.level,
           trail: draft.trail,
           trades: draft.trades,
-          ...(entry ? { ...setup, confirmed: real && draft.trades } : {}),
         };
         const same = JSON.stringify(req);
         if (!ids.current.has(same)) ids.current.set(same, crypto.randomUUID());
@@ -94,8 +85,8 @@ export function LevelsWindow({ button, symbol, spot, mode, setup, levels, about,
   };
 
   return (
-    <Window title={`Levels: ${buttonName(button)}`} onClose={onClose}>
-      <form onSubmit={(e) => void save(e)} className="flex min-h-0 flex-col" aria-label={`Levels of ${buttonName(button)}`}>
+    <Window title="Limits for everything" onClose={onClose}>
+      <form onSubmit={(e) => void save(e)} className="flex min-h-0 flex-col" aria-label="Limits for everything">
         <div className="overflow-y-auto px-4">
           <p className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-800 py-3 text-xs text-slate-300">
             <span>
@@ -146,7 +137,7 @@ export function LevelsWindow({ button, symbol, spot, mode, setup, levels, about,
                       onChange={(v) => change(s.key, { trades: v === "trade" })}
                       options={[
                         { value: "tell", label: "Alert only" },
-                        { value: "trade", label: s.kind === "ENTRY" ? "Trade at once" : "Close at once" },
+                        { value: "trade", label: "Close at once" },
                       ]}
                     />
                   </div>
@@ -156,20 +147,12 @@ export function LevelsWindow({ button, symbol, spot, mode, setup, levels, about,
             })}
           </ul>
           <div className="space-y-1.5 border-t border-slate-800 py-3 text-[11px] leading-relaxed text-slate-400">
-            {button === "ALL" ? (
-              <p>
-                The two {symbol} levels close every {symbol} trade of this page. The overall amounts count all open trades together, before charges, and
-                close all of them.
-              </p>
-            ) : (
-              <>
-                {about && <p>{`“Enter” trades what ${button} would trade at that moment. Now: ${about}.`}</p>}
-                <p>An entry works once, and only if the price crosses it while the app is watching. If the market opens beyond it, you get an alert instead.</p>
-                <p>Target and stop loss close only what {button} opened. They can be set before the trade, and wait for it.</p>
-              </>
-            )}
+            <p>
+              These count for all strategies of this page together. The two {symbol} levels close every {symbol} trade. The overall amounts
+              count all open trades, before charges, and close all of them.
+            </p>
+            <p>They follow the choice here, not the mode of a strategy.</p>
             <p>Levels work for one trading day, also with this page closed.</p>
-            {real && <p>After a restart of its server the app is on Paper. Then no real trade opens at a level until you switch to Live again. Closing still works.</p>}
           </div>
         </div>
         <div className="border-t border-slate-800 px-4 py-3">
@@ -181,7 +164,7 @@ export function LevelsWindow({ button, symbol, spot, mode, setup, levels, about,
           <Problem text={problem} />
           <div className="mt-1 flex gap-2">
             <button type="submit" disabled={busy || changed.length === 0} className={`${BUTTON} ${question && agreed === question ? "bg-rose-600 hover:bg-rose-500" : "bg-blue-600 hover:bg-blue-500"}`}>
-              {busy ? "Saving…" : question && agreed === question ? "Yes, save" : "Save levels"}
+              {busy ? "Saving…" : question && agreed === question ? "Yes, save" : "Save limits"}
             </button>
             <button type="button" onClick={onClose} className={QUIET_BUTTON}>
               Cancel
@@ -190,5 +173,25 @@ export function LevelsWindow({ button, symbol, spot, mode, setup, levels, about,
         </div>
       </form>
     </Window>
+  );
+}
+
+/** The limits over all strategies together, out of the way until they are needed. */
+export function OverallLimits({ levels, symbol, spot, mode }: { levels: IntradayLevel[]; symbol: string; spot: number; mode: "PAPER_LIVE" | "DHAN_LIVE" }) {
+  const [setting, setSetting] = useState(false);
+  const mine = levels.filter((l) => l.button === "ALL" && l.trading_mode === mode && isWaiting(l));
+  return (
+    <section aria-label="Limits for everything" className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3 text-xs">
+      <p className="min-w-0 flex-1 basis-52 text-slate-300">
+        <b className="text-slate-100">Limits for everything: </b>
+        {mine.length === 0
+          ? "none"
+          : mine.map((l) => `${l.symbol && l.symbol !== symbol ? `${l.symbol} ` : ""}${slotLabel(l)} ${levelValue(l)}, ${[doesText(l), trailText(l)].filter(Boolean).join(", ")}`).join(" · ")}
+      </p>
+      <button type="button" className={QUIET_BUTTON} onClick={() => setSetting(true)}>
+        {mine.length === 0 ? "Set" : "Change"}
+      </button>
+      {setting && <LimitsWindow symbol={symbol} spot={spot} mode={mode} levels={levels} onClose={() => setSetting(false)} />}
+    </section>
   );
 }

@@ -6,7 +6,7 @@ import { BUTTON, Choice, FIELD, NumberBox, Problem, QUIET_BUTTON, errorText } fr
 import { Window } from "@/components/ui/Window";
 import { listStrategies, saveIntradayButtons } from "@/lib/api/client";
 import type { IntradayButtons, IntradayPlan, IntradayPlanLeg, StrategyResponse } from "@/lib/api/types";
-import { type Chain, READY_PLANS, chooseLegs, offsetText, planFromStrategy } from "@/lib/intradayPlan";
+import { type Chain, READY_PLANS, offsetText, planFromStrategy, strikeNow } from "@/lib/intradayPlan";
 import { useIntradayStore } from "@/stores/intradayStore";
 import { useMarketStore } from "@/stores/marketStore";
 
@@ -19,7 +19,7 @@ function LegRow({ leg, chain, onChange, onRemove }: {
   onChange: (leg: IntradayPlanLeg) => void;
   onRemove: (() => void) | null;
 }) {
-  const now = chooseLegs([leg], chain, { boost: 1, matchPremium: false }).legs[0];
+  const now = strikeNow(leg, chain);
   const name = `leg ${leg.id}`;
   return (
     <li className="flex flex-wrap items-end gap-x-3 gap-y-2 py-3">
@@ -41,10 +41,6 @@ function LegRow({ leg, chain, onChange, onRemove }: {
         Lots
         <NumberBox required min={1} max={500} step={1} value={leg.lots} onChange={(v) => onChange({ ...leg, lots: v ?? 0 })} className={`${FIELD} mt-1 block w-16 py-2`} aria-label={`Lots, ${name}`} />
       </label>
-      <label className={LABEL}>
-        Premium, ₹
-        <NumberBox min={0.05} step="any" placeholder="None" value={leg.premium} onChange={(premium) => onChange({ ...leg, premium })} className={`${FIELD} mt-1 block w-20 py-2`} aria-label={`Premium to match, ${name}`} />
-      </label>
       <div className="flex min-h-9 items-center gap-3 text-xs font-bold">
         <label className="flex cursor-pointer items-center gap-1.5 text-emerald-400">
           <input type="checkbox" className="h-4 w-4 accent-emerald-500" checked={leg.up} onChange={(e) => onChange({ ...leg, up: e.target.checked })} aria-label={`UP trades ${name}`} />
@@ -65,7 +61,7 @@ function LegRow({ leg, chain, onChange, onRemove }: {
 }
 
 /** Which strategy the big buttons trade, and which of its legs belong to UP and DOWN. */
-export function ConfigureWindow({ buttons, chain, onClose }: { buttons: IntradayButtons; chain: Chain; onClose: () => void }) {
+export function ConfigureWindow({ buttons, chain, onClose, onChanged }: { buttons: IntradayButtons; chain: Chain; onClose: () => void; onChanged: () => void }) {
   const saved = useIntradayStore((s) => s.saved);
   const instruments = useMarketStore((s) => s.instruments);
   const [draft, setDraft] = useState(buttons);
@@ -112,7 +108,7 @@ export function ConfigureWindow({ buttons, chain, onClose }: { buttons: Intraday
   const addLeg = () => {
     if (!plan) return;
     const id = String(Math.max(0, ...plan.legs.map((l) => Number(l.id) || 0)) + 1);
-    setLegs([...plan.legs, { id, side: "BUY", kind: "CE", offset: 0, lots: 1, premium: null, up: true, down: false }]);
+    setLegs([...plan.legs, { id, side: "BUY", kind: "CE", offset: 0, lots: 1, up: true, down: false }]);
   };
 
   const save = async (e: React.FormEvent) => {
@@ -121,6 +117,7 @@ export function ConfigureWindow({ buttons, chain, onClose }: { buttons: Intraday
     setProblem(null);
     try {
       saved({ buttons: await saveIntradayButtons(draft) });
+      if (draft.active !== buttons.active) onChanged();
       onClose();
     } catch (err) {
       setProblem(errorText(err));
@@ -185,7 +182,7 @@ export function ConfigureWindow({ buttons, chain, onClose }: { buttons: Intraday
           {plan && (
             <>
               <p className="mt-3 text-[11px] text-slate-400">
-                Tick UP or DOWN to link a leg to that button. SIDEWAYS always trades all legs. Strikes are counted from the one at
+                Tick UP or DOWN to link a leg to that button. SIDEWAYS runs both sides together. Strikes are counted from the one at
                 the money at the moment you press.
               </p>
               <ul className="divide-y divide-slate-800">
@@ -204,18 +201,11 @@ export function ConfigureWindow({ buttons, chain, onClose }: { buttons: Intraday
                   <Plus className="h-3.5 w-3.5" /> Add a leg
                 </button>
               )}
-              <p className="mt-2 text-[11px] text-slate-400">
-                Premium is used only with “Match premium”: the app then takes the strike whose price is nearest to it.
-              </p>
             </>
           )}
 
           <div className="mt-3 border-t border-slate-800 pt-3">
             <div className="flex flex-wrap items-end gap-4">
-              <label className={LABEL}>
-                Boost power: times the lots
-                <NumberBox required min={2} max={10} step={1} value={draft.boost} onChange={(v) => setDraft({ ...draft, boost: v ?? 0 })} className={`${FIELD} mt-1 block w-20 py-2`} />
-              </label>
               <div>
                 <div className={LABEL}>Product at Dhan</div>
                 <div className="mt-1 flex">

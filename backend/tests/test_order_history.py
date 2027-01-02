@@ -134,9 +134,9 @@ async def test_intraday_trades_and_their_copies(db: AsyncSession) -> None:
     found = await see(db, account_names={account: "Mum"})
     assert [(o.group_name, o.step, o.reason, o.account_name) for o in found.orders] == [
         ("Not saved as a strategy", None, None, None),
-        ("Intraday UP", "CLOSED", "Stop loss", "Mum"),
-        ("Intraday UP", "CLOSED", "Stop loss", None),
-        ("Intraday UP", "OPENED", None, None),
+        ("Assisted UP", "CLOSED", "Stop loss", "Mum"),
+        ("Assisted UP", "CLOSED", "Stop loss", None),
+        ("Assisted UP", "OPENED", None, None),
     ]
     assert (await see(db, strategy="intraday")).total == 3 and (await see(db, strategy="none")).total == 1
     assert (await see(db, open_only=True)).total == 0

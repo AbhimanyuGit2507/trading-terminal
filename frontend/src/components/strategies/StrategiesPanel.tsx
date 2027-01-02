@@ -190,7 +190,7 @@ export function StrategiesPanel() {
         if (made) void useOnIntraday(made);
       }}
     >
-      {active === id ? "On the Intraday buttons" : "Use on Intraday"}
+      {active === id ? "On the Assisted buttons" : "Use on the Assisted buttons"}
     </button>
   );
 
@@ -258,7 +258,7 @@ export function StrategiesPanel() {
             </button>
             {onIntraday(s.id, () => {
               const made = planFromStrategy(s, instruments.find((i) => i.symbol === s.symbol)?.strike_step ?? 0);
-              if (!made.plan) setProblem(`"${s.name}" can't be used on the Intraday page. ${made.note}`);
+              if (!made.plan) setProblem(`"${s.name}" can't be used in Assisted Execution. ${made.note}`);
               else if (made.note) say(made.note);
               return made.plan;
             })}
@@ -402,7 +402,7 @@ export function StrategiesPanel() {
       )}
       <Section title="My tested strategies" about="Saved from the Backtest page, with fixed times and stops. They trade only with play money." items={sections.tested} busy={busy} />
       <Section title="Ready-made" about="Built at the prices now. Change anything in the Builder before you place it." items={sections.presets} busy={busy} />
-      <Section title="For the Intraday buttons" about="UP and DOWN trade one half of it, SIDEWAYS all of it." items={sections.plans} busy={busy} />
+      <Section title="For the Assisted Execution buttons" about="UP and DOWN trade one half of it, SIDEWAYS all of it." items={sections.plans} busy={busy} />
       <Section title="To test on past prices" about="Fixed rules for a whole day. A dashed line is the trade after a fall, when it differs from the one after a rise." items={sections.tests} busy={busy} />
       {nothing && !(whose !== "ready" && unfiltered) && <p className={`${CARD} text-xs text-slate-300`}>No strategy fits. Choose All, or clear the search.</p>}
     </div>

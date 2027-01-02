@@ -13,8 +13,13 @@ import { useMarketStore } from "@/stores/marketStore";
 import { useRiskStore } from "@/stores/riskStore";
 import { bannedToday, useStocksStore } from "@/stores/stocksStore";
 import { useStrategyStore } from "@/stores/strategyStore";
+import { LiveCharts } from "@/components/charts/live/LiveCharts";
+import { errorText } from "@/components/ui/panel";
+import { setIntradayMarker } from "@/lib/api/client";
+import { currentRun, markerLabel, keyOf, markersOf, stepOf, toStep } from "@/lib/intradayRuns";
 import { BigButtons } from "./BigButtons";
 import { CandleCard } from "./CandleCard";
+import { PracticeTab } from "./PracticeTab";
 import { RulesTab } from "./RulesTab";
 import { ScreenerWindow } from "./ScreenerWindow";
 import { TradeList } from "./TradeList";
@@ -40,7 +45,7 @@ export function IntradayPanel() {
   const stopped = useRiskStore((s) => Boolean(s.riskState?.daily_kill_switch_active));
   const stocks = useStocksStore((s) => s.data);
 
-  const [tab, setTab] = useState<"trade" | "rules">("trade");
+  const [tab, setTab] = useState<"trade" | "rules" | "learning">("trade");
   const [screening, setScreening] = useState(false);
 
   useEffect(() => {
@@ -83,10 +88,49 @@ export function IntradayPanel() {
   const chosen = useIntradayStore((s) => s.chosen);
   const openRealByRule = (data?.trades ?? []).some((t) => isOpenTrade(t) && t.trading_mode === "DHAN_LIVE" && (t.auto_exit || t.follows_rules || t.stop_price != null || t.target_price != null || t.trail_by != null));
 
+  const { took } = useIntradayStore();
+  const [moveProblem, setMoveProblem] = useState<string | null>(null);
+  const run = data ? currentRun(data.runs, { symbol, expiry, mode }) : null;
+  const set = Object.values(markersOf(data?.levels ?? [], run?.id)).filter((l) => l.symbol && l.kind !== "ENTRY");
+  const marks = set.map((l) => ({
+    id: l.id,
+    kind: l.kind === "TARGET" ? ("TARGET" as const) : ("STOP" as const),
+    label: markerLabel(keyOf(l)),
+    price: l.level,
+  }));
+  // The chart and the slider show the same markers, so moving one here moves it there.
+  const moveMark = async (id: string, price: number) => {
+    const level = set.find((l) => l.id === id);
+    if (!level || !run || (mode !== "PAPER_LIVE" && mode !== "DHAN_LIVE")) return;
+    setMoveProblem(null);
+    try {
+      took(
+        await setIntradayMarker({
+          trading_mode: mode,
+          symbol,
+          expiry: run.expiry,
+          atm_basis: "spot",
+          account_ids: [],
+          id: crypto.randomUUID(),
+          run_id: run.id,
+          kind: level.kind,
+          button: null,
+          unit: "INDEX",
+          level: toStep(price, stepOf("INDEX", spot)),
+          boost: false,
+          match_premium: false,
+        })
+      );
+    } catch (err) {
+      setMoveProblem(errorText(err));
+      void load();
+    }
+  };
+
   return (
-    <div className="mx-auto max-w-5xl space-y-3">
+    <div className="mx-auto max-w-[1700px] space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <Choice label="Intraday" value={tab} onChange={setTab} options={[{ value: "trade", label: "Trade" }, { value: "rules", label: "Rules" }]} />
+        <Choice label="Assisted Execution" value={tab} onChange={setTab} options={[{ value: "trade", label: "Trade" }, { value: "rules", label: "Rules" }, { value: "learning", label: "Learning" }]} />
         <span className={`rounded px-2 py-1 text-[11px] font-bold text-white ${real ? "bg-rose-600" : "bg-blue-600"}`}>
           {real ? "Real money" : mode === "PAPER_LIVE" ? "Paper" : "Sandbox"}
         </span>
@@ -103,10 +147,13 @@ export function IntradayPanel() {
         </div>
       ) : tab === "rules" ? (
         <RulesTab book={data.rules} />
+      ) : tab === "learning" ? (
+        <PracticeTab />
       ) : (
-        <div className="grid items-start gap-3 lg:grid-cols-[3fr_2fr]">
+        <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+          <div className="space-y-3">
           <section className={CARD} aria-label="New trade">
-            <h1 className="sr-only">Intraday trade</h1>
+            <h1 className="sr-only">Assisted Execution</h1>
             <div className="flex flex-wrap items-end gap-3">
               <label className={LABEL}>
                 Index or stock
@@ -154,11 +201,23 @@ export function IntradayPanel() {
               </span>
             </div>
             <div className="mt-3">
-              <BigButtons data={data} chain={chain} symbol={symbol} spot={spot} lotSize={lotSize} expiry={expiry} blocked={blocked} />
+              <BigButtons data={data} chain={chain} symbol={symbol} spot={spot} expiry={expiry} live={live} blocked={blocked} />
             </div>
           </section>
 
+            <TradeList trades={data.trades} runs={data.runs} mode={mode} />
+            {loadProblem && <Problem text={`Your trades could not be refreshed: ${loadProblem}`} />}
+            {openRealByRule && (
+              <p className="rounded-lg border border-amber-500/40 bg-amber-950/40 p-3 text-xs text-slate-200">
+                Automatic exits are sent by this app&apos;s server, not kept at Dhan. If the server or the internet fails, nothing
+                closes the trade, so look at it now and then. You get a message when it is closed, and when something is wrong.
+              </p>
+            )}
+          </div>
+
           <div className="space-y-3">
+            <LiveCharts symbol={symbol} marks={marks} onMoveMark={(id, price) => void moveMark(id, price)} />
+            <Problem text={moveProblem} />
             <CandleCard
               live={live}
               main={{ name: symbol, candle: candles[spotContractId(symbol)] }}
@@ -167,14 +226,6 @@ export function IntradayPanel() {
                 .filter(Boolean)
                 .map((id) => ({ name: id.split(":").slice(3).join(" "), candle: candles[id] }))}
             />
-            <TradeList trades={data.trades} mode={mode} />
-            {loadProblem && <Problem text={`Your trades could not be refreshed: ${loadProblem}`} />}
-            {openRealByRule && (
-              <p className="rounded-lg border border-amber-500/40 bg-amber-950/40 p-3 text-xs text-slate-200">
-                Automatic exits are sent by this app&apos;s server, not kept at Dhan. If the server or the internet fails, nothing
-                closes the trade, so look at it now and then. You get a message when it is closed, and when something is wrong.
-              </p>
-            )}
           </div>
         </div>
       )}

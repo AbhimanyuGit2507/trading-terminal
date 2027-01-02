@@ -9,7 +9,7 @@ const leg = (
   kind: IntradayPlanLeg["kind"],
   offset: number,
   link: "up" | "down"
-): IntradayPlanLeg => ({ id, side, kind, offset, lots: 1, premium: null, up: link === "up", down: link === "down" });
+): IntradayPlanLeg => ({ id, side, kind, offset, lots: 1, up: link === "up", down: link === "down" });
 
 /** To start with, for someone who has not saved a strategy yet. */
 export const READY_PLANS: ReadonlyArray<IntradayPlan & { about: string }> = [
@@ -68,7 +68,6 @@ export function planFromStrategy(strategy: StrategyResponse, strikeStep: number)
       kind: l.option_type,
       offset: Math.max(-60, Math.min(60, Math.round((l.strike - atm) / strikeStep))),
       lots: l.lots,
-      premium: isPriced(l.entry_price) ? l.entry_price : null,
       up: false,
       down: false,
     })
@@ -82,82 +81,20 @@ export function planFromStrategy(strategy: StrategyResponse, strikeStep: number)
   };
 }
 
-export interface ChosenLeg {
-  id: string;
-  side: "BUY" | "SELL";
-  kind: "CE" | "PE";
-  lots: number;
-  strike: number;
-  contractId: string;
-  price: number;
-}
-
 export interface Chain {
   atm: number;
   strikes: readonly number[];
   rows: Record<number, OptionChainRow>;
 }
 
-const FAR_OFF = 0.5; // an option this far from the wanted price is not what was meant
-
-/** The real options behind a button right now, or why it can't be pressed. */
-export function chooseLegs(
-  legs: IntradayPlanLeg[],
-  chain: Chain,
-  how: { boost: number; matchPremium: boolean }
-): { legs: ChosenLeg[]; problem: string | null } {
+/** The option a leg means right now, as far as this screen knows. The server chooses when a button is pressed. */
+export function strikeNow(leg: Pick<IntradayPlanLeg, "kind" | "offset">, chain: Chain): { strike: number; price: number } | null {
   const at = chain.strikes.indexOf(chain.atm);
-  if (legs.length === 0) return { legs: [], problem: "No legs are linked to this button." };
-  if (at < 0) return { legs: [], problem: "The strike at the money is not known yet." };
-  const chosen: ChosenLeg[] = [];
-  let problem: string | null = null;
-  const priceAt = (strike: number, kind: "CE" | "PE") => {
-    const row = chain.rows[strike];
-    const price = row ? (kind === "CE" ? row.ce_ltp : row.pe_ltp) : 0;
-    return isPriced(price) ? price : 0;
-  };
-  for (const l of legs) {
-    const name = `${l.side === "BUY" ? "buy" : "sell"} ${l.kind}`;
-    let strike = chain.strikes[at + l.offset];
-    if (how.matchPremium && l.premium) {
-      const wanted = l.premium;
-      const taken = new Set(chosen.filter((c) => c.kind === l.kind).map((c) => c.strike));
-      const priced = chain.strikes.filter((k) => !taken.has(k) && priceAt(k, l.kind) > 0);
-      strike = priced.reduce<number | undefined>(
-        (best, k) => (best === undefined || Math.abs(priceAt(k, l.kind) - wanted) < Math.abs(priceAt(best, l.kind) - wanted) ? k : best),
-        undefined
-      ) as number;
-      if (strike === undefined || Math.abs(priceAt(strike, l.kind) - wanted) > wanted * FAR_OFF) {
-        problem ??= `No ${l.kind} costs about ₹${wanted}. Change it in Configure, or switch off "Match premium".`;
-        continue;
-      }
-    }
-    const row = strike === undefined ? undefined : chain.rows[strike];
-    const contractId = row ? (l.kind === "CE" ? row.ce_contract_id : row.pe_contract_id) : null;
-    if (strike === undefined || !contractId) {
-      problem ??= `The strike to ${name} is not in the list. Choose one nearer to the money in Configure.`;
-      continue;
-    }
-    const price = priceAt(strike, l.kind);
-    if (!price) problem ??= `${strike} ${l.kind} has no price right now.`;
-    if (chosen.some((c) => c.contractId === contractId)) problem ??= "Two legs came out at the same strike. Move them apart in Configure.";
-    chosen.push({ id: l.id, side: l.side, kind: l.kind, lots: l.lots * how.boost, strike, contractId, price });
-  }
-  return { legs: chosen, problem };
-}
-
-/** "Buy 25000 PE, sell 25100 PE": in the order they are sent. */
-export function legsText(legs: ChosenLeg[]): string {
-  const text = [...legs]
-    .sort((a, b) => Number(a.side === "SELL") - Number(b.side === "SELL"))
-    .map((l) => `${l.side === "BUY" ? "buy" : "sell"} ${l.strike} ${l.kind}${l.lots > 1 ? ` × ${l.lots}` : ""}`)
-    .join(", ");
-  return text && text[0]!.toUpperCase() + text.slice(1);
-}
-
-/** Money received (above 0) or paid for these legs. */
-export function netPremium(legs: ChosenLeg[], lotSize: number): number {
-  return legs.reduce((sum, l) => sum + (l.side === "SELL" ? 1 : -1) * l.price * l.lots * lotSize, 0);
+  const strike = at < 0 ? undefined : chain.strikes[at + leg.offset];
+  if (strike === undefined) return null;
+  const row = chain.rows[strike];
+  const price = row ? (leg.kind === "CE" ? row.ce_ltp : row.pe_ltp) : 0;
+  return { strike, price: isPriced(price) ? price : 0 };
 }
 
 export function offsetText(offset: number): string {
