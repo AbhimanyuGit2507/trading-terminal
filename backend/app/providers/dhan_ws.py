@@ -40,7 +40,12 @@ from app.core.contracts import (
     is_index,
     parse_contract_id,
 )
-from app.core.network import create_dhan_httpx_client, get_egress_proxy_url
+from app.core.network import (
+    create_dhan_httpx_client,
+    get_egress_proxy_url,
+    proxy_failed,
+    proxy_is_down,
+)
 from app.core.stocks import find_stock
 from app.quant.black76 import (
     SIGMA_FLOOR,
@@ -536,12 +541,13 @@ class DhanLiveMarketProvider:
                 continue
             connected_at = time.monotonic()
             try:
-                ws_proxy = (
-                    get_egress_proxy_url() if get_settings().static_egress_proxy_for_ws else None
-                )
+                through = get_settings().static_egress_proxy_for_ws and not proxy_is_down()
+                ws_proxy = get_egress_proxy_url() if through else None
+                reached = False
                 async with websockets.connect(
                     ws_url, ping_interval=20, ping_timeout=10, proxy=ws_proxy
                 ) as ws:
+                    reached = True
                     self._ws = ws
                     self._connected_ws = True
                     await self._send_subscription_diff(ws, self._desired_contracts)
@@ -550,6 +556,11 @@ class DhanLiveMarketProvider:
                 raise
             except (websockets.WebSocketException, OSError, TimeoutError) as exc:
                 logger.warning("Dhan live feed disconnected (%s)", exc.__class__.__name__)
+                # Dhan's own refusal comes as an HTTP answer. Anything else means that the way there is broken.
+                if ws_proxy and not reached and not isinstance(exc, websockets.InvalidStatus):
+                    proxy_failed(exc.__class__.__name__)
+                    backoff = 1.0
+                    continue
 
             # Reached on errors AND on a clean close by the server.
             self._forget_feed_state()

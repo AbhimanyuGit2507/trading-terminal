@@ -83,3 +83,8 @@ async def test_each_login_is_extended_on_its_own(monkeypatch: pytest.MonkeyPatch
     now += timedelta(minutes=30)
     await renew_logins(now, tried, main, hub, notifier)  # type: ignore[arg-type]
     assert (main.calls, mum.calls) == (2, 1)
+
+
+def test_the_closing_time_of_the_admin_window_counts() -> None:
+    later = MarketScheduleService(market_close_ist="17:00")
+    assert should_stay_awake(at(8, 17, 10), later) and not should_stay_awake(at(8, 17, 30), later)

@@ -227,7 +227,7 @@ class DhanExecutionProvider:
         _, headers = self._auth_headers()
         if self._http_client is not None:
             return await self._http_client.request(method, url, headers=headers, json=json_body)
-        async with create_dhan_httpx_client(timeout=15.0) as client:
+        async with create_dhan_httpx_client(orders=True, timeout=15.0) as client:
             return await client.request(method, url, headers=headers, json=json_body)
 
     async def _request(

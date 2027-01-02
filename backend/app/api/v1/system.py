@@ -74,7 +74,7 @@ async def get_egress_ip() -> EgressIpResponse:
             error=proxy_err,
         )
     try:
-        async with create_dhan_httpx_client(timeout=8.0) as client:
+        async with create_dhan_httpx_client(strict=True, timeout=8.0) as client:
             resp = await client.get(settings.egress_ip_check_url)
             resp.raise_for_status()
             data = resp.json()

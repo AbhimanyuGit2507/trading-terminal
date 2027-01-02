@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 import httpx
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_UNTIL = time(16, 5)
+_AFTER_CLOSE = timedelta(minutes=20)  # exits that are late, and the day's last prices
 _EVENING = time(18)  # the evening visit comes from 18:30 on
 _SPARE = timedelta(minutes=15)  # a login should outlast the close by this much
 _TRY_EVERY = timedelta(minutes=30)
@@ -34,8 +34,14 @@ _TRY_EVERY = timedelta(minutes=30)
 _NEXT_VISIT = timedelta(hours=15)
 
 
+def _until(day: date, schedule: MarketScheduleService) -> time:
+    """Until a little after the closing time of the Admin window."""
+    return (datetime.combine(day, schedule.close_time(day)) + _AFTER_CLOSE).time()
+
+
 def should_stay_awake(now: datetime, schedule: MarketScheduleService) -> bool:
-    """Through the trading week, nights and a single holiday included. It sleeps on weekends.
+    """On every trading day of the Admin window until its closing time, and before that so that it is up when the
+    market opens: through the nights of the trading week, a single holiday included. It sleeps on weekends.
 
     From Sunday evening it stays awake: that night has three visits to wake it, the morning alone
     can fail.
@@ -44,11 +50,12 @@ def should_stay_awake(now: datetime, schedule: MarketScheduleService) -> bool:
     server that misses the morning has no stops, no timed exits and soon no Dhan login.
     """
     today, day = now.date(), timedelta(days=1)
-    if schedule.is_trading_day(today) and now.time() <= _UNTIL:
+    over = now.time() > _until(today, schedule)
+    if schedule.is_trading_day(today) and not over:
         return True
     if schedule.is_trading_day(today + day) and now.time() >= _EVENING:
         return True
-    last = today if now.time() > _UNTIL else today - day
+    last = today if over else today - day
     following = last + day
     while not schedule.is_trading_day(last):
         last -= day
@@ -92,7 +99,8 @@ async def renew_logins(
                 await tokens.renew_active_token(session)
             logger.info("A Dhan login was extended")
         except Exception as exc:  # noqa: BLE001 - one account must not stop the others
-            logger.warning("A Dhan login could not be extended: %s", redact_secrets(str(exc)))
+            tokens.renew_problem = redact_secrets(str(exc)) or exc.__class__.__name__
+            logger.warning("A Dhan login could not be extended: %s", tokens.renew_problem)
             notifier.notify(
                 "RISK",
                 f"The Dhan login of {name} could not be extended. It ends {ends:%d %b, %I:%M %p}. "

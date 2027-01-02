@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,8 @@ from app.services.dhan_errors import (
     RATE_LIMIT_CODES,
     parse_dhan_error,
 )
+
+logger = logging.getLogger(__name__)
 
 DHAN_PROFILE_URL = "https://api.dhan.co/v2/profile"
 DHAN_RENEW_URL = "https://api.dhan.co/v2/RenewToken"
@@ -106,6 +109,7 @@ class DhanTokenManager:
         self.force_mock_override: bool = False
         self.token_expired: bool = False
         self.last_message: str | None = None
+        self.renew_problem: str | None = None  # why the last try to extend it failed
         self.data_block_reason: str | None = None
         self.data_block_code: str | None = None
         self._data_retry_at: float = 0.0
@@ -190,6 +194,7 @@ class DhanTokenManager:
         self.force_mock_override = False
         self.token_expired = False
         self._last_verify = None
+        self.renew_problem = None
         self.mark_data_ok()
 
     async def validate_and_save_token(
@@ -414,7 +419,14 @@ class DhanTokenManager:
 
         verdict = await self.verify_token(http_client)
         if verdict is False:
-            self.mark_token_expired("Dhan says this access token is invalid or expired.")
+            early = self.expires_at is not None and (_as_utc(self.expires_at) or datetime.now(UTC)) > datetime.now(UTC)
+            self.mark_token_expired(
+                "Dhan ended this login early. That can happen when a new login or token is made for the same account "
+                "somewhere else. Connect again."
+                if early
+                else "Dhan says this access token is invalid or expired."
+            )
+            logger.warning("Dhan refused the login of %s%s", self.slot, ", before its time was over" if early else "")
             return "TOKEN_EXPIRED"
         if data_api:
             if self.data_block_reason is None or time.monotonic() >= self._data_retry_at:
@@ -442,6 +454,10 @@ class DhanTokenManager:
 
         if exp_utc is not None and exp_utc <= now_utc and not self.force_mock_override:
             self.token_expired = True
+            ended = f"{exp_utc.astimezone(IST):%d %b, %I:%M %p}"
+            self.last_message = f"This Dhan login ended on {ended}: each one lasts 24 hours." + (
+                f" The app could not extend it: {self.renew_problem}" if self.renew_problem else ""
+            )
 
         mode: FeedStatus
         connected = False

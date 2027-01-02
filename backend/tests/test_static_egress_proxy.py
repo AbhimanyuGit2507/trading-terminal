@@ -55,8 +55,7 @@ async def test_create_dhan_httpx_client_applies_proxy_from_env(
     get_settings.cache_clear()
     try:
         async with create_dhan_httpx_client(timeout=5.0) as client:
-            mounts = client._mounts
-            assert len(mounts) >= 1
+            assert client._transport._fixed._pool._proxy_url.port == 11308  # type: ignore[attr-defined]
     finally:
         get_settings.cache_clear()
 
