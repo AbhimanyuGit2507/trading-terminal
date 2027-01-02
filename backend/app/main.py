@@ -27,6 +27,7 @@ from app.api.deps import (
     get_market_provider,
     get_notifier,
     get_paper_engine,
+    get_ready_plans,
     get_risk_guard,
     get_scrip_master,
     get_stock_data,
@@ -263,6 +264,21 @@ async def _timed_exit_loop() -> None:
             logger.error("Timed exits failed: %s", redact_secrets(str(exc)))
 
 
+async def _ready_loop() -> None:
+    """What the big buttons would do, worked out every second; the prices are kept to learn from."""
+    ready = get_ready_plans()
+    while True:
+        await asyncio.sleep(1.0)
+        try:
+            await ready.tick()
+        except asyncio.CancelledError:
+            await ready.close()
+            raise
+        except Exception as exc:  # noqa: BLE001 - this loop must keep running
+            logger.warning("The buttons could not be prepared: %s", redact_secrets(str(exc)))
+            await asyncio.sleep(10.0)
+
+
 async def _guard_loop() -> None:
     """Stop losses and targets of saved strategies, in the mode the user chose for each."""
     watch = get_strategy_guards()
@@ -390,6 +406,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             asyncio.create_task(_strategy_loop()),
             asyncio.create_task(_timed_exit_loop()),
             asyncio.create_task(_guard_loop()),
+            asyncio.create_task(_ready_loop()),
             asyncio.create_task(get_notifier().run()),
             asyncio.create_task(_watch_loop()),
             asyncio.create_task(stay_connected_loop(get_token_manager(), get_account_hub(), get_notifier())),

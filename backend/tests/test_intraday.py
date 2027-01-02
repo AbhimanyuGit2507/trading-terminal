@@ -392,6 +392,10 @@ def test_api(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:
 
     app.dependency_overrides[get_db_session] = session
     app.dependency_overrides[get_intraday_desk] = lambda: room.desk
+
+    from tests.test_intraday_levels import Levels
+
+    Levels(room)  # live prices of the index
     try:
         with TestClient(app) as http:
             base = "/api/v1/intraday"
@@ -417,11 +421,21 @@ def test_api(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:
             url = f"{base}/trades/{body['id']}"
             assert http.patch(url, json={"auto_exit": True, "exit_time": "15:00"}).json()["auto_exit"] is True
             assert http.post(f"{url}/close").json()["status"] == "CLOSED"
-            legs = [{"id": "1", "contract_id": PE, "side": "BUY", "lots": 1}]
-            made = http.post(f"{base}/sets", json={**body, "id": str(uuid.uuid4()), "name": "UP", "legs": legs})
-            assert [t["status"] for t in made.json()["trades"]] == ["OPEN"], made.text
+            press = {
+                "id": str(uuid.uuid4()), "button": "UP", "trading_mode": "PAPER_LIVE", "symbol": "NIFTY",
+                "expiry": EXPIRY.isoformat(), "boost": True,
+            }
+            made = http.post(f"{base}/press", json=press)
+            assert [t["status"] for t in made.json()["trades"]] == ["OPEN", "OPEN"], made.text
+            key = {k: press[k] for k in ("trading_mode", "symbol", "expiry")}
+            assert http.put(f"{base}/mode", json={**key, "mode": "AUTOMATIC"}).json()["runs"][0]["mode"] == "AUTOMATIC"
+            marker = {**key, "id": str(uuid.uuid4()), "kind": "STOP", "unit": "PCT", "level": -5}
+            assert http.post(f"{base}/markers", json=marker).json()["levels"][0]["status"] == "WAITING"
+            assert http.post(f"{base}/markers", json={**marker, "kind": "ENTRY"}).status_code == 422
+            assert http.post(f"{base}/levels/{marker['id']}/act").status_code == 400
+            assert http.get(f"{base}/practice").status_code == 200
             left = http.post(f"{base}/exit-all", json={"trading_mode": "PAPER_LIVE"}).json()
-            assert (left["problem"], [t["status"] for t in left["trades"]]) == (None, ["CLOSED"])
+            assert (left["problem"], [t["status"] for t in left["trades"]]) == (None, ["CLOSED", "CLOSED"])
             assert http.patch(url, json={"auto_exit": False}).status_code == 400
             assert http.patch(f"{base}/trades/{uuid.uuid4()}", json={"auto_exit": False}).status_code == 404
             assert http.post(f"{base}/trades", json={**body, "id": str(uuid.uuid4()), "lots": 999}).status_code == 403

@@ -264,8 +264,8 @@ class Runs:
 
     # ------------------------------------------------------------ One strategy
 
-    async def current(self, session: AsyncSession, key: IntradayRunKey | IntradayPress, *, new_id: UUID | None = None) -> IntradayRunModel:
-        """The strategy the page shows, made if there is none. Not committed."""
+    async def current(self, session: AsyncSession, key: IntradayRunKey | IntradayPress, *, new_id: UUID | None = None, peek: bool = False) -> IntradayRunModel:
+        """The strategy the page shows, made if there is none. Not committed. `peek`: nothing is written at all."""
         buttons = await self._desk.buttons(session)
         plan = self._plan(buttons)
         now = self._desk.now()
@@ -278,7 +278,8 @@ class Runs:
         run = found[-1] if found else None
         mine = await self.trades(session, [run.id]) if run is not None else []
         if run is not None and run.used and not any(t.status not in _DONE for t in mine):
-            await self._close(session, run)
+            if not peek:
+                await self._close(session, run)
             run = None
         if run is None:
             run = IntradayRunModel(
@@ -295,8 +296,9 @@ class Runs:
                 used=False,
                 created_at=now.astimezone(UTC),
             )
-            session.add(run)
-            await session.flush()
+            if not peek:
+                session.add(run)
+                await session.flush()
             return run
         extras = [leg for leg in legs_of(run) if leg.extra]
         new = {leg.id: leg for leg in plan.legs}
@@ -312,7 +314,8 @@ class Runs:
         if not open_legs:
             run.expiry = key.expiry
         run.setup = setup
-        await session.flush()
+        if not peek:
+            await session.flush()
         return run
 
     async def _close(self, session: AsyncSession, run: IntradayRunModel, why: str = FINISHED) -> None:
@@ -421,7 +424,18 @@ class Runs:
 
     # --------------------------------------------------------------- A press
 
-    async def moves(self, session: AsyncSession, req: IntradayPress, run_id: UUID | None = None) -> list[Move]:
+    async def look_ahead(self, req: IntradayPress, run_id: UUID | None = None) -> tuple[list[Move], list[IntradayTradeModel]]:
+        """What this press would mean now, and everything that is open. Writes nothing."""
+        async with self._desk.sessions() as session:
+            with session.no_autoflush:
+                moves = await self.moves(session, req, run_id, peek=True)
+                rows = await self._desk.open_trades(session)
+            session.expunge_all()
+        return moves, rows
+
+    async def moves(
+        self, session: AsyncSession, req: IntradayPress, run_id: UUID | None = None, peek: bool = False
+    ) -> list[Move]:
         """What this press means for every strategy that follows the buttons. Not committed."""
         runs = [
             r
@@ -430,7 +444,7 @@ class Runs:
         ]
         buttons = await self._desk.buttons(session)
         if run_id is None and (buttons.active is not None or not any(r.used for r in runs)):
-            now = await self.current(session, req, new_id=uuid.uuid5(req.id, "run"))
+            now = await self.current(session, req, new_id=uuid.uuid5(req.id, "run"), peek=peek)
             runs = [r for r in runs if r.used and r.id != now.id and r.closed_at is None]
             if now.follows:
                 runs.append(now)
@@ -449,13 +463,13 @@ class Runs:
         return made
 
     async def strikes(
-        self, session: AsyncSession, move: Move, req: IntradayPress, chain: MockChainData
+        self, rows: list[IntradayTradeModel], move: Move, req: IntradayPress, chain: MockChainData
     ) -> tuple[list[IntradaySetLeg], list[str]]:
+        """`rows`: everything that is open."""
         if not move.opening:
             return [], []
         dearer = await self._running_price(move) if req.match_premium else None
         mine = {t.id for t in move.closing}
-        rows = await self._desk.open_trades(session)
         other = {t.contract_id: t.side for t in rows if t.trading_mode == req.trading_mode and t.id not in mine}
         return choose_strikes(move.opening, chain, basis=req.atm_basis, dearer_than=dearer, other_way=other)
 
@@ -508,10 +522,11 @@ class Runs:
         try:
             picked: dict[UUID, tuple[list[IntradaySetLeg], list[str]]] = {}
             failed: dict[UUID, str] = {}
+            rows = await self._desk.open_trades(session)
             for move in work:  # found before anything is closed, so the new side can follow at once
                 try:
                     chain = await self._desk.chain_now(move.run.symbol, move.run.expiry) if move.opening else None
-                    picked[move.run.id] = await self.strikes(session, move, req, chain) if chain else ([], [])
+                    picked[move.run.id] = await self.strikes(rows, move, req, chain) if chain else ([], [])
                 except IntradayError as exc:
                     failed[move.run.id] = reason_of(exc)
             await self._fit_exits(session, work, req.button)

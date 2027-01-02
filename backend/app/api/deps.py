@@ -33,6 +33,8 @@ from app.services.live_strategies import StrategyRunner
 from app.services.notifier import Notifier
 from app.services.paper_engine import PaperEngine
 from app.services.parquet_persistence import save_parquet_dir_to_db
+from app.services.practice import Collector
+from app.services.ready_plans import ReadyPlans
 from app.services.risk_guard import RiskGuardService
 from app.services.screener import Screener
 from app.services.stock_days import Contract, StockData
@@ -221,7 +223,18 @@ def get_intraday_desk() -> IntradayDesk:
         get_stream_owners().view("intraday"),
         get_token_manager(),
         tell=lambda kind, message, key: get_notifier().notify(kind, message, key=key),
+        margin=get_margin_provider(),
     )
+
+
+@lru_cache
+def get_ready_plans() -> ReadyPlans:
+    async def funds() -> float | None:
+        if not get_token_manager().has_live_credentials():
+            return None
+        return (await get_dhan_broker().fetch_fund_limits("LIVE")).available_balance
+
+    return ReadyPlans(get_intraday_desk(), Collector(AsyncSessionLocal), funds)
 
 
 @lru_cache

@@ -57,6 +57,7 @@ from app.providers.dhan_broker import (
     DhanExecutionProvider,
 )
 from app.quant.mock_chain import MockChainData
+from app.quant.option_rows import chain_quotes
 from app.schemas.domain import (
     AccountCopySchema,
     BatchOrderRequest,
@@ -322,7 +323,7 @@ class IntradayDesk:
         margin: MarginProvider | None = None,
     ) -> None:
         self.margin = margin
-        self.hurry_s = HURRY_S
+        self.hurry_s, self.patience_s = HURRY_S, _PATIENCE_S
         self.smart = True  # work the price of new trades and of exits that the user asked for
         self._sessions = sessions
         self._hub = hub
@@ -349,6 +350,7 @@ class IntradayDesk:
         self.stopped_at: datetime | None = None  # the kill switch was used: levels set before it open nothing
         self.confirm_s = 1.0
         self.sessions, self.now, self.tell, self.order_out = sessions, clock, tell, self._order_out
+        self.also_stream: set[str] = set()  # what the buttons would trade
         self.levels = LevelWatch(self)
         self.runs = Runs(self)
 
@@ -582,6 +584,22 @@ class IntradayDesk:
             raise IntradayError("The live option prices are missing right now, so nothing was sent.")
         return replace(chain, spot=spot or chain.spot)
 
+    async def last_chain(self, symbol: str, expiry: date) -> MockChainData:
+        """While the market is closed: the last prices that are known."""
+        chain, _ = await self._market.get_option_chain(symbol, expiry)
+        if not chain.rows or chain.spot <= 0 or chain.expiry != expiry:
+            raise IntradayError("There are no prices of this expiry yet")
+        return chain
+
+    async def quotes_or_last(self, contracts: list[str], chain: MockChainData | None) -> dict[str, LegQuoteSchema]:
+        """Live prices, and while the market is closed the last ones."""
+        if self.levels._is_open(self._clock()):
+            return await self.quotes(contracts)
+        return chain_quotes(chain, contracts, chain.as_of) if chain is not None else {}
+
+    def book_of(self, contract_id: str) -> tuple[int, int] | None:
+        return self._market.sizes(contract_id)
+
     async def _legs_of(self, session: AsyncSession, button: str) -> tuple[IntradayButtonsSchema, list[IntradayPlanLeg]]:
         buttons = await self.buttons(session)
         plan = next((p for p in buttons.plans if p.id == buttons.active), None)
@@ -621,11 +639,10 @@ class IntradayDesk:
     async def legs_at(self, level: IntradayLevelModel, chain: MockChainData, spot: float) -> list[IntradaySetLeg]:
         """What the button would trade with the index or share at this price."""
         req = self._press_of(level)
-        async with self._sessions() as session:
-            legs: list[IntradaySetLeg] = []
-            for move in await self.runs.moves(session, req, level.run_id):
-                legs += (await self.runs.strikes(session, move, req, replace(chain, spot=spot)))[0]
-            await session.rollback()  # only looked
+        moves, rows = await self.runs.look_ahead(req, level.run_id)
+        legs: list[IntradaySetLeg] = []
+        for move in moves:
+            legs += (await self.runs.strikes(rows, move, req, replace(chain, spot=spot)))[0]
         return legs
 
     async def open_by_level(self, level: IntradayLevelModel) -> str:
@@ -825,7 +842,7 @@ class IntradayDesk:
                 product_type=first.product_type,  # type: ignore[arg-type]
                 order_type="LIMIT",
                 limit_buffer_pct=_ENTRY_ROOM_PCT,
-                smart=SmartRule(patience_s=_PATIENCE_S, max_worse_pct=_ENTRY_ROOM_PCT) if self.smart else None,
+                smart=SmartRule(patience_s=self.patience_s, max_worse_pct=_ENTRY_ROOM_PCT) if self.smart else None,
                 account_ids=first.copy_ids,
                 all_or_nothing=len(trades) > 1,
                 legs=[
@@ -997,7 +1014,7 @@ class IntradayDesk:
         out_of: int | None = None,
         by_itself: bool = False,
         still: Callable[[IntradayTradeModel], bool] | None = None,
-        patience_s: float = _PATIENCE_S,
+        patience_s: float | None = None,
     ) -> None:
         """Close what is still open of this trade, or some lots of it, and nothing else.
 
@@ -1040,7 +1057,7 @@ class IntradayDesk:
             await self._send_exit(session, trade, reason, min(lots or held, held), held, how, patience_s)
 
     async def exit_all(
-        self, session: AsyncSession, req: IntradayExitRequest, reason: str = "Closed by you", patience_s: float = _PATIENCE_S
+        self, session: AsyncSession, req: IntradayExitRequest, reason: str = "Closed by you", patience_s: float | None = None
     ) -> IntradayOrdersSchema:
         """Close everything that is open here, sold options first. What protects one that stays is kept."""
         if req.set_id is None and req.run_id is None:
@@ -1062,7 +1079,7 @@ class IntradayDesk:
         return IntradayOrdersSchema(trades=await self._show(session, rows), problem=text or None)
 
     async def leave(
-        self, rows: list[IntradayTradeModel], reason: str, patience_s: float = _PATIENCE_S
+        self, rows: list[IntradayTradeModel], reason: str, patience_s: float | None = None
     ) -> dict[IntradayTradeModel, str]:
         """Close these now, sold ones first. Returns what is still open, and why."""
         if waiting := [t for t in rows if t.id in self._being_placed]:
@@ -1151,16 +1168,15 @@ class IntradayDesk:
             open_quantity=_open_quantity(trade),
         )
 
-    @staticmethod
     def _exit_order(
-        trade: IntradayTradeModel, lots: int, how: str | None = "LIMIT", patience_s: float = _PATIENCE_S
+        self, trade: IntradayTradeModel, lots: int, how: str | None = "LIMIT", patience_s: float | None = None
     ) -> BatchOrderRequest:
         """`how`: LIMIT or MARKET; without it the price is worked, see services/smart_order."""
         return BatchOrderRequest(
             trading_mode=trade.trading_mode,  # type: ignore[arg-type]
             action="SQUARE_OFF_ALL",
             order_type="MARKET" if how == "MARKET" else "LIMIT",
-            smart=SmartRule(patience_s=patience_s) if how is None else None,
+            smart=SmartRule(patience_s=patience_s or self.patience_s) if how is None else None,
             legs=[
                 OrderLegInstruction(
                     contract_id=trade.contract_id,
@@ -1231,7 +1247,7 @@ class IntradayDesk:
             for t in rows
         )
         self._market.keep_streaming(
-            {t.contract_id for t in rows if not _settled(t.contract_id, now)} | self.levels.streams
+            {t.contract_id for t in rows if not _settled(t.contract_id, now)} | self.levels.streams | self.also_stream
         )
         try:
             await self._judge(rows, now)
