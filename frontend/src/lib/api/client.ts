@@ -133,7 +133,7 @@ function shouldReportSlow(path: string): boolean {
 const READ_TIMEOUT_MS = 90_000;
 const QUICK_TIMEOUT_MS = 20_000;
 
-async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
+export async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
   const started = typeof performance !== "undefined" ? performance.now() : 0;
   const termKey = getTerminalKey();
   const limit = timeoutMs ?? (init?.method && init.method !== "GET" ? null : READ_TIMEOUT_MS);

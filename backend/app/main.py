@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.deps import (
     get_account_hub,
+    get_candles,
     get_dhan_broker,
     get_eod_history,
     get_intraday_desk,
@@ -41,6 +42,7 @@ from app.api.v1 import (
     automation,
     backtest,
     broker,
+    candles,
     charts,
     dhan_login,
     guards,
@@ -293,6 +295,18 @@ async def _nse_daily_prices_loop() -> None:
         await asyncio.sleep(1200.0)
 
 
+async def _second_candles_loop() -> None:
+    """Save the 5-second candles of each finished minute."""
+    while True:
+        try:
+            await get_candles().save()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - this loop must keep running
+            logger.warning("5-second candles were not saved: %s", redact_secrets(str(exc)))
+        await asyncio.sleep(60.0)
+
+
 async def _stock_data_loop() -> None:
     """Dhan's list of stock contracts, NSE's ban list and NSE's daily stock figures."""
     data, scrip = get_stock_data(), get_scrip_master()
@@ -380,6 +394,7 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             asyncio.create_task(_watch_loop()),
             asyncio.create_task(stay_connected_loop(get_token_manager(), get_account_hub(), get_notifier())),
             asyncio.create_task(_nse_daily_prices_loop()),
+            asyncio.create_task(_second_candles_loop()),
         ]
 
         # After the loss limit and the exits have started: with years of prices this takes a while.
@@ -455,6 +470,9 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         await get_eod_history().stop()
         await get_stock_data().stop()
         await simulator.stop_ingest_job()
+        with contextlib.suppress(OSError, SQLAlchemyError, TimeoutError):
+            async with asyncio.timeout(3.0):
+                await get_candles().save(everything=True)
     await market_provider.stop()
     if get_db_session not in app_instance.dependency_overrides:
         await engine.dispose()
@@ -558,7 +576,8 @@ async def detailed_request_logging_middleware(request: Request, call_next) -> Re
     # Skip noisy /api/v1/system/client-log echo and healthy rapid /health pings unless verbose
     if path == "/api/v1/system/client-log":
         return response
-    if path == "/health" and response.status_code < 400 and not verbose:
+    # The same for the live charts, which ask every second.
+    if path in ("/health", f"{settings.api_v1_prefix}/candles") and response.status_code < 400 and not verbose:
         return response
 
     line = (
@@ -610,6 +629,7 @@ app.include_router(analytics.router, prefix=settings.api_v1_prefix)
 app.include_router(automation.router, prefix=settings.api_v1_prefix)
 app.include_router(strategy_rules.router, prefix=settings.api_v1_prefix)
 app.include_router(backtest.router, prefix=settings.api_v1_prefix)
+app.include_router(candles.router, prefix=settings.api_v1_prefix)
 app.include_router(charts.router, prefix=settings.api_v1_prefix)
 app.include_router(orders.router, prefix=settings.api_v1_prefix)
 app.include_router(intraday.router, prefix=settings.api_v1_prefix)

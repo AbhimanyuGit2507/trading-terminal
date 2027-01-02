@@ -1,7 +1,7 @@
 """Stop losses, targets and the mode of saved strategies.
 
 Revision ID: 0019_strategy_guards
-Revises: 0017_exit_env
+Revises: 0018_running_strategies
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from alembic import op
 
 revision = "0019_strategy_guards"
-down_revision = "0017_exit_env"
+down_revision = "0018_running_strategies"
 branch_labels = None
 depends_on = None
 
