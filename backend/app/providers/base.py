@@ -41,6 +41,12 @@ class MarketDataProvider(Protocol):
     async def live_spot(self, symbol: str, now: datetime, within: timedelta = ...) -> float | None:
         """The current price of the index or share, never a stored one."""
 
+    def spot_now(self, symbol: str) -> float | None:
+        """The same from the stream alone, at once. None without a fresh one."""
+
+    def sizes(self, contract_id: str) -> tuple[int, int] | None:
+        """How much is wanted and offered altogether: (buy, sell). None while not known."""
+
     async def live_option_chain(self, symbol: str, expiry: date) -> MockChainData | None:
         """Current prices of all strikes, never stored ones."""
 

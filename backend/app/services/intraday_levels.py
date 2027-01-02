@@ -8,6 +8,8 @@ reached the app trades at once or only tells, as the user chose for that level. 
   app was not looking, nothing is traded and the user is told.
 - An exit closes whenever the price is beyond its level, and goes on until everything is closed.
 - After EXIT ALL, the overall limits or the kill switch no waiting level opens anything.
+- A level of a strategy (a marker on the slider) does what the strategy's mode says at that moment: show it, ask for
+  one click, or act. With real money it acts only while the Admin window allows that.
 - Without a live price nothing is traded, and the user is told when that lasts.
 """
 
@@ -28,16 +30,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.calendar import IST, future_contract_for, is_trading_day, options_close
 from app.core.contracts import build_spot_contract_id
 from app.core.money import indian
-from app.db.models import IntradayLevelModel, IntradayTradeModel
+from app.db.models import IntradayLevelModel, IntradayRunModel, IntradayTradeModel
 from app.quant.mock_chain import MockChainData
 from app.schemas.domain import (
+    IntradayExitRequest,
     IntradayLevelCreate,
     IntradayLevelSchema,
-    IntradayPlanLeg,
+    IntradayMarker,
+    IntradayOrdersSchema,
+    IntradayRunLeg,
     IntradaySetCreate,
     IntradaySetLeg,
+    RunMode,
 )
+from app.services.automatic import automatic_real
 from app.services.intraday_base import IntradayError, aware, reason_of
+from app.services.intraday_runs import legs_of, sides_of
 
 if TYPE_CHECKING:
     from app.services.intraday import IntradayDesk
@@ -49,7 +57,6 @@ _SEEN_WITHIN = timedelta(seconds=60)  # an entry counts only if the other side w
 _ANSWER_WITHIN_S = 4.0  # a slow price must not hold up the stops of other trades
 _LOST_AFTER = timedelta(minutes=2)
 _BLIND_AFTER = timedelta(minutes=1)
-_FAR_OFF = 0.5  # an option this far from the wanted price is not what was meant
 _MOST = 60
 _NEAR_PCT = 1.0  # this close to an entry, its options are streamed already
 _PREPARE_EVERY = timedelta(seconds=20)
@@ -57,39 +64,6 @@ _CHAIN_KEPT = timedelta(seconds=60)
 _TICK_WITHIN_S = 2.5  # how long an order waits for the first streamed price of its options
 _AT_WORK = ("BUSY", "CLOSING")
 CLOSED_ALL = "Everything was closed, so this no longer opens by itself."
-
-
-def choose_legs(
-    legs: list[IntradayPlanLeg], chain: MockChainData, *, boost: int, match_premium: bool, basis: str
-) -> list[IntradaySetLeg]:
-    """The real options behind a button right now. The same choice as chooseLegs on the page."""
-    price = {"fut": chain.futures_price, "synth": chain.forward_price}.get(basis, 0.0)
-    price = price if price > 0 else chain.spot
-    rows = sorted(chain.rows, key=lambda r: r.strike)
-    if not legs:
-        raise IntradayError("No legs are linked to this button.")
-    if price <= 0 or not rows:
-        raise IntradayError("The strike at the money is not known.")
-    at = min(range(len(rows)), key=lambda i: abs(rows[i].strike - price))
-    chosen: list[IntradaySetLeg] = []
-    taken: set[tuple[str, float]] = set()
-    for leg in legs:
-        prices = {r.strike: (r.ce_ltp if leg.kind == "CE" else r.pe_ltp) for r in rows}
-        row = rows[at + leg.offset] if 0 <= at + leg.offset < len(rows) else None
-        if match_premium and leg.premium:
-            wanted = leg.premium
-            free = [r for r in rows if prices[r.strike] > 0 and (leg.kind, r.strike) not in taken]
-            row = min(free, key=lambda r: abs(prices[r.strike] - wanted), default=None)
-            if row is None or abs(prices[row.strike] - wanted) > wanted * _FAR_OFF:
-                raise IntradayError(f"No {leg.kind} costs about ₹{wanted:g}.")
-        if row is None:
-            raise IntradayError(f"The strike to {leg.side.lower()} the {leg.kind} is not in the list.")
-        if prices[row.strike] <= 0:
-            raise IntradayError(f"{row.strike:g} {leg.kind} has no price.")
-        taken.add((leg.kind, row.strike))
-        contract_id = row.ce_contract_id if leg.kind == "CE" else row.pe_contract_id
-        chosen.append(IntradaySetLeg(id=leg.id, contract_id=contract_id, side=leg.side, lots=leg.lots * boost))
-    return chosen
 
 
 def legs_text(legs: list[IntradaySetLeg]) -> str:
@@ -134,6 +108,7 @@ class LevelWatch:
         self.watching = False  # a price has to be looked at every second
         self.streams: set[str] = set()
         self.covers: set[UUID] = set()  # trades that a level may close
+        self.how: dict[UUID | None, RunMode] = {}  # what happens at a level, by strategy
 
     # ------------------------------------------------------------ The screen
 
@@ -160,6 +135,7 @@ class LevelWatch:
     def _schema(row: IntradayLevelModel) -> IntradayLevelSchema:
         return IntradayLevelSchema(
             id=row.id,
+            run_id=row.run_id,
             day=row.day,
             trading_mode=row.trading_mode,  # type: ignore[arg-type]
             button=row.button,  # type: ignore[arg-type]
@@ -221,6 +197,7 @@ class LevelWatch:
                 IntradayLevelModel.kind == req.kind,
                 IntradayLevelModel.symbol.is_(None) if req.symbol is None else IntradayLevelModel.symbol == req.symbol,
                 IntradayLevelModel.status.not_in(_AT_WORK),
+                IntradayLevelModel.run_id.is_(None),
             ]
             if req.button in ("SIDEWAYS", "ALL") and req.kind != "ENTRY":
                 slot.append(IntradayLevelModel.above == above)
@@ -263,6 +240,132 @@ class LevelWatch:
             self._near[req.id] = now
         self._desk.look_soon()
 
+    async def mark(self, session: AsyncSession, req: IntradayMarker) -> None:
+        """Put a marker of the slider somewhere, in place of the one that was there."""
+        if await session.get(IntradayLevelModel, req.id) is not None:
+            return
+        now = self._desk.now()
+        day, live = self._day(now), req.trading_mode == "DHAN_LIVE"
+        run = await self._desk.runs.get(session, req.run_id) if req.run_id else await self._desk.runs.current(session, req)
+        if run.closed_at is not None:
+            raise IntradayError("This strategy is already closed.")
+        open_now = [t for t in await self._desk.runs.trades(session, [run.id]) if t.status not in ("CLOSED", "FAILED")]
+        symbol = run.symbol if req.unit == "INDEX" else None
+        value: float | None
+        if symbol is not None:
+            value = await self._desk.live_spot(symbol) if self._is_open(now) else None
+            last = value or await self._desk.last_spot(symbol, run.expiry)
+            if not last:
+                raise IntradayError(f"The price of {symbol} is not known right now. Try again in a moment.")
+            if last == req.level:
+                raise IntradayError(f"{symbol} is at {_show(last)} right now. Choose a level above or below it.")
+            above, step = req.level > last, max(0.05, round(last / 25000, 2))
+            self._check_side(req.kind, above, open_now, legs_of(run))
+        else:
+            value = await self._pct_of(run, open_now, now)
+            above, step = req.kind == "TARGET", 0.05
+            if value is not None and _beyond(above, req.level, value):
+                raise IntradayError(
+                    f"The result is at {value:+.2f}% of the margin now, already past {req.level:+g}%. Choose another level."
+                )
+            if value is None and (req.level <= 0) == above:
+                raise IntradayError("The target must be a profit, for example 3%." if above else "The stop must be a loss, for example −2%.")
+        if req.kind == "ENTRY":
+            assert req.button is not None
+            await self._desk.can_open(session, req.button, run.expiry, day)
+        if live and run.mode == "AUTOMATIC" and day == now.date():
+            self._desk.check_login(req.account_ids, datetime.combine(day, options_close(day), IST))
+        async with self._changing:
+            await session.execute(
+                delete(IntradayLevelModel).where(
+                    IntradayLevelModel.run_id == run.id,
+                    IntradayLevelModel.kind == req.kind,
+                    IntradayLevelModel.button == (req.button or "RUN"),
+                    IntradayLevelModel.status.not_in(_AT_WORK),
+                )
+            )
+            session.add(
+                IntradayLevelModel(
+                    id=req.id,
+                    run_id=run.id,
+                    day=day,
+                    trading_mode=run.trading_mode,
+                    button=req.button or "RUN",
+                    kind=req.kind,
+                    symbol=symbol,
+                    above=above,
+                    first_level=req.level,
+                    level=req.level,
+                    trail=step if req.kind == "TRAIL" else None,
+                    mark=value if req.kind in ("ENTRY", "TRAIL") else None,
+                    trades=True,
+                    setup={
+                        "expiry": run.expiry.isoformat(),
+                        "boost": req.boost,
+                        "match_premium": req.match_premium,
+                        "atm_basis": req.atm_basis,
+                        "account_ids": req.account_ids,
+                    },
+                    used=False,
+                    status="WAITING",
+                    created_at=now.astimezone(UTC),
+                )
+            )
+            await session.commit()
+        if req.kind == "ENTRY" and value is not None:
+            self._near[req.id] = now
+        self._desk.look_soon()
+
+    @staticmethod
+    def _check_side(kind: str, above: bool, trades: list[IntradayTradeModel], legs: list[IntradayRunLeg]) -> None:
+        """While one direction runs, a target can only be on its good side and a stop on the other."""
+        running = sides_of(legs, trades)
+        if kind == "ENTRY" or len(running) != 1:
+            return
+        good = above == (running[0] == "UP")
+        if good != (kind == "TARGET"):
+            where = "above" if (running[0] == "UP") == (kind == "TARGET") else "below"
+            what = "target" if kind == "TARGET" else "stop loss"
+            raise IntradayError(f"{running[0]} is running, so its {what} must be {where} the price now.")
+
+    async def _pct_of(self, run: IntradayRunModel, still: list[IntradayTradeModel], now: datetime) -> float | None:
+        """The result of a strategy in % of its margin, everything it has closed so far included."""
+        if not run.margin or not any(t.filled_quantity for t in still):
+            return None
+        async with self._desk.sessions() as session:
+            every = [t for t in await self._desk.runs.trades(session, [run.id]) if t.filled_quantity]
+        parts = list((await self._desk.results(every)).values())
+        known = [p for p in parts if p is not None]
+        return sum(known) / run.margin * 100 if known and len(known) == len(parts) else None
+
+    async def act(self, session: AsyncSession, level_id: UUID) -> IntradayOrdersSchema:
+        """The one click the app asked for."""
+        row = await session.get(IntradayLevelModel, level_id, populate_existing=True)
+        if row is None or row.status != "ASKING" or row.run_id is None:
+            raise IntradayError("This is no longer waiting for you. Look at your trades.")
+        now = self._desk.now().astimezone(UTC)
+        if row.kind == "ENTRY":
+            if await self._set(row, was="ASKING", status="BUSY", acted_at=now):
+                self._sending[row.id] = task = asyncio.create_task(self._enter(row, f"{row.symbol} at {_show(row.level)}"))
+                await asyncio.shield(task)
+            await session.refresh(row)
+            failed = row.status == "FAILED"
+            return IntradayOrdersSchema(trades=[], problem=row.message if failed else None)
+        if not await self._set(row, was="ASKING", status="DONE", acted_at=now):
+            raise IntradayError("This is no longer waiting for you. Look at your trades.")
+        req = IntradayExitRequest(trading_mode=row.trading_mode, run_id=row.run_id)  # type: ignore[arg-type]
+        hurry = {} if row.kind == "TARGET" else {"patience_s": self._desk.hurry_s}
+        done = await self._desk.exit_all(session, req, reason=(row.message or "Closed by you")[:120], **hurry)
+        if done.problem:  # something is still open: ask again
+            await self._set(row, was="DONE", status="ASKING")
+        return done
+
+    async def dismiss(self, session: AsyncSession, level_id: UUID) -> None:
+        """Not now. An exit counts again once the price was back on the good side."""
+        row = await session.get(IntradayLevelModel, level_id, populate_existing=True)
+        if row is not None:
+            await self._set(row, was="ASKING", status="REACHED")
+
     async def remove(self, session: AsyncSession, level_id: UUID) -> None:
         async with self._changing:
             done = await session.execute(
@@ -277,7 +380,9 @@ class LevelWatch:
 
     # --------------------------------------------------------- By the buttons
 
-    async def check_press(self, session: AsyncSession, req: IntradaySetCreate, symbol: str) -> None:
+    async def check_press(
+        self, session: AsyncSession, req: IntradaySetCreate, symbol: str, run_id: UUID | None = None
+    ) -> None:
         """A trade whose own exit level is already passed would be closed the moment it is open."""
         rows = await session.scalars(
             select(IntradayLevelModel).where(
@@ -287,7 +392,10 @@ class LevelWatch:
                 IntradayLevelModel.kind != "ENTRY",
                 IntradayLevelModel.trades.is_(True),
                 IntradayLevelModel.symbol == symbol,
-                IntradayLevelModel.button.in_((req.name, "ALL")),
+                or_(
+                    IntradayLevelModel.button.in_((req.name, "ALL")) & IntradayLevelModel.run_id.is_(None),
+                    (IntradayLevelModel.button == "RUN") & (IntradayLevelModel.run_id == run_id),
+                ),
             )
         )
         levels = [r for r in rows if not r.used]
@@ -300,16 +408,20 @@ class LevelWatch:
                     "Nothing was sent."
                 )
 
-    async def call_off(self, session: AsyncSession, mode: str, why: str, symbol: str | None = None) -> None:
+    async def call_off(
+        self, session: AsyncSession, mode: str, why: str, symbol: str | None = None, run_id: UUID | None = None
+    ) -> None:
         """Nothing may open by itself any more."""
         found = [
             IntradayLevelModel.trading_mode == mode,
             IntradayLevelModel.kind == "ENTRY",
             IntradayLevelModel.trades.is_(True),
-            IntradayLevelModel.status == "WAITING",
+            IntradayLevelModel.status.in_(("WAITING", "ASKING")),
         ]
         if symbol is not None:
             found.append(IntradayLevelModel.symbol == symbol)
+        if run_id is not None:
+            found.append(IntradayLevelModel.run_id == run_id)
         await session.execute(
             update(IntradayLevelModel).where(*found).values(status="OFF", message=why, acted_at=self._desk.now().astimezone(UTC))
         )
@@ -333,6 +445,8 @@ class LevelWatch:
 
     @staticmethod
     def _name(row: IntradayLevelModel) -> str:
+        if row.button == "RUN":
+            return "this strategy"
         if row.button != "ALL":
             return row.button
         return f"all {row.symbol} trades" if row.symbol else "everything"
@@ -363,9 +477,17 @@ class LevelWatch:
         async with self._desk.sessions() as session:
             rows = list(
                 await session.scalars(
-                    select(IntradayLevelModel).where(IntradayLevelModel.status.in_(("WAITING", *_AT_WORK)))
+                    select(IntradayLevelModel).where(
+                        or_(
+                            IntradayLevelModel.status.in_(("WAITING", "ASKING", *_AT_WORK)),
+                            (IntradayLevelModel.status == "REACHED") & IntradayLevelModel.run_id.is_not(None),
+                        )
+                    )
                 )
             )
+            runs = {r.id: r for r in await self._desk.runs.active(session)}
+            real = await automatic_real(session)
+        self.how = {r.id: self._desk.runs.what_happens(r, real) for r in runs.values()}
         today = [r for r in rows if r.day == now.date()]
         is_open = self._is_open(now)
         self.watching = is_open and bool(today)
@@ -392,7 +514,12 @@ class LevelWatch:
             if row.kind == "ENTRY":
                 await self._look_entry(row, prices.get(row.symbol or ""), stopped, now)
             else:
-                await self._look_exit(row, prices.get(row.symbol or ""), trades, now)
+                await self._look_exit(row, prices.get(row.symbol or ""), trades, now, runs.get(row.run_id) if row.run_id else None)
+
+    def _does(self, row: IntradayLevelModel) -> RunMode:
+        if row.run_id is not None:
+            return self.how.get(row.run_id, "MANUAL")
+        return "AUTOMATIC" if row.trades else "MANUAL"
 
     def _say(self, row: IntradayLevelModel, text: str, tag: str = "") -> None:
         live = row.trading_mode == "DHAN_LIVE"
@@ -413,8 +540,12 @@ class LevelWatch:
         return True
 
     async def _look_entry(self, row: IntradayLevelModel, price: float | None, stopped: datetime | None, now: datetime) -> None:
+        if row.status == "REACHED":
+            return
         if row.trades and stopped is not None and aware(row.created_at) < stopped:
             await self._set(row, status="OFF", message="Trading was stopped.", acted_at=now.astimezone(UTC))
+            return
+        if row.status == "ASKING":
             return
         if self._is_blind(row, price is None, f"your level to enter {row.button}", now) or price is None:
             return
@@ -426,7 +557,12 @@ class LevelWatch:
                 await self._set(row, level=level, mark=mark)
             return
         at = f"{row.symbol} {'rose' if row.above else 'fell'} to {_show(row.level)}"
-        if not row.trades:
+        if self._does(row) == "ASSISTED":
+            text = f"{at}: your level for {row.button}"
+            if await self._set(row, status="ASKING", message=text, acted_at=now.astimezone(UTC)):
+                self._say(row, f"🔔 {text}. It is now at {_show(price)}. Press {row.button} now in the app to trade it.")
+            return
+        if self._does(row) == "MANUAL":
             text = f"{at}: your level for {row.button}."
             if await self._set(row, status="REACHED", message=f"{text} Nothing was traded.", acted_at=now.astimezone(UTC)):
                 self._say(row, f"🔔 {text} It is now at {_show(price)}. Nothing was traded.")
@@ -511,9 +647,17 @@ class LevelWatch:
             self._say(row, f"⚠️ {text}", ":restart")
 
     async def _look_exit(
-        self, row: IntradayLevelModel, price: float | None, trades: list[IntradayTradeModel], now: datetime
+        self,
+        row: IntradayLevelModel,
+        price: float | None,
+        trades: list[IntradayTradeModel],
+        now: datetime,
+        run: IntradayRunModel | None = None,
     ) -> None:
-        about = self._scope(row.button, row.symbol, row.trading_mode, trades)
+        if row.run_id is None:
+            about = self._scope(row.button, row.symbol, row.trading_mode, trades)
+        else:
+            about = [t for t in trades if t.run_id == row.run_id]
         self.covers |= {t.id for t in about}
         still = [t for t in about if t.closing_since is None]
         if row.status == "CLOSING":
@@ -524,12 +668,24 @@ class LevelWatch:
                 await self._set(row, was="CLOSING", status="DONE")
             return
         if not any(t.filled_quantity for t in still):
-            if row.used and not still:
-                await self._set(row, status="OFF", message="The trade was closed.", acted_at=now.astimezone(UTC))
+            if row.used and not still and not (run is not None and run.id in self._desk.runs.busy):
+                await self._set(row, was=row.status, status="OFF", message="The trade was closed.", acted_at=now.astimezone(UTC))
             self._blind.pop(row.id, None)
             return
-        value = price if row.symbol else await self._desk.result_of(still, now)
+        if row.status == "ASKING":
+            return
+        if row.symbol:
+            value = price
+        elif run is not None:
+            value = await self._pct_of(run, still, now)
+        else:
+            value = await self._desk.result_of(still, now)
         if self._is_blind(row, value is None, f"your exit level for {self._name(row)}", now) or value is None:
+            return
+        if row.status == "REACHED":  # seen by the user: it counts again once the price was back
+            slack = abs(row.level) * 0.0002 if row.symbol else 0.1
+            if not _beyond(row.above, row.level - slack if row.above else row.level + slack, value):
+                await self._set(row, was="REACHED", status="WAITING", message=None)
             return
         level, mark, hit = row.level, row.mark, False
         if row.kind == "TARGET":
@@ -549,7 +705,12 @@ class LevelWatch:
                 await self._set(row, level=level, mark=mark, used=True)
             return
         text = self._why(row, value, mark)
-        if not row.trades:
+        if self._does(row) == "ASSISTED":
+            if await self._set(row, status="ASKING", used=True, message=text, acted_at=now.astimezone(UTC)):
+                name = run.name if run is not None else "the strategy"
+                self._say(row, f"🔔 {name}: {text}. Press Exit now in the app to close it.")
+            return
+        if self._does(row) == "MANUAL":
             if await self._set(row, status="REACHED", used=True, message=f"{text}. Nothing was closed.", acted_at=now.astimezone(UTC)):
                 self._say(row, f"🔔 {text}: your exit level for {self._name(row)}. Nothing was closed.")
             return
@@ -561,6 +722,9 @@ class LevelWatch:
 
     @staticmethod
     def _why(row: IntradayLevelModel, value: float, mark: float | None) -> str:
+        if row.run_id is not None:
+            at = f"{row.symbol} at {_show(row.level)}" if row.symbol else f"{row.level:+.2f}% of the margin"
+            return f"{ {'TARGET': 'Target', 'STOP': 'Stop loss'}.get(row.kind, 'Trailing stop loss')} reached: {at}"
         if row.symbol is None:
             if row.kind == "TARGET":
                 back = f", then gave back ₹{indian(row.trail)}" if row.trail else ""

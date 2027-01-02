@@ -179,6 +179,12 @@ class MockStaticProvider:
     def keep_streaming(self, contract_ids: set[str]) -> None:
         """Every price is always available here."""
 
+    def spot_now(self, symbol: str) -> float | None:
+        return None
+
+    def sizes(self, contract_id: str) -> tuple[int, int] | None:
+        return None
+
     def is_streamed(self, contract_ids: list[str]) -> bool:
         return True
 

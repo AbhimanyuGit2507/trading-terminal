@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 import uuid
 from datetime import datetime
 from decimal import Decimal
@@ -19,7 +21,18 @@ from app.providers.base import MarketDataProvider
 from app.schemas.domain import (
     BatchOrderRequest,
     ExecutionResultSchema,
+    LegQuoteSchema,
     OrderFillSchema,
+)
+from app.services.slippage import at_command, slip_pct
+from app.services.smart_order import (
+    WorkBoard,
+    is_wide,
+    price_at,
+    start_price,
+    step_at,
+    wait_for_gap,
+    worst,
 )
 
 
@@ -61,6 +74,55 @@ class VirtualSimulatorBroker:
     def __init__(self, market_provider: MarketDataProvider, account_id: str | None = None) -> None:
         self._market = market_provider
         self._account_id = account_id  # None is the main account
+        self.board = WorkBoard()
+        self.look_every_s = 0.3
+
+    async def _work(
+        self, req: BatchOrderRequest, quotes: dict[str, LegQuoteSchema], as_of: datetime
+    ) -> dict[str, float]:
+        """What a smart order would have got: each step counts only once the other side comes to its price."""
+        assert req.smart is not None
+        rule, opening = req.smart, req.action == "OPEN_LEGS"
+        got: dict[str, float] = {}
+        for side in ("BUY", "SELL"):  # bought ones first, like with real money
+            legs = [i.contract_id for i in req.legs if i.side == side and i.limit_price is None and i.contract_id in quotes]
+            works = {c: self.board.begin(c, side, False, opening, start_price(quotes[c])) for c in legs}
+            began = time.monotonic()
+            gap_until = wait_for_gap(rule) if opening else 0.0
+            try:
+                while left := [c for c in works if c not in got]:
+                    now = time.monotonic() - began
+                    fresh = {c: q for c, q in (await self._market.get_contract_quotes(left, as_of=datetime.now(as_of.tzinfo))).items() if q.ltp > 0}
+                    for c in left:
+                        quote, work = fresh.get(c, quotes[c]), works[c]
+                        far = (quote.ask if side == "BUY" else quote.bid) or quote.ltp
+                        if work.asked == "CANCEL":
+                            raise ValueError("Cancelled by you. Nothing was traded.")
+                        if work.asked == "FILL":
+                            got[c] = far
+                            continue
+                        work.waiting = now < gap_until and is_wide(quote, tick_of(c))
+                        if work.waiting:
+                            continue
+                        work.step = step_at(now, rule.patience_s)
+                        work.price, limit = price_at(work.step, side, quote), worst(side, start_price(quotes[c]), rule.max_worse_pct)
+                        beyond = opening and (work.price > limit if side == "BUY" else work.price < limit)
+                        if beyond:
+                            work.price = limit
+                        if far <= work.price + 1e-9 if side == "BUY" else far >= work.price - 1e-9:
+                            got[c] = far
+                        elif now >= rule.patience_s:
+                            if opening:
+                                raise ValueError(
+                                    f"{contract_name(c)} moved more than {rule.max_worse_pct:g}% away from the price at your "
+                                    "click, so nothing was traded."
+                                )
+                            got[c] = far
+                    if any(c not in got for c in works):
+                        await asyncio.sleep(self.look_every_s)
+            finally:
+                self.board.end(works.values())
+        return got
 
     async def execute_orders(
         self,
@@ -91,6 +153,10 @@ class VirtualSimulatorBroker:
         eval_dt = to_ist(req.as_of) if req.as_of is not None else datetime.now(IST)
         contract_ids = [leg.contract_id for leg in req.legs]
         quotes = await self._market.get_contract_quotes(contract_ids, as_of=eval_dt)
+        slips = {c: at_command(q, self._market.spot_now(parse_contract_id(c).symbol)) for c, q in quotes.items()}
+        worked: dict[str, float] = {}
+        if req.smart is not None and req.trading_mode == "PAPER_LIVE" and self._account_id is None:
+            worked = await self._work(req, quotes, eval_dt)
 
         fills: list[OrderFillSchema] = []
         total_realized_delta = Decimal("0.00")
@@ -104,6 +170,8 @@ class VirtualSimulatorBroker:
 
             if instr.limit_price is not None:
                 raw_px = float(instr.limit_price)
+            elif instr.contract_id in worked:
+                raw_px = worked[instr.contract_id]
             elif instr.contract_id in quotes and quotes[instr.contract_id].ltp > 0:
                 q = quotes[instr.contract_id]
                 if req.trading_mode == "PAPER_LIVE":
@@ -117,6 +185,9 @@ class VirtualSimulatorBroker:
                     "traded. Try again when prices are back, or enter a price yourself."
                 )
 
+            slip = slips.get(instr.contract_id)
+            if slip is not None:
+                slip = {**slip, "spot_done": self._market.spot_now(parsed_cid.symbol)}
             if req.action == "SETTLED_AT_EXPIRY" and raw_px <= 0.0:
                 snapped_px = Decimal("0.00")
             else:
@@ -161,6 +232,7 @@ class VirtualSimulatorBroker:
                         "is_parent": True,
                         "batch_idempotency_key": str(idempotency_key),
                         "leg_id": instr.leg_id,
+                        "slip": slip,
                     },
                     executed_at=eval_dt,
                 )
@@ -211,6 +283,7 @@ class VirtualSimulatorBroker:
                             "is_parent": False,
                             "batch_idempotency_key": str(idempotency_key),
                             "leg_id": instr.leg_id,
+                            "slip": slip,
                         },
                         executed_at=eval_dt,
                     )
@@ -231,6 +304,7 @@ class VirtualSimulatorBroker:
                             fill_price=snapped_px,
                             filled_qty=slice_qty,
                             status="FILLED",
+                            slippage_pct=slip_pct({"slip": slip}, instr.side, snapped_px),
                             executed_at=eval_dt,
                         )
                     )
@@ -260,6 +334,7 @@ class VirtualSimulatorBroker:
                         "is_parent": False,
                         "batch_idempotency_key": str(idempotency_key),
                         "leg_id": instr.leg_id,
+                        "slip": slip,
                     },
                     executed_at=eval_dt,
                 )
@@ -282,6 +357,7 @@ class VirtualSimulatorBroker:
                         fill_price=snapped_px,
                         filled_qty=order_row.quantity,
                         status="FILLED",
+                        slippage_pct=slip_pct({"slip": slip}, instr.side, snapped_px),
                         executed_at=eval_dt,
                     )
                 )

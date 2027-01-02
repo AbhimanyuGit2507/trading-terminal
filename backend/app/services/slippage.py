@@ -10,6 +10,18 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Any
 
+from app.schemas.domain import LegQuoteSchema
+
+
+def at_command(quote: LegQuoteSchema | None, spot: float | None) -> dict[str, float | None] | None:
+    """What to remember when the command is given. The last trade may be old: it counts only between bid and ask."""
+    if quote is None or quote.ltp <= 0:
+        return None
+    price = quote.ltp
+    if 0 < quote.bid <= quote.ask:
+        price = min(max(price, quote.bid), quote.ask)
+    return {"price": round(price, 2), "spot": spot, "delta": 1.0 if quote.option_type == "FUT" else quote.delta, "spot_done": None}
+
 
 def slip_pct(metadata: Mapping[str, Any] | None, side: str, fill_price: Decimal | float | None) -> float | None:
     """In % of the option's price at the command. Above 0: lost. Below 0: gained. None: not known."""

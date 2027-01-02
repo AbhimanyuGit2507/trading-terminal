@@ -229,6 +229,10 @@ class IntradayTradeModel(Base):
     set_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
     set_name: Mapped[str | None] = mapped_column(String(16), nullable=True)
     leg_id: Mapped[str | None] = mapped_column(String(40), nullable=True)  # which leg of the button's setup
+    run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    # Its own stop or target was reached while the app may not close by itself: {"text", "state": ASKING or SEEN}
+    alert: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    slippage_pct: Mapped[float | None] = mapped_column(Float, nullable=True)  # its orders together
     follows_rules: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # loss and profit rules
     contract_id: Mapped[str] = mapped_column(String(64), nullable=False)
     side: Mapped[str] = mapped_column(String(8), nullable=False)
@@ -264,6 +268,48 @@ class IntradayTradeModel(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class IntradayRunModel(Base):
+    """A strategy that the big buttons open and close, with the legs it was started with."""
+
+    __tablename__ = "intraday_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    plan_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(20), nullable=False)
+    expiry: Mapped[date] = mapped_column(Date, nullable=False)
+    trading_mode: Mapped[str] = mapped_column(String(24), nullable=False)
+    legs: Mapped[list[Any]] = mapped_column(JSON, nullable=False)
+    follows: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)  # the big buttons act on it
+    mode: Mapped[str] = mapped_column(String(12), nullable=False)  # MANUAL, ASSISTED or AUTOMATIC
+    setup: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)  # how an entry level chooses its options
+    margin: Mapped[float | None] = mapped_column(Float, nullable=True)  # of what is open, to tell a result in %
+    used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # it has opened something
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+
+
+class QuoteSampleModel(Base):
+    """Five minutes of one option's prices, second by second and packed, to practise on."""
+
+    __tablename__ = "quote_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    contract_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    start: Mapped[int] = mapped_column(Integer, nullable=False)  # seconds after midnight, Indian time
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class PracticeDayModel(Base):
+    """What each way to send an order would have cost on one day."""
+
+    __tablename__ = "practice_days"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    result: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+
 class IntradayLevelModel(Base):
     """A level of the index, or of the profit, at which a button of the Intraday page trades or tells."""
 
@@ -275,6 +321,9 @@ class IntradayLevelModel(Base):
     button: Mapped[str] = mapped_column(String(16), nullable=False)  # UP, DOWN, SIDEWAYS or ALL
     kind: Mapped[str] = mapped_column(String(8), nullable=False)  # ENTRY, TARGET or STOP
     symbol: Mapped[str | None] = mapped_column(String(20), nullable=True)  # empty: rupees, everything together
+    # The strategy that it belongs to. Its exits are for button RUN: at an index level, or without a symbol in % of
+    # the margin. What happens when such a level is reached is up to the strategy's mode, not to `trades`.
+    run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     above: Mapped[bool] = mapped_column(Boolean, nullable=False)  # reached from below, or from above
     first_level: Mapped[float] = mapped_column(Float, nullable=False)  # as the user set it
     level: Mapped[float] = mapped_column(Float, nullable=False)  # where it has moved to

@@ -29,6 +29,7 @@ from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -48,7 +49,7 @@ from app.core.contracts import contract_name, parse_contract_id
 from app.core.money import indian
 from app.core.stocks import listed_stocks
 from app.db.models import IntradayLevelModel, IntradayTradeModel, VirtualOrderModel
-from app.providers.base import ExecutionProvider, MarketDataProvider
+from app.providers.base import ExecutionProvider, MarginProvider, MarketDataProvider
 from app.providers.dhan_broker import (
     FINAL_STATUSES,
     WORKING_STATUSES,
@@ -60,10 +61,12 @@ from app.schemas.domain import (
     AccountCopySchema,
     BatchOrderRequest,
     ExecutionResultSchema,
+    IntradayAlert,
     IntradayButtonsSchema,
     IntradayExitRequest,
     IntradayOrdersSchema,
     IntradayPlanLeg,
+    IntradayPress,
     IntradayRule,
     IntradayRulesSchema,
     IntradaySetCreate,
@@ -73,8 +76,10 @@ from app.schemas.domain import (
     IntradayTradeCreate,
     IntradayTradeSchema,
     IntradayTradeUpdate,
+    IntradayWorking,
     LegQuoteSchema,
     OrderLegInstruction,
+    SmartRule,
 )
 from app.services.accounts import AccountHub, TradeOrders
 from app.services.app_settings import read_setting, write_setting
@@ -82,7 +87,10 @@ from app.services.dhan_auth import DhanAuthError, DhanTokenManager
 from app.services.intraday_base import IntradayError
 from app.services.intraday_base import aware as _aware
 from app.services.intraday_base import reason_of as _reason
-from app.services.intraday_levels import CLOSED_ALL, LevelWatch, choose_legs, legs_text, set_id_of
+from app.services.intraday_levels import CLOSED_ALL, LevelWatch, legs_text, set_id_of
+from app.services.intraday_runs import FINISHED, Runs
+from app.services.slippage import together
+from app.services.smart_order import STEPS
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +100,9 @@ _BUTTONS_KEY = "intraday_buttons_v1"
 _STOCKS_KEY = "intraday_stocks_v1"
 # One press should fill in a moving market too, but never at any price.
 _ENTRY_ROOM_PCT = 2.0
+_PATIENCE_S = 20.0  # a smart order is at the other side of the gap after 6 seconds, and given up or forced after these
+HURRY_S = 3.0  # an exit at a stop
+_LET_GO_S = 8.0  # for an order that is still being worked to be taken back
 _REACHED_KEY = "intraday_reached_v1"  # the day limits that were reached, by mode
 _OPEN = time(9, 15)
 EARLIEST_EXIT = time(9, 20)
@@ -127,6 +138,7 @@ class _Orders:
     unsure: bool = False
     priced: bool = True
     error: str | None = None
+    slips: list[tuple[float | None, float]] = field(default_factory=list)
 
     def add(self, result: ExecutionResultSchema | None, contract_id: str) -> None:
         if result is None:
@@ -137,6 +149,7 @@ class _Orders:
             self.sent = True
             self.quantity += fill.filled_qty
             self.value += fill.fill_price * fill.filled_qty
+            self.slips.append((fill.slippage_pct, float(fill.fill_price) * fill.filled_qty))
             self.priced = self.priced and (fill.price_known or not fill.filled_qty)
             self.error = fill.oms_error or self.error
             if fill.status in WORKING_STATUSES and fill.broker_order_id:
@@ -193,6 +206,15 @@ def _way(side: str) -> int:
 
 def _watches_price(trade: IntradayTradeModel) -> bool:
     return any(p is not None for p in (trade.stop_price, trade.target_price, trade.trail_by))
+
+
+def _group(trade: IntradayTradeModel) -> UUID:
+    """What belongs together: a sold option and what protects it."""
+    return trade.run_id or trade.set_id or trade.id
+
+
+def _tradeable_day(symbol: str, expiry: date, now: datetime) -> bool:
+    return is_trading_day(now.date()) and _OPEN <= now.time() < contract_close(expiry, now.date(), symbol)
 
 
 def _entry_key(trade: IntradayTradeModel) -> UUID:
@@ -297,7 +319,11 @@ class IntradayDesk:
         tokens: DhanTokenManager,
         tell: Callable[[str, str, str], None],
         clock: Callable[[], datetime] = lambda: datetime.now(IST),
+        margin: MarginProvider | None = None,
     ) -> None:
+        self.margin = margin
+        self.hurry_s = HURRY_S
+        self.smart = True  # work the price of new trades and of exits that the user asked for
         self._sessions = sessions
         self._hub = hub
         self._execution = execution
@@ -324,6 +350,7 @@ class IntradayDesk:
         self.confirm_s = 1.0
         self.sessions, self.now, self.tell, self.order_out = sessions, clock, tell, self._order_out
         self.levels = LevelWatch(self)
+        self.runs = Runs(self)
 
     # ------------------------------------------------------ One at a time
 
@@ -444,7 +471,9 @@ class IntradayDesk:
             await self._place(session, [trade])
         return (await self._show(session, [trade]))[0]
 
-    async def open_set(self, session: AsyncSession, req: IntradaySetCreate) -> IntradayOrdersSchema:
+    async def open_set(
+        self, session: AsyncSession, req: IntradaySetCreate, run_id: UUID | None = None
+    ) -> IntradayOrdersSchema:
         """Everything that UP, DOWN or SIDEWAYS stands for, as one order: bought options first."""
         if known := await self._of_set(session, req.id):
             return IntradayOrdersSchema(trades=await self._show(session, known))
@@ -481,18 +510,19 @@ class IntradayDesk:
             end = [datetime.combine(now.date(), _stops_trading(c, now.date()), IST) for c in contracts] if watched else []
             if until := [at for auto, at in times.values() if auto] + end:
                 self._check_logins(req.account_ids, max(until))
-        await self.levels.check_press(session, req, parse_contract_id(contracts[0]).symbol)
+        await self.levels.check_press(session, req, parse_contract_id(contracts[0]).symbol, run_id)
         async with self._opening:
             if known := await self._of_set(session, req.id):
                 return IntradayOrdersSchema(trades=await self._show(session, known))
-            for contract_id in contracts:
-                await self._check_free(session, contract_id, req.trading_mode)
+            for leg in req.legs:
+                await self._check_free(session, leg.contract_id, req.trading_mode, leg.side if run_id else None)
             await self._live_quotes(contracts, now)
             trades = []
             for leg in sorted(req.legs, key=lambda leg: leg.side != "BUY"):
                 auto, at = times[leg.contract_id]
                 trade = self._new(uuid.uuid5(req.id, leg.id), leg.contract_id, leg.side, leg.lots, req, at, now, auto)
                 trade.set_id, trade.set_name, trade.leg_id, trade.follows_rules = req.id, req.name, leg.id, follows
+                trade.run_id = run_id
                 trades.append(trade)
             said = await self._place(session, trades)
         problem = await self._half_done(session, trades, said)
@@ -522,6 +552,36 @@ class IntradayDesk:
         rows = await session.scalars(select(IntradayTradeModel).where(IntradayTradeModel.status.not_in(_DONE)))
         return list(rows.all())
 
+    def is_being_placed(self, trade_id: UUID) -> bool:
+        return trade_id in self._being_placed
+
+    def note(self, text: str) -> None:
+        logger.info(text)
+
+    def lot_size(self, contract_id: str) -> int:
+        return get_instrument_spec(parse_contract_id(contract_id).symbol, _expiry(contract_id)).lot_size
+
+    async def quotes(self, contracts: list[str]) -> dict[str, LegQuoteSchema]:
+        """Live prices only."""
+        found = await self._market.get_contract_quotes(contracts, as_of=self._clock()) if contracts else {}
+        return {c: q for c, q in found.items() if q.is_live and q.ltp > 0}
+
+    async def results(self, trades: list[IntradayTradeModel]) -> dict[UUID, float | None]:
+        return await self._results(trades, self._clock())
+
+    async def show_many(self, session: AsyncSession, trades: list[IntradayTradeModel]) -> list[IntradayTradeSchema]:
+        return await self._show(session, trades)
+
+    async def chain_now(self, symbol: str, expiry: date) -> MockChainData:
+        """The prices of every strike, seen from where the index or share is at this moment."""
+        now = self._clock()
+        if not _tradeable_day(symbol, expiry, now):
+            raise IntradayError("The market is closed for these options, so nothing was sent.")
+        chain, spot = await asyncio.gather(self.live_chain(symbol, expiry), self.live_spot(symbol))
+        if chain is None or not (spot or chain.spot):
+            raise IntradayError("The live option prices are missing right now, so nothing was sent.")
+        return replace(chain, spot=spot or chain.spot)
+
     async def _legs_of(self, session: AsyncSession, button: str) -> tuple[IntradayButtonsSchema, list[IntradayPlanLeg]]:
         buttons = await self.buttons(session)
         plan = next((p for p in buttons.plans if p.id == buttons.active), None)
@@ -543,43 +603,50 @@ class IntradayDesk:
     def is_streamed(self, contract_ids: list[str]) -> bool:
         return self._market.is_streamed(contract_ids)
 
+    @staticmethod
+    def _press_of(level: IntradayLevelModel) -> IntradayPress:
+        assert level.symbol is not None
+        return IntradayPress(
+            id=set_id_of(level.id),
+            button=level.button,  # type: ignore[arg-type]
+            trading_mode=level.trading_mode,  # type: ignore[arg-type]
+            symbol=level.symbol,
+            expiry=date.fromisoformat(level.setup["expiry"]),
+            boost=level.setup["boost"],
+            match_premium=level.setup["match_premium"],
+            atm_basis=level.setup["atm_basis"],
+            account_ids=level.setup["account_ids"],
+        )
+
     async def legs_at(self, level: IntradayLevelModel, chain: MockChainData, spot: float) -> list[IntradaySetLeg]:
         """What the button would trade with the index or share at this price."""
+        req = self._press_of(level)
         async with self._sessions() as session:
-            buttons, legs = await self._legs_of(session, level.button)
-        return choose_legs(
-            legs,
-            replace(chain, spot=spot),
-            boost=buttons.boost if level.setup["boost"] else 1,
-            match_premium=level.setup["match_premium"],
-            basis=level.setup["atm_basis"],
-        )
+            legs: list[IntradaySetLeg] = []
+            for move in await self.runs.moves(session, req, level.run_id):
+                legs += (await self.runs.strikes(session, move, req, replace(chain, spot=spot)))[0]
+            await session.rollback()  # only looked
+        return legs
 
     async def open_by_level(self, level: IntradayLevelModel) -> str:
         """What a press of the button would open right now. Returns what to tell."""
         assert level.symbol is not None
-        chain = await self.levels.chain(level, new=level.setup["match_premium"])
+        chain = await self.levels.chain(level, new=False)
         spot = await self.live_spot(level.symbol)
         if spot is None:
             raise IntradayError("The live price is missing.")
-        chosen = await self.legs_at(level, chain, spot)
-        await self.levels.stream(level, [leg.contract_id for leg in chosen])
+        await self.levels.stream(level, [leg.contract_id for leg in await self.legs_at(level, chain, spot)])
         async with self._sessions() as session:
-            buttons = await self.buttons(session)
-            req = IntradaySetCreate(
-                id=set_id_of(level.id),
-                name=level.button,  # type: ignore[arg-type]
-                trading_mode=level.trading_mode,  # type: ignore[arg-type]
-                product_type=buttons.product_type,
-                legs=chosen,
-                account_ids=level.setup["account_ids"],
-            )
-            done = await self.open_set(session, req)
-        return f"{level.button} was traded: {legs_text(chosen)}." + (f" {done.problem}" if done.problem else "")
+            done = await self.runs.press(session, self._press_of(level), level.run_id)
+        opened = [t for t in done.trades if t.exit_reason is None]
+        if not opened and done.problem:
+            raise IntradayError(done.problem)
+        legs = [IntradaySetLeg(id=str(n), contract_id=t.contract_id, side=t.side, lots=t.lots) for n, t in enumerate(opened)]
+        return f"{level.button} was traded: {legs_text(legs)}." + (f" {done.problem}" if done.problem else "")
 
     async def was_opened(self, level_id: UUID) -> bool:
         async with self._sessions() as session:
-            return any(t.status != "FAILED" for t in await self._of_set(session, set_id_of(level_id)))
+            return await self.runs.was_pressed(session, set_id_of(level_id))
 
     async def result_of(self, trades: list[IntradayTradeModel], now: datetime) -> float | None:
         """Profit or loss of these, with the parts of their baskets that are closed already. None if unknown."""
@@ -716,19 +783,29 @@ class IntradayDesk:
                     "first. Nothing was sent."
                 )
 
-    async def _check_free(self, session: AsyncSession, contract_id: str, mode: str) -> None:
-        """Dhan keeps one position per contract, so a second trade in it could not be closed apart."""
-        name = contract_name(contract_id)
-        taken = await session.scalar(
-            select(IntradayTradeModel.id).where(
+    async def _others_in(self, session: AsyncSession, contract_id: str, mode: str, but: UUID | None = None) -> list[IntradayTradeModel]:
+        rows = await session.scalars(
+            select(IntradayTradeModel).where(
                 IntradayTradeModel.contract_id == contract_id,
                 IntradayTradeModel.trading_mode == mode,
                 IntradayTradeModel.status.not_in(_DONE),
             )
         )
-        if taken is not None:
+        return [t for t in rows.all() if t.id != but]
+
+    async def _check_free(self, session: AsyncSession, contract_id: str, mode: str, side: str | None = None) -> None:
+        """Dhan keeps one position per contract. Two strategies may share it on the same side: their sum is compared."""
+        name = contract_name(contract_id)
+        taken = await self._others_in(session, contract_id, mode)
+        if taken and side is None:
             raise IntradayError(f"You already have an open trade in {name}. Close it first.")
-        if mode == "DHAN_LIVE" and await self._hub.main_position(contract_id):
+        if any(t.side != side for t in taken):
+            raise IntradayError(
+                f"{name} is already open the other way round. Dhan counts both as one and they would cancel each other "
+                "out, so nothing was sent."
+            )
+        ours = sum(_open_quantity(t) * _way(t.side) for t in taken)
+        if mode == "DHAN_LIVE" and await self._hub.main_position(contract_id) != ours:
             raise IntradayError(
                 f"Your Dhan account already holds {name}. The app could not tell the two apart, so choose "
                 "another strike or close that position first."
@@ -748,6 +825,7 @@ class IntradayDesk:
                 product_type=first.product_type,  # type: ignore[arg-type]
                 order_type="LIMIT",
                 limit_buffer_pct=_ENTRY_ROOM_PCT,
+                smart=SmartRule(patience_s=_PATIENCE_S, max_worse_pct=_ENTRY_ROOM_PCT) if self.smart else None,
                 account_ids=first.copy_ids,
                 all_or_nothing=len(trades) > 1,
                 legs=[
@@ -815,6 +893,7 @@ class IntradayDesk:
             self._filled_at[trade.id] = self._clock()
         trade.filled_quantity, trade.closed_quantity = entry.quantity, exits.quantity
         trade.entry_price, trade.exit_price = entry.price, exits.price
+        trade.slippage_pct = together([*entry.slips, *exits.slips])
         if not entry.sent:
             if all_sent:
                 self._finish(trade, "FAILED", "Not sent, because an option before it did not go through.")
@@ -881,8 +960,12 @@ class IntradayDesk:
         if not _is_live(trade) or not ours:
             return
 
+        # Another strategy may hold the same option: what is missing is taken off one of them, not off both.
         async def held() -> int:
-            return min(ours, max(0, _way(trade.side) * await self._hub.main_position(trade.contract_id)))
+            async with self._sessions() as own:
+                others = await self._others_in(own, trade.contract_id, trade.trading_mode, but=trade.id)
+            theirs = sum(_open_quantity(t) for t in others if t.side == trade.side)
+            return min(ours, max(0, _way(trade.side) * await self._hub.main_position(trade.contract_id) - theirs))
 
         # The kill switch made sure at Dhan that nothing is open any more.
         stopped = self._stopped_at is not None and self._stopped_at >= _aware(trade.opened_at)
@@ -914,6 +997,7 @@ class IntradayDesk:
         out_of: int | None = None,
         by_itself: bool = False,
         still: Callable[[IntradayTradeModel], bool] | None = None,
+        patience_s: float = _PATIENCE_S,
     ) -> None:
         """Close what is still open of this trade, or some lots of it, and nothing else.
 
@@ -951,38 +1035,58 @@ class IntradayDesk:
                 return
             if lots is not None and out_of is not None and held != out_of:
                 raise IntradayError(f"{held} lot(s) are open now, not {out_of}, so nothing more was sent.")
-            await self._send_exit(session, trade, reason, min(lots or held, held), held)
+            # By itself at once, as a market order. If that did not work: with a limit far enough from the price.
+            how = None if not by_itself and self.smart else "LIMIT" if trade_id in self._failures or not by_itself else "MARKET"
+            await self._send_exit(session, trade, reason, min(lots or held, held), held, how, patience_s)
 
-    async def exit_all(self, session: AsyncSession, req: IntradayExitRequest) -> IntradayOrdersSchema:
+    async def exit_all(
+        self, session: AsyncSession, req: IntradayExitRequest, reason: str = "Closed by you", patience_s: float = _PATIENCE_S
+    ) -> IntradayOrdersSchema:
         """Close everything that is open here, sold options first. What protects one that stays is kept."""
-        if req.set_id is None:
+        if req.set_id is None and req.run_id is None:
             await self.levels.call_off(session, req.trading_mode, CLOSED_ALL)
+        elif req.run_id is not None:
+            await self.levels.call_off(session, req.trading_mode, FINISHED, run_id=req.run_id)
         query = select(IntradayTradeModel).where(
             IntradayTradeModel.trading_mode == req.trading_mode, IntradayTradeModel.status.not_in(_DONE)
         )
         if req.set_id is not None:
             query = query.where(IntradayTradeModel.set_id == req.set_id)
+        if req.run_id is not None:
+            query = query.where(IntradayTradeModel.run_id == req.run_id)
         rows = list((await session.scalars(query)).all())
-        problems: list[str] = []
-        uncovered: set[UUID | None] = set()
-
-        async def leave(trade: IntradayTradeModel) -> None:
-            try:
-                await self.close(trade.id, "Closed by you")
-            except _TROUBLE as exc:
-                problems.append(f"{contract_name(trade.contract_id)}: {_reason(exc)}")
-                if trade.side == "SELL":
-                    uncovered.add(trade.set_id or trade.id)
-
-        await asyncio.gather(*(leave(t) for t in rows if t.side == "SELL"))
-        kept = [t for t in rows if t.side == "BUY" and t.set_id is not None and t.set_id in uncovered]
-        await asyncio.gather(*(leave(t) for t in rows if t.side == "BUY" and t not in kept))
-        if kept:
-            names = ", ".join(contract_name(t.contract_id) for t in kept)
-            problems.append(f"{names} stays open for now, because it protects a sold option that is not closed yet. Press again.")
+        problems = await self.leave(rows, reason, patience_s)
         for trade in rows:
             await session.refresh(trade)
-        return IntradayOrdersSchema(trades=await self._show(session, rows), problem=" ".join(problems) or None)
+        text = " ".join(f"{contract_name(t.contract_id)}: {why}" for t, why in problems.items())
+        return IntradayOrdersSchema(trades=await self._show(session, rows), problem=text or None)
+
+    async def leave(
+        self, rows: list[IntradayTradeModel], reason: str, patience_s: float = _PATIENCE_S
+    ) -> dict[IntradayTradeModel, str]:
+        """Close these now, sold ones first. Returns what is still open, and why."""
+        if waiting := [t for t in rows if t.id in self._being_placed]:
+            self._broker.board.cancel_entries(_is_live(waiting[0]))
+            end = asyncio.get_running_loop().time() + _LET_GO_S
+            while any(t.id in self._being_placed for t in waiting) and asyncio.get_running_loop().time() < end:
+                await asyncio.sleep(0.1)
+        problems: dict[IntradayTradeModel, str] = {}
+        uncovered: set[UUID] = set()
+
+        async def one(trade: IntradayTradeModel) -> None:
+            try:
+                await self.close(trade.id, reason, patience_s=patience_s)
+            except _TROUBLE as exc:
+                problems[trade] = _reason(exc)
+                if trade.side == "SELL":
+                    uncovered.add(_group(trade))
+
+        await asyncio.gather(*(one(t) for t in rows if t.side == "SELL"))
+        kept = [t for t in rows if t.side == "BUY" and _group(t) in uncovered]
+        await asyncio.gather(*(one(t) for t in rows if t.side == "BUY" and t not in kept))
+        for trade in kept:
+            problems[trade] = "It stays open for now, because it protects a sold option that is not closed yet. Press again."
+        return problems
 
     async def _order_out(self, trade_ids: Iterable[UUID], reason: str, by_rule: bool = False) -> None:
         """Mark these for closing. The watch then closes them, and tries again until they are."""
@@ -998,7 +1102,14 @@ class IntradayDesk:
         self._look_now.set()
 
     async def _send_exit(
-        self, session: AsyncSession, trade: IntradayTradeModel, reason: str, lots: int, held: int
+        self,
+        session: AsyncSession,
+        trade: IntradayTradeModel,
+        reason: str,
+        lots: int,
+        held: int,
+        how: str | None,
+        patience_s: float,
     ) -> None:
         if not _is_live(trade):
             quotes = await self._market.get_contract_quotes([trade.contract_id], as_of=self._clock())
@@ -1015,7 +1126,7 @@ class IntradayDesk:
             async with self._sessions() as orders:
                 result = await self._hub.execute(
                     orders,
-                    self._exit_order(trade, lots),
+                    self._exit_order(trade, lots, how, patience_s),
                     self._exit_key(trade, number),
                     self._execution,
                     self._own_orders(trade),
@@ -1041,11 +1152,15 @@ class IntradayDesk:
         )
 
     @staticmethod
-    def _exit_order(trade: IntradayTradeModel, lots: int) -> BatchOrderRequest:
+    def _exit_order(
+        trade: IntradayTradeModel, lots: int, how: str | None = "LIMIT", patience_s: float = _PATIENCE_S
+    ) -> BatchOrderRequest:
+        """`how`: LIMIT or MARKET; without it the price is worked, see services/smart_order."""
         return BatchOrderRequest(
             trading_mode=trade.trading_mode,  # type: ignore[arg-type]
             action="SQUARE_OFF_ALL",
-            order_type="LIMIT",
+            order_type="MARKET" if how == "MARKET" else "LIMIT",
+            smart=SmartRule(patience_s=patience_s) if how is None else None,
             legs=[
                 OrderLegInstruction(
                     contract_id=trade.contract_id,
@@ -1107,6 +1222,10 @@ class IntradayDesk:
             await self.levels.look(list(rows), now)
         except _TROUBLE as exc:
             logger.warning("Could not check the levels: %s", _reason(exc))
+        try:
+            await self.runs.look(list(rows), now)
+        except _TROUBLE as exc:
+            logger.warning("Could not check the running strategies: %s", _reason(exc))
         self.watching_prices = self.levels.watching or any(
             (_watches_price(t) or t.follows_rules or t.closing_since is not None) and _tradeable(t.contract_id, now)
             for t in rows
@@ -1207,10 +1326,11 @@ class IntradayDesk:
 
     async def _protects(self, trade: IntradayTradeModel, now: datetime) -> str | None:
         """A sold option of the same set that is on its way out too. It must be closed first."""
-        if trade.side != "BUY" or trade.set_id is None:
+        if trade.side != "BUY" or _group(trade) == trade.id:
             return None
         async with self._sessions() as session:
-            for other in await self._of_set(session, trade.set_id):
+            others = await self.runs.trades(session, [trade.run_id]) if trade.run_id else await self._of_set(session, _group(trade))
+            for other in others:
                 leaving = other.closing_since is not None or (other.auto_exit and _aware(other.exit_at) <= now)
                 if other.side == "SELL" and other.status not in _DONE and leaving:
                     return contract_name(other.contract_id)
@@ -1252,6 +1372,8 @@ class IntradayDesk:
                     await self._has_it_filled(trade.id, now)
                 if _watches_price(trade):
                     reason, seen = await self._price_says(trade.id, name, now)
+                    if await self._only_asks(trade, reason, name):
+                        return
             if reason is not None and (first := await self._protects(trade, now)) is not None:
                 logger.info("%s waits until %s is closed", name, first)
                 return
@@ -1285,6 +1407,29 @@ class IntradayDesk:
             return
         except _TROUBLE as exc:
             await self._failed(trade, name, tries, now, _reason(exc))
+
+    async def _only_asks(self, trade: IntradayTradeModel, reason: str | None, name: str) -> bool:
+        """What the strategy's mode makes of a stop or target that was reached. True: it is not closed by the app."""
+        how = self.levels.how.get(trade.run_id) if trade.run_id else None
+        if how in (None, "AUTOMATIC"):
+            return False
+        if (reason is None) == (trade.alert is None):
+            return reason is not None
+        async with self._sessions() as session:
+            row = await self._get(session, trade.id)
+            if reason is None:
+                row.alert = None  # the price came back: the next time counts again
+            else:
+                state = "ASKING" if how == "ASSISTED" else "SEEN"
+                row.alert = {"text": reason, "state": state, "at": self._clock().astimezone(UTC).isoformat()}
+            await session.commit()
+        if reason is not None:
+            self._tell(
+                "ORDERS" if _is_live(trade) else "PAPER",
+                f"🔔 {name}: {reason}. " + ("Press Exit now in the app to close it." if how == "ASSISTED" else "Nothing was closed."),
+                f"intraday-asks:{trade.id}",
+            )
+        return reason is not None
 
     async def _has_it_filled(self, trade_id: UUID, now: datetime) -> None:
         """A stop counts from the first fill, also when the order had to wait and no screen is open."""
@@ -1523,9 +1668,11 @@ class IntradayDesk:
                             await self._refresh(session, trade)
             except _TROUBLE as exc:
                 logger.warning("Could not check an intraday trade: %s", _reason(exc))
+        buttons = await self.buttons(session)
         return IntradayStateSchema(
             rules=await self.rules(session),
-            buttons=await self.buttons(session),
+            buttons=buttons,
+            runs=await self.runs.show(session, buttons),
             stocks=(await self.stocks(session)).symbols,
             levels=await self.levels.show(session, now),
             trades=await self._show(session, rows),
@@ -1548,6 +1695,35 @@ class IntradayDesk:
             return None
         return result + (quote.ltp - float(trade.entry_price)) * _way(trade.side) * left
 
+    def _working(self, trade: IntradayTradeModel) -> IntradayWorking | None:
+        work = None if trade.status in _DONE else self._broker.board.of(trade.contract_id, _is_live(trade))
+        mine = trade.id in self._being_placed or trade.id in self._leases
+        if work is None or not mine or work.opening != (work.side == trade.side):
+            return None
+        return IntradayWorking(
+            side=work.side,  # type: ignore[arg-type]
+            price=round(work.price, 2),
+            step=work.step,
+            steps=STEPS,
+            waiting=work.waiting,
+            since=work.since,
+        )
+
+    async def hurry(self, session: AsyncSession, trade_id: UUID, what: Literal["FILL", "CANCEL"]) -> None:
+        """Fill the order that is being worked right now, or take it back."""
+        trade = await self._get(session, trade_id)
+        work = self._broker.board.of(trade.contract_id, _is_live(trade))
+        if work is None or self._working(trade) is None:
+            raise IntradayError("This order is not waiting any more.")
+        work.asked = what
+
+    async def keep_open(self, session: AsyncSession, trade_id: UUID) -> None:
+        """The user saw that the stop or target was reached and does not want to leave."""
+        trade = await self._get(session, trade_id)
+        if trade.alert:
+            trade.alert = {**trade.alert, "state": "SEEN"}
+            await session.commit()
+
     async def _show(self, session: AsyncSession, trades: list[IntradayTradeModel]) -> list[IntradayTradeSchema]:
         wanted = [t.contract_id for t in trades if _open_quantity(t) and t.status not in _DONE]
         quotes = await self._market.get_contract_quotes(wanted, as_of=self._clock()) if wanted else {}
@@ -1562,6 +1738,10 @@ class IntradayDesk:
                     set_id=t.set_id,
                     set_name=t.set_name,
                     leg_id=t.leg_id,
+                    run_id=t.run_id,
+                    alert=IntradayAlert.model_validate(t.alert) if t.alert and t.status not in _DONE else None,
+                    working=self._working(t),
+                    slippage_pct=t.slippage_pct,
                     follows_rules=t.follows_rules,
                     contract_id=t.contract_id,
                     name=contract_name(t.contract_id),

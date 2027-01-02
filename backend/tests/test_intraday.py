@@ -74,6 +74,7 @@ class Room:
             tell=lambda kind, message, _key: self.told.append((kind, message)), clock=lambda: self.now,
         )
         desk.confirm_s = 0
+        desk.smart = False  # see test_smart_order
         return desk
 
     def at(self, hour: int, minute: int, day: datetime | None = None) -> None:

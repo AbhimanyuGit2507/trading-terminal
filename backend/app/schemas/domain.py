@@ -294,6 +294,13 @@ class OrderLegInstruction(BaseModel):
     trailing_jump: Decimal | None = Field(default=None, ge=Decimal(0))
 
 
+class SmartRule(BaseModel):
+    """Work the price from the middle of the gap to the other side instead of paying the whole gap at once."""
+
+    patience_s: float = Field(default=20.0, gt=0, le=30)
+    max_worse_pct: float = Field(default=2.0, gt=0, le=10)  # a new trade is given up beyond this
+
+
 class BatchOrderRequest(BaseModel):
     idempotency_key: UUID | None = None
     strategy_id: UUID | None = None
@@ -305,6 +312,7 @@ class BatchOrderRequest(BaseModel):
     limit_buffer_ticks: int | None = Field(default=None, ge=0, le=50)
     # At least this much of the price, in %, past the bid or ask. It fills at the best price there is either way.
     limit_buffer_pct: float | None = Field(default=None, ge=0, le=5)
+    smart: SmartRule | None = None
     slice_if_frozen: bool = True
     as_of: datetime | None = None
     # Extra accounts that should also take this new trade. Exits go to every account that copied
@@ -334,6 +342,7 @@ class OrderFillSchema(BaseModel):
     is_super_order: bool = False
     product_type: str | None = None
     oms_error: str | None = None
+    slippage_pct: float | None = None  # above 0: lost, see services/slippage
     executed_at: datetime
 
 
@@ -1643,6 +1652,11 @@ class IntradayRulesSchema(BaseModel):
         return self
 
 
+# What happens when a level of a strategy is reached. MANUAL: it is only shown. ASSISTED: the app asks, one click
+# does it. AUTOMATIC: the app does it.
+RunMode = Literal["MANUAL", "ASSISTED", "AUTOMATIC"]
+
+
 class IntradayPlanLeg(BaseModel):
     """One option of a button's setup, told by its distance, so that it fits every day and every index."""
 
@@ -1651,7 +1665,6 @@ class IntradayPlanLeg(BaseModel):
     kind: Literal["CE", "PE"]
     offset: int = Field(default=0, ge=-60, le=60)  # strikes above (+) or below (-) the one at the money
     lots: int = Field(default=1, ge=1, le=500)
-    premium: OptionPrice | None = None  # "Match premium" takes the strike that costs about this
     up: bool = False
     down: bool = False
 
@@ -1673,7 +1686,7 @@ class IntradayButtonsSchema(BaseModel):
 
     active: str | None = None  # id of the plan in use
     plans: list[IntradayPlan] = Field(default_factory=list, max_length=40)
-    boost: int = Field(default=2, ge=2, le=10)  # times the lots, with "Boost power" ticked
+    mode: RunMode = "ASSISTED"  # of the next strategy that is started
     product_type: ProductType = "MARGIN"
     one_tap: bool = False  # real orders without the second tap
     # If the sold legs are refused after the bought ones filled, sell what was bought again.
@@ -1689,6 +1702,101 @@ class IntradaySetLeg(BaseModel):
     contract_id: str
     side: OptionSide
     lots: int = Field(ge=1)
+
+
+class IntradayPress(BaseModel):
+    """One of the big buttons. The server chooses the strikes at that moment."""
+
+    id: UUID  # made by the screen, so the same press can never trade twice
+    button: Literal["UP", "DOWN", "SIDEWAYS"]
+    trading_mode: IntradayMode
+    symbol: Symbol
+    expiry: date
+    boost: bool = False  # adds the opposite option at the money: a synthetic future
+    match_premium: bool = True  # a sold option costs at least what the one that is running costs now
+    atm_basis: Literal["spot", "fut", "synth"] = "spot"
+    account_ids: list[str] = Field(default_factory=list, max_length=20)
+
+
+class IntradayRunLeg(IntradayPlanLeg):
+    extra: bool = False  # added by Boost, not part of the strategy
+
+
+class IntradayRunChange(BaseModel):
+    """Only what is sent is changed."""
+
+    follows: bool | None = None
+    mode: RunMode | None = None
+
+
+class IntradayRunKey(BaseModel):
+    """The strategy the page shows. It may not have opened anything yet."""
+
+    trading_mode: IntradayMode
+    symbol: Symbol
+    expiry: date
+    atm_basis: Literal["spot", "fut", "synth"] = "spot"
+    account_ids: list[str] = Field(default_factory=list, max_length=20)
+
+
+class IntradayModeChange(IntradayRunKey):
+    mode: RunMode
+
+
+class IntradayMarker(IntradayRunKey):
+    """A marker on the slider. It belongs to one strategy and does what that strategy's mode says."""
+
+    id: UUID
+    run_id: UUID | None = None  # empty: the strategy the page shows
+    kind: Literal["ENTRY", "TARGET", "STOP", "TRAIL"]
+    button: Literal["UP", "DOWN"] | None = None  # of an entry
+    unit: Literal["INDEX", "PCT"] = "INDEX"  # PCT: of the margin, a loss as a negative number
+    level: float = Field(ge=-1000, le=1_000_000_000)
+    boost: bool = False
+    match_premium: bool = True
+
+    @model_validator(mode="after")
+    def _makes_sense(self) -> IntradayMarker:
+        if (self.kind == "ENTRY") != (self.button is not None):
+            raise ValueError("An entry needs UP or DOWN.")
+        if self.kind == "ENTRY" and self.unit == "PCT":
+            raise ValueError("An entry needs a level of the index or share.")
+        if self.unit == "INDEX" and self.level <= 0:
+            raise ValueError("Choose a level above zero.")
+        return self
+
+
+class IntradayMoveLeg(BaseModel):
+    trade_id: UUID
+    leg_id: str
+
+
+class IntradayRunMove(BaseModel):
+    """Make open options part of another strategy."""
+
+    plan_id: str
+    legs: list[IntradayMoveLeg] = Field(min_length=1, max_length=8)
+
+
+class IntradayRunSchema(BaseModel):
+    id: UUID
+    plan_id: str
+    name: str
+    symbol: str
+    expiry: date
+    trading_mode: IntradayMode
+    follows: bool
+    mode: RunMode
+    asks: bool  # AUTOMATIC, but with real money the app still asks (Admin window)
+    legs: list[IntradayRunLeg]
+    running: list[Literal["UP", "DOWN"]]
+    open: bool
+    closed: bool
+    current: bool  # the one that is chosen in Configure
+    pnl: float | None
+    margin: float | None
+    pnl_pct: float | None  # of the margin
+    slippage_pct: float | None
 
 
 class IntradaySetCreate(BaseModel):
@@ -1738,9 +1846,10 @@ class IntradayLevelSchema(BaseModel):
     id: UUID
     day: date
     trading_mode: IntradayMode
-    button: Literal["UP", "DOWN", "SIDEWAYS", "ALL"]
-    kind: Literal["ENTRY", "TARGET", "STOP"]
-    symbol: str | None
+    run_id: UUID | None = None
+    button: Literal["UP", "DOWN", "SIDEWAYS", "ALL", "RUN"]
+    kind: Literal["ENTRY", "TARGET", "STOP", "TRAIL"]
+    symbol: str | None  # empty: rupees, or % of the margin if it belongs to a strategy
     above: bool
     first_level: float  # as it was set
     level: float  # after trailing
@@ -1751,14 +1860,16 @@ class IntradayLevelSchema(BaseModel):
     match_premium: bool
     expiry: date | None
     # REACHED: told, nothing traded. OFF: no longer needed, or the day is over.
-    status: Literal["WAITING", "BUSY", "CLOSING", "REACHED", "DONE", "FAILED", "OFF"]
+    # ASKING: reached, and the app waits for one click.
+    status: Literal["WAITING", "ASKING", "BUSY", "CLOSING", "REACHED", "DONE", "FAILED", "OFF"]
     message: str | None
     acted_at: datetime | None
 
 
 class IntradayExitRequest(BaseModel):
     trading_mode: IntradayMode
-    set_id: UUID | None = None  # empty: everything that is open from this page
+    set_id: UUID | None = None  # without a set or a strategy: everything that is open from this page
+    run_id: UUID | None = None
 
 
 class IntradayTradeCreate(BaseModel):
@@ -1792,11 +1903,38 @@ class IntradayCloseRequest(BaseModel):
     out_of: int | None = Field(default=None, ge=1)  # the open lots on the screen, so a part is not closed twice
 
 
+class IntradayAlert(BaseModel):
+    """Its own stop or target was reached, and the app does not close it by itself."""
+
+    text: str
+    state: Literal["ASKING", "SEEN"]
+    at: datetime
+
+
+class IntradayWorking(BaseModel):
+    """A smart order on its way."""
+
+    side: OptionSide
+    price: float
+    step: int
+    steps: int
+    waiting: bool  # for a wide gap between the buying and selling price to close
+    since: datetime
+
+
+class IntradayWorkingAction(BaseModel):
+    do: Literal["FILL", "CANCEL"]
+
+
 class IntradayTradeSchema(BaseModel):
     id: UUID
     set_id: UUID | None = None
     set_name: str | None = None
     leg_id: str | None = None
+    run_id: UUID | None = None
+    alert: IntradayAlert | None = None
+    working: IntradayWorking | None = None
+    slippage_pct: float | None = None  # above 0: lost, see services/slippage
     follows_rules: bool = False
     contract_id: str
     name: str
@@ -1837,6 +1975,7 @@ class IntradayStateSchema(BaseModel):
     stocks: list[str]  # the ones chosen for this page
     trades: list[IntradayTradeSchema]  # everything open, and what was closed today
     levels: list[IntradayLevelSchema]  # waiting, and what became of the ones of today
+    runs: list[IntradayRunSchema]  # strategies that are running, were closed today, or are being prepared
 
 
 # ---------------------------------------------------------------- Stocks

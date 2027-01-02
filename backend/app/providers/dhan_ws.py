@@ -120,6 +120,7 @@ _WS_TOO_MANY_BACKOFF_S = 60.0
 _WS_SILENT_AFTER_S = 20.0  # an open market moves the index every second
 # A REST snapshot older than this must not be used to price a live order.
 _LIVE_SNAPSHOT_MAX_AGE_S = 15.0
+_SPOT_FRESH = timedelta(seconds=30)
 _VIX_CID = "IDX_I:INDIAVIX:SPOT"
 # Request codes to (start, stop) a contract. Dhan accepts "full" for an index but then never sends
 # anything, because an index has no order book. It does send it as a "quote".
@@ -272,6 +273,8 @@ class LiveQuoteCacheEntry:
     oi: int = 0
     volume: int = 0
     updated_at: datetime | None = None
+    buy_qty: int = 0  # everything that is wanted, and everything that is offered
+    sell_qty: int = 0
 
 
 @dataclass(slots=True)
@@ -515,6 +518,8 @@ class DhanLiveMarketProvider:
             oi=oi,
             volume=vol,
             updated_at=now,
+            buy_qty=pkt.total_buy_qty if pkt.total_buy_qty is not None else (prev.buy_qty if prev else 0),
+            sell_qty=pkt.total_sell_qty if pkt.total_sell_qty is not None else (prev.sell_qty if prev else 0),
         )
 
     def _add_to_candle(self, cid: str, price: float, now: datetime, watched: bool) -> None:
@@ -1101,6 +1106,15 @@ class DhanLiveMarketProvider:
         if chain is None or (now - chain.as_of).total_seconds() > _LIVE_SNAPSHOT_MAX_AGE_S:
             return None
         return chain
+
+    def spot_now(self, symbol: str) -> float | None:
+        tick = self.ticks.get(build_spot_contract_id(symbol))
+        fresh = tick is not None and tick.updated_at and datetime.now(IST) - tick.updated_at < _SPOT_FRESH
+        return tick.ltp if tick is not None and fresh and tick.ltp > 0 else None
+
+    def sizes(self, contract_id: str) -> tuple[int, int] | None:
+        tick = self.ticks.get(contract_id)
+        return (tick.buy_qty, tick.sell_qty) if tick is not None and tick.buy_qty + tick.sell_qty > 0 else None
 
     async def live_spot(self, symbol: str, now: datetime, within: timedelta = timedelta(minutes=1)) -> float | None:
         """The current price of an index or share from Dhan, or None. Never a stored one."""

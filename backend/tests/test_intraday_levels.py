@@ -23,7 +23,7 @@ from app.schemas.domain import (
     IntradaySetLeg,
 )
 from app.services.intraday import IntradayError
-from app.services.intraday_levels import choose_legs, moved
+from app.services.intraday_levels import moved
 from tests.test_accounts import MUM, family  # noqa: F401
 from tests.test_intraday import Room, room  # noqa: F401
 from tests.test_intraday_sets import LIVE, PAPER, leave, refuse, sent, set_rules
@@ -61,7 +61,7 @@ class Levels:
         ]
         async with self.room.home.sessions() as session:
             await self.room.desk.save_buttons(
-                session, IntradayButtonsSchema(active="x", plans=[IntradayPlan(id="x", name="Mine", legs=legs)], boost=3)
+                session, IntradayButtonsSchema(active="x", plans=[IntradayPlan(id="x", name="Mine", legs=legs)])
             )
 
     async def put(self, button: str, kind: str, level: float, *, trades: bool = True, mode: str = LIVE, **extra: Any) -> uuid.UUID:
@@ -171,8 +171,11 @@ async def test_real_money_needs_the_users_word_for_this_level(levels: Levels) ->
 async def test_a_paper_level_opens_paper_only(levels: Levels) -> None:
     await levels.put("UP", "ENTRY", STRIKE + 20, mode=PAPER, boost=True)
     await levels.go(STRIKE, STRIKE + 20)
-    trade = (await levels.room.state()).trades[0]
-    assert (trade.trading_mode, trade.status, trade.lots) == (PAPER, "OPEN", 3)
+    trades = (await levels.room.state()).trades
+    assert {(t.trading_mode, t.status, t.side, t.contract_id) for t in trades} == {
+        (PAPER, "OPEN", "BUY", CE),
+        (PAPER, "OPEN", "SELL", PE),  # Boost: together a synthetic future
+    }
     assert levels.dad.posted == []
 
 
@@ -489,25 +492,3 @@ async def test_what_can_not_work_is_refused(levels: Levels) -> None:
         await levels.room.desk.save_buttons(session, IntradayButtonsSchema())
     with pytest.raises(IntradayError, match="Configure"):
         await levels.put("UP", "ENTRY", STRIKE + 20)
-
-
-async def test_the_server_picks_the_strikes_like_the_page(levels: Levels) -> None:
-    chain, _ = await levels.room.home.broker._market.get_option_chain("NIFTY", EXPIRY)
-    at = min(range(len(chain.rows)), key=lambda i: abs(chain.rows[i].strike - chain.spot))
-    leg = IntradayPlanLeg(id="1", side="SELL", kind="CE", offset=2, lots=1, up=True)
-
-    def pick(*legs: IntradayPlanLeg, match: bool = False, basis: str = "spot", of: MockChainData = chain) -> list[str]:
-        return [x.contract_id for x in choose_legs(list(legs), of, boost=1, match_premium=match, basis=basis)]
-
-    assert pick(leg) == [chain.rows[at + 2].ce_contract_id]
-    moved_on = replace(chain, futures_price=chain.rows[at + 1].strike)
-    assert pick(leg, basis="fut", of=moved_on) == [chain.rows[at + 3].ce_contract_id]
-    assert pick(leg, basis="fut", of=replace(chain, futures_price=0.0)) == pick(leg)
-    priced = leg.model_copy(update={"premium": chain.rows[at + 4].ce_ltp})
-    assert pick(priced, match=True) == [chain.rows[at + 4].ce_contract_id]
-    twin = priced.model_copy(update={"id": "2"})
-    assert len(set(pick(priced, twin, match=True))) == 2
-    with pytest.raises(IntradayError, match="No CE costs"):
-        pick(leg.model_copy(update={"premium": 90_000.0}), match=True)
-    with pytest.raises(IntradayError, match="not in the list"):
-        pick(leg.model_copy(update={"offset": 60}))

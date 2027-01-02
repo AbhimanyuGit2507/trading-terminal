@@ -46,10 +46,22 @@ from app.schemas.domain import (
     OrderFillSchema,
     OrderLegInstruction,
     OrderStatus,
+    SmartRule,
 )
 from app.services.dhan_auth import DhanAuthError, DhanTokenManager
 from app.services.dhan_errors import RATE_LIMIT_CODES, parse_dhan_error
 from app.services.dhan_scrip_master import DhanScripMaster
+from app.services.slippage import at_command, slip_pct
+from app.services.smart_order import (
+    Work,
+    WorkBoard,
+    is_wide,
+    price_at,
+    start_price,
+    step_at,
+    wait_for_gap,
+    worst,
+)
 
 if TYPE_CHECKING:
     from app.services.risk_guard import RiskGuardService
@@ -71,7 +83,9 @@ _EXIT_BUFFER_FRACTION = 0.01
 _MIN_ORDER_GAP_S = 0.11
 # An order that is not in Dhan's order book this long after it was sent never arrived.
 _LOST_AFTER = timedelta(seconds=20)
+_MOST_CHANGES = 6  # of one smart order's price
 _EXIT_PRICE_WAIT_S = 3.0
+_SPOT_WITHIN = timedelta(minutes=2)  # later the index tells nothing about this fill
 _PRICE_WITHIN = timedelta(minutes=5)  # Dhan may report a fill a moment before its price
 
 
@@ -160,6 +174,7 @@ class _PlannedLeg:
     product: str
     is_super: bool
     chunks: list[int] = field(default_factory=list)
+    start: float = 0.0  # the middle price at the command, for a smart order
     # Super order (order id, leg) pairs that must go before this exit can be sent.
     release: list[tuple[str, str]] = field(default_factory=list)
 
@@ -204,6 +219,7 @@ class DhanExecutionProvider:
         self._busy: dict[str | UUID, asyncio.Event] = {}  # contracts and batches being worked on
         self._entry_lock = asyncio.Lock()  # one new trade is checked at a time
         self._last_order_ts = 0.0
+        self.board = WorkBoard()
 
     # ------------------------------------------------------------------ HTTP
 
@@ -441,8 +457,7 @@ class DhanExecutionProvider:
         )
         return (await session.execute(stmt)).scalar_one_or_none() is not None
 
-    @staticmethod
-    def _apply_state(row: LiveOrderModel, state: _OrderState) -> bool:
+    def _apply_state(self, row: LiveOrderModel, state: _OrderState) -> bool:
         before = (row.status, row.filled_qty, row.fill_price, row.oms_error, row.broker_order_id)
         row.status = state.status
         row.filled_qty = max(row.filled_qty or 0, state.filled_qty)
@@ -454,6 +469,10 @@ class DhanExecutionProvider:
             row.oms_error = None
         if state.broker_order_id:
             row.broker_order_id = state.broker_order_id
+        slip = row.metadata_json.get("slip")
+        if row.filled_qty and slip and slip["spot_done"] is None and _age(row.created_at) < _SPOT_WITHIN:
+            spot = self._market.spot_now(parse_contract_id(row.contract_id).symbol)
+            row.metadata_json = {**row.metadata_json, "slip": {**slip, "spot_done": spot}}
         return before != (
             row.status, row.filled_qty, row.fill_price, row.oms_error, row.broker_order_id
         )
@@ -811,6 +830,8 @@ class DhanExecutionProvider:
                 f"No live Dhan price for {contract_name(instr.contract_id)}. Enter a limit price yourself, or "
                 "wait until live prices are back."
             )
+        if req.smart is not None:
+            return snap(start_price(quote)), order_type
         best = quote.ask if instr.side == "BUY" else quote.bid
         ref = best if best > 0 else quote.ltp
         ticks = req.limit_buffer_ticks if req.limit_buffer_ticks is not None else 2
@@ -1065,6 +1086,7 @@ class DhanExecutionProvider:
                     is_super_order=row.is_super_order,
                     product_type=row.product_type,
                     oms_error=row.oms_error,
+                    slippage_pct=slip_pct(row.metadata_json, row.side, row.fill_price) if row.filled_qty else None,
                     executed_at=row.executed_at,
                 )
             )
@@ -1130,6 +1152,8 @@ class DhanExecutionProvider:
     async def _execute_orders_locked(
         self, session: AsyncSession, req: BatchOrderRequest, idempotency_key: UUID
     ) -> ExecutionResultSchema:
+        if self._account_id is not None or req.order_type == "MARKET":
+            req = req.model_copy(update={"smart": None})
         root = await self._root_row(session, idempotency_key)
         if root is not None:
             return await self._replay(session, req, idempotency_key, root)
@@ -1164,6 +1188,8 @@ class DhanExecutionProvider:
             await self._check_exits(plans, env)
         strategy_id, parent_link = await self._known_ids(session, req)
 
+        slips = {c: at_command(q, self._market.spot_now(parse_contract_id(c).symbol)) for c, q in quotes.items()}
+        smart = None if req.smart is None else _Smart(self, session, env, req.smart, is_exit, plans)
         rows: list[LiveOrderModel] = []
         root_used = False
 
@@ -1209,6 +1235,7 @@ class DhanExecutionProvider:
                     # The market when the order was sent, to judge the fill by later.
                     "bid": quote.bid if quote is not None and live else None,
                     "ask": quote.ask if quote is not None and live else None,
+                    "slip": slips.get(plan.instr.contract_id) if live else None,
                 },
                 **extra,
             )
@@ -1216,6 +1243,8 @@ class DhanExecutionProvider:
         released: set[tuple[str, str]] = set()
 
         def finish(done: int, note: str | None) -> ExecutionResultSchema:
+            if smart is not None:
+                self.board.end(smart.works)
             unsent = [p.index for p in plans[done:]]
             result = self._build_result(req, idempotency_key, rows, unsent, note)
             closed = {
@@ -1275,6 +1304,8 @@ class DhanExecutionProvider:
 
             leg_rows: list[LiveOrderModel] = []
             stopped = False
+            if smart is not None:
+                await smart.ready(plan)
             for number, lots in enumerate(plan.chunks, start=1):
                 if number > 1 and self._halted(is_exit):
                     stopped = True
@@ -1300,6 +1331,8 @@ class DhanExecutionProvider:
                 self._apply_state(row, await self._submit(env, plan, row.quantity, corr, is_exit))
                 leg_rows.append(row)
                 rows.append(row)
+                if smart is not None:
+                    smart.sent(plan, row)
                 await session.commit()
                 if row.status in ("REJECTED", "UNKNOWN"):
                     stopped = number < len(plan.chunks)
@@ -1307,6 +1340,8 @@ class DhanExecutionProvider:
 
             is_hedge = plan.instr.side == "BUY" and needs_hedge_check
             if is_hedge:
+                if smart is not None:
+                    await smart.work(leg_rows)
                 await self._wait_for_fills(session, env, leg_rows)
                 if not is_exit:
                     await self._cancel_unfilled(session, env, leg_rows)
@@ -1327,9 +1362,38 @@ class DhanExecutionProvider:
                     note += f" {filled} of it did fill."
                 return finish(position + 1, note)
 
+        if smart is not None:
+            await smart.work(rows)
         await self._wait_for_fills(session, env, rows)
         await self._refresh_parents(session, rows)
         return finish(len(plans), None)
+
+    async def reprice(self, env: DhanEnv, row: LiveOrderModel, price: float | None) -> bool:
+        """Change the price of an order that is still waiting; None makes it a market order."""
+        client_id, _ = self._auth_headers()
+        px = None if price is None else round_to_tick(max(price, tick_of(row.contract_id)), tick_of(row.contract_id))
+        await self._pace()
+        body = {
+            "dhanClientId": client_id,
+            "orderId": row.broker_order_id,
+            "orderType": "MARKET" if px is None else "LIMIT",
+            "legName": "",
+            "quantity": row.quantity,
+            "price": px or 0.0,
+            "disclosedQuantity": 0,
+            "triggerPrice": 0.0,
+            "validity": "DAY",
+        }
+        try:
+            resp = await self._request("PUT", f"{base_url_for_env(env)}/orders/{row.broker_order_id}", body)
+        except DhanBrokerError as exc:
+            logger.info("A price was not changed: %s", exc)
+            return False
+        if resp.status_code >= 400:
+            logger.info("A price was not changed: %s", await self._explain(resp, env))
+            return False
+        row.limit_price = row.limit_price if px is None else Decimal(f"{px:.2f}")
+        return True
 
     async def _refresh_parents(self, session: AsyncSession, rows: list[LiveOrderModel]) -> None:
         grouped: dict[UUID, list[LiveOrderModel]] = {}
@@ -1360,6 +1424,148 @@ class DhanExecutionProvider:
             await session.commit()
 
 
+class _Smart:
+    """Works the price of the orders of one request, see services/smart_order."""
+
+    def __init__(
+        self,
+        broker: DhanExecutionProvider,
+        session: AsyncSession,
+        env: DhanEnv,
+        rule: SmartRule,
+        is_exit: bool,
+        plans: list[_PlannedLeg],
+    ) -> None:
+        self._broker, self._session, self._env, self._rule, self._is_exit = broker, session, env, rule, is_exit
+        self._plans: dict[UUID, _PlannedLeg] = {}
+        self._changes: dict[UUID, int] = {}
+        self.works: list[Work] = []
+        self._began = time.monotonic()
+        for plan in plans:
+            plan.start = float(plan.price)
+
+    async def _quotes(self, contracts: set[str]) -> dict[str, LegQuoteSchema]:
+        try:
+            quotes = await self._broker._market.get_contract_quotes(sorted(contracts), as_of=datetime.now(IST))
+        except Exception as exc:  # noqa: BLE001 - without prices the order goes on as it is
+            logger.warning("Smart order without a price: %s", exc.__class__.__name__)
+            return {}
+        return {c: q for c, q in quotes.items() if q.is_live and q.ltp > 0}
+
+    def _within(self, plan: _PlannedLeg, price: float) -> float:
+        if self._is_exit or not plan.start:
+            return price
+        limit = worst(plan.instr.side, plan.start, self._rule.max_worse_pct)
+        return min(price, limit) if plan.instr.side == "BUY" else max(price, limit)
+
+    async def ready(self, plan: _PlannedLeg) -> None:
+        """Right before it is sent: the price of this moment, and for a new trade a little time for a wide gap."""
+        cid, side = plan.instr.contract_id, plan.instr.side
+        if plan.order_type == "MARKET" or plan.instr.limit_price is not None or plan.is_super:
+            return
+        board, tick = self._broker.board, tick_of(cid)
+        work = board.begin(cid, side, self._env == "LIVE", not self._is_exit, float(plan.price))
+        self.works.append(work)
+        try:
+            while True:
+                quote = (await self._quotes({cid})).get(cid)
+                if quote is not None:
+                    plan.price = Decimal(f"{round_to_tick(self._within(plan, start_price(quote)), tick):.2f}")
+                    work.price = float(plan.price)
+                left = self._began + wait_for_gap(self._rule) - time.monotonic()
+                if self._is_exit or work.asked or left <= 0 or not is_wide(quote, tick) or self._broker._halted(False):
+                    break
+                work.waiting = True
+                await asyncio.sleep(min(left, self._broker._poll_interval_s))
+            work.waiting = False
+        except BaseException:
+            board.end([work])
+            raise
+
+    def sent(self, plan: _PlannedLeg, row: LiveOrderModel) -> None:
+        if plan.order_type != "MARKET" and plan.instr.limit_price is None and not plan.is_super:
+            self._plans[row.id] = plan
+
+    async def work(self, rows: list[LiveOrderModel]) -> None:
+        mine = [r for r in rows if r.id in self._plans]
+        contracts = {r.contract_id: self._plans[r.id].instr.side for r in mine}
+        board, live = self._broker.board, self._env == "LIVE"
+        works = {
+            c: board.of(c, live) or board.begin(c, side, live, not self._is_exit, self._plans[next(r.id for r in mine if r.contract_id == c)].start)
+            for c, side in contracts.items()
+        }
+        began, patience = time.monotonic(), self._rule.patience_s
+        try:
+            while waiting := [r for r in mine if r.broker_order_id and r.status not in FINAL_STATUSES]:
+                elapsed = time.monotonic() - began
+                if self._broker._halted(self._is_exit):
+                    return
+                asked = {c: w.asked for c, w in works.items()}
+                over = [r for r in waiting if elapsed >= patience or asked[r.contract_id]]
+                if over:
+                    await self._finish(over, asked)
+                    waiting = [r for r in waiting if r not in over]
+                    mine = [r for r in mine if r not in over]
+                    continue
+                quotes = await self._quotes({r.contract_id for r in waiting})
+                for row in waiting:
+                    if (quote := quotes.get(row.contract_id)) is not None:
+                        await self._step(row, quote, works[row.contract_id], step_at(elapsed, patience))
+                await asyncio.sleep(max(self._broker._poll_interval_s, 0.06 * len(waiting)))
+                await self._look(waiting)
+        finally:
+            board.end(works.values())
+
+    async def _look(self, rows: list[LiveOrderModel]) -> None:
+        for row in rows:
+            with contextlib.suppress(DhanBrokerError, DhanAuthError):
+                state = await self._broker._lookup(
+                    self._env, order_id=row.broker_order_id, correlation_id=None, is_super=False
+                )
+                if state is not None:
+                    self._broker._apply_state(row, state)
+        await self._session.commit()
+
+    async def _step(self, row: LiveOrderModel, quote: LegQuoteSchema, work: Work, step: int) -> None:
+        plan, tick = self._plans[row.id], tick_of(row.contract_id)
+        wanted = round_to_tick(self._within(plan, price_at(step, row.side, quote)), tick)
+        now, way = float(row.limit_price or 0), 1 if row.side == "BUY" else -1
+        new_step, work.step = step > work.step, max(step, work.step)
+        # A better price fills at once anyway, and Dhan allows only so many changes of one order.
+        if (wanted - now) * way < tick * 0.99:
+            return
+        if self._changes.get(row.id, 0) >= (_MOST_CHANGES if new_step else _MOST_CHANGES - 2):
+            return
+        self._changes[row.id] = self._changes.get(row.id, 0) + 1
+        if await self._broker.reprice(self._env, row, wanted):
+            work.price = wanted
+        await self._session.commit()
+
+    async def _finish(self, rows: list[LiveOrderModel], asked: dict[str, str]) -> None:
+        """Out of time, or the user decided. An exit gets done; a new trade is given up."""
+        give_up = [r for r in rows if asked[r.contract_id] == "CANCEL" or (not self._is_exit and asked[r.contract_id] != "FILL")]
+        now = [r for r in rows if r not in give_up]
+        for row in now:
+            if not await self._broker.reprice(self._env, row, None):
+                quote = (await self._quotes({row.contract_id})).get(row.contract_id)
+                if quote is not None:  # as good as a market order
+                    far = quote.ask if row.side == "BUY" else quote.bid
+                    await self._broker.reprice(self._env, row, worst(row.side, far or quote.ltp, 5))
+        await self._session.commit()
+        if now:
+            await self._broker._wait_for_fills(self._session, self._env, now)
+        if give_up:
+            await self._broker._cancel_unfilled(self._session, self._env, give_up)
+            for row in give_up:
+                if row.status == "CANCELLED" and not row.oms_error:
+                    row.oms_error = (
+                        "Cancelled by you"
+                        if asked[row.contract_id] == "CANCEL"
+                        else f"It did not fill within {self._rule.max_worse_pct:g}% of the price at your click"
+                    )
+            await self._session.commit()
+
+
 class CompositeExecutionProvider:
     """Routes SIMULATOR/PAPER_LIVE to VirtualSimulatorBroker and DHAN_* to DhanExecutionProvider."""
 
@@ -1370,6 +1576,7 @@ class CompositeExecutionProvider:
         risk_guard: RiskGuardService | None = None,
     ) -> None:
         self._virtual = virtual_broker
+        self._virtual.board = dhan_broker.board
         self._dhan = dhan_broker
         self._risk_guard = risk_guard
 
